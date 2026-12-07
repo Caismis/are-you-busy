@@ -9,6 +9,22 @@ import (
 
 // 此文件放与平台无关的 notifier 实现和辅助逻辑。
 
+// TrayAware 是可选的「提前创建托盘图标」扩展。
+//
+// 客户端启动时就调用 Ensure，让托盘图标在第一条通知之前也存在；
+// 否则用户在有通知之前根本点不到图标、也就打不开设置窗口。
+type TrayAware interface {
+	Ensure(ctx context.Context) error
+}
+
+// TrayClickAware 是可选的「用户点击托盘图标」回调扩展。
+//
+// 左键和右键都会触发：Windows 托盘图标的常规交互是左键打开主界面，
+// 右键弹菜单；这里没有实现菜单，右键也直接打开设置窗口。
+type TrayClickAware interface {
+	SetOnTrayClick(func())
+}
+
 // LogNotifier 只把通知写进日志，用于非 Windows 平台和开发调试。
 type LogNotifier struct {
 	logger *slog.Logger

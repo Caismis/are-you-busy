@@ -20,14 +20,16 @@ func testLogger() *slog.Logger {
 
 // fakeSource 返回预设通知列表。
 type fakeSource struct {
-	lists     [][]protocol.Notification
-	nextAfter time.Duration
-	err       error
-	calls     int
+	lists      [][]protocol.Notification
+	nextAfter  time.Duration
+	err        error
+	calls      int
+	lastDevice string
 }
 
 func (s *fakeSource) PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error) {
 	s.calls++
+	s.lastDevice = deviceID
 	if s.err != nil {
 		return protocol.PendingResult{}, s.err
 	}
@@ -407,5 +409,32 @@ func TestPriorityLevel(t *testing.T) {
 		if got := priorityLevel(p); got != want {
 			t.Errorf("priorityLevel(%q) = %d, want %d", p, got, want)
 		}
+	}
+}
+
+func TestDynamicPollPeriodAndDevice(t *testing.T) {
+	src := &fakeSource{}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:       src,
+		Acker:        &fakeAcker{},
+		Notifier:     &fakeNotifier{},
+		PollPeriod:   time.Minute,
+		PollPeriodFn: func() time.Duration { return 7 * time.Second },
+		DeviceIDFn:   func() string { return "win-hot" },
+	})
+	if got := w.currentPollPeriod(); got != 7*time.Second {
+		t.Errorf("currentPollPeriod = %v, want 7s", got)
+	}
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if src.lastDevice != "win-hot" {
+		t.Errorf("device id = %q, want hot value", src.lastDevice)
+	}
+
+	// 动态值非法（0）时退回构造值。
+	w.pollPeriodFn = func() time.Duration { return 0 }
+	if got := w.currentPollPeriod(); got != time.Minute {
+		t.Errorf("invalid dynamic period = %v, want fallback", got)
 	}
 }

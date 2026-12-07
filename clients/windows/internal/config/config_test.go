@@ -8,12 +8,20 @@ import (
 	"time"
 )
 
-func load(t *testing.T, args ...string) (Config, error) {
+// isolateEnv 清空所有配置来源，并把配置文件指到临时目录，
+// 保证单元测试不受开发机上的真实配置影响。
+func isolateEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(EnvServerURL, "")
 	t.Setenv(EnvToken, "")
 	t.Setenv(EnvDeviceID, "")
 	t.Setenv(EnvSpoolPath, "")
+	t.Setenv(EnvConfigPath, filepath.Join(t.TempDir(), "config.json"))
+}
+
+func load(t *testing.T, args ...string) (Config, error) {
+	t.Helper()
+	isolateEnv(t)
 	var buf bytes.Buffer
 	return Load(args, &buf)
 }

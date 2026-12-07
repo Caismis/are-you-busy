@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/attention-gateway/client-windows/internal/protocol"
@@ -47,7 +48,12 @@ type Options struct {
 	Sink     Sink
 	Queue    Queue
 	Policy   Policy
-	Logger   *slog.Logger
+	// PolicyFn 返回当前生效策略，用于配置热更新；非 nil 时每轮优先使用它。
+	// 返回的策略必须合法，非法时退回 Policy 并记一条 warn。
+	PolicyFn func() Policy
+	// DeviceIDFn 返回当前设备 ID，用于配置热更新；返回空串表示保持 DeviceID。
+	DeviceIDFn func() string
+	Logger     *slog.Logger
 	// Now 注入时钟（测试用）。
 	Now func() time.Time
 	// FlushBatch 是单次 HTTP 请求最多携带多少条信号（默认 100，server 上限 500）。
@@ -63,6 +69,8 @@ type Reporter struct {
 	sink       Sink
 	queue      Queue
 	policy     Policy
+	policyFn   func() Policy
+	deviceIDFn func() string
 	logger     *slog.Logger
 	now        func() time.Time
 	flushBatch int
@@ -70,6 +78,10 @@ type Reporter struct {
 
 	last         sensor.Snapshot
 	flushFailing bool
+
+	// mu 保护 lastReport：设置窗口的状态区会在另一个 goroutine 读取它。
+	mu         sync.Mutex
+	lastReport time.Time
 }
 
 // New 构造 Reporter。
@@ -116,6 +128,8 @@ func New(opts Options) (*Reporter, error) {
 		sink:       opts.Sink,
 		queue:      opts.Queue,
 		policy:     opts.Policy,
+		policyFn:   opts.PolicyFn,
+		deviceIDFn: opts.DeviceIDFn,
 		logger:     opts.Logger.With("component", "reporter", "deviceId", opts.DeviceID),
 		now:        opts.Now,
 		flushBatch: opts.FlushBatch,
@@ -134,7 +148,7 @@ func (r *Reporter) Run(ctx context.Context) error {
 			r.logger.Warn("report tick failed", "error", err)
 		}
 		if next <= 0 {
-			next = r.policy.Active
+			next = r.currentPolicy().Active
 		}
 		timer := time.NewTimer(next)
 		select {
@@ -148,12 +162,13 @@ func (r *Reporter) Run(ctx context.Context) error {
 
 // Tick 执行一轮：采样、入队、上报积压，并返回下一次采样间隔。
 func (r *Reporter) Tick(ctx context.Context) (time.Duration, error) {
+	policy := r.currentPolicy()
 	snap, sampleErr := r.sampler.Sample(ctx)
 	if sampleErr != nil {
 		// 部分信号源失败不影响整条上报：Snapshot 里其余字段仍然有效。
 		// 只有完全没采到（ObservedAt 为零）才跳过这一轮。
 		if snap.ObservedAt.IsZero() {
-			return r.policy.Active, fmt.Errorf("reporter: sample: %w", sampleErr)
+			return policy.Active, fmt.Errorf("reporter: sample: %w", sampleErr)
 		}
 		r.logger.Warn("partial sample failure", "error", sampleErr)
 	}
@@ -166,7 +181,7 @@ func (r *Reporter) Tick(ctx context.Context) (time.Duration, error) {
 	}
 	r.last = snap
 
-	sig := protocol.NewSignal(r.deviceID, snap.Payload(), snap.ObservedAt)
+	sig := protocol.NewSignal(r.currentDeviceID(), snap.Payload(), snap.ObservedAt)
 	if err := r.queue.Add(sig); err != nil {
 		r.logger.Warn("enqueue signal failed", "error", err)
 	}
@@ -189,7 +204,49 @@ func (r *Reporter) Tick(ctx context.Context) (time.Duration, error) {
 		r.logger.Info("signal reporting recovered", "pending", r.queue.Len())
 		r.flushFailing = false
 	}
-	return r.policy.Next(snap), nil
+	if flushErr == nil {
+		r.markReported(r.now())
+	}
+	return policy.Next(snap), nil
+}
+
+// LastReport 返回最近一次成功上报的时间（零值表示本次运行还没有成功过）。
+func (r *Reporter) LastReport() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastReport
+}
+
+func (r *Reporter) markReported(at time.Time) {
+	r.mu.Lock()
+	r.lastReport = at
+	r.mu.Unlock()
+}
+
+// currentPolicy 返回当前生效策略。
+//
+// 热更新期间策略可能短暂非法（例如用户把活动间隔填得比空闲还大），
+// 这时保留上一份合法策略并记日志，避免用坏值调度。
+func (r *Reporter) currentPolicy() Policy {
+	if r.policyFn == nil {
+		return r.policy
+	}
+	p := r.policyFn()
+	if err := p.Validate(); err != nil {
+		r.logger.Warn("ignoring invalid runtime policy, keeping previous one", "error", err)
+		return r.policy
+	}
+	return p
+}
+
+// currentDeviceID 返回当前设备 ID。
+func (r *Reporter) currentDeviceID() string {
+	if r.deviceIDFn != nil {
+		if id := r.deviceIDFn(); id != "" {
+			return id
+		}
+	}
+	return r.deviceID
 }
 
 // Flush 把队列里的信号按顺序批量上报。

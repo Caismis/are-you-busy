@@ -39,9 +39,65 @@ setx AGW_SERVER_URL "https://agw.example.com"
 勾选「不管用户是否登录都要运行」不需要（要抓的是用户活动，必须在该用户会话里）。
 也可以把 exe 快捷方式放进 `shell:startup`。
 
+## 设置窗口
+
+托盘图标（左键或右键）打开原生设置窗口；启动时加 `-show-settings` 也会直接打开。
+关闭窗口只是隐藏，客户端继续在托盘运行、照常上报。
+
+窗口里可以修改：
+
+- 服务器地址、Token（密码掩码）、设备 ID；
+- 活动 / 空闲 / 深度空闲上报间隔、通知拉取间隔（整数秒）；
+- 日志级别（debug / info / warn / error）；
+- 界面语言（中文 / English，即时切换）。
+
+另有四个按钮和一块状态区：
+
+- **测试连接**：先请求 `/healthz`，再带 token 请求 `/api/v1/status`，
+  显示成功/失败、HTTP 状态码和每步耗时（毫秒）。测试用的是**当前窗口里**的值，
+  不需要先保存。
+- **保存**：校验后写入配置文件并热更新，**不用重启进程**。
+- **恢复默认**：把默认值填进表单，点「保存」才生效。
+- **取消**：丢弃未保存的修改并隐藏窗口。
+- **状态区**：连接状态、最近一次成功上报时间、本地缓存条数、配置文件路径，
+  以及被环境变量/命令行固定的字段提示；窗口可见时每 2 秒刷新一次。
+
+### 配置文件
+
+默认路径 `%APPDATA%\attention-gateway\config.json`（`AGW_CONFIG` 可覆盖完整路径），
+纯 JSON、间隔用整数秒，可以手工编辑。Token 是**明文**：文件权限设为 0600，
+窗口里也有明确提示。注意 Windows 的权限模型只映射只读位，0600 在 Windows 上
+依赖用户 profile 目录的 ACL，请确保登录账户本身可信。
+
+保存时只更新窗口里可编辑、且没有被环境变量/命令行固定的字段；高级字段
+（`spoolPath`、`spoolMax`、`httpTimeout`、`deepIdleThreshold`、`inputActiveWindow`、
+`logFile`）保留配置文件里原来的值。
+
+### 优先级与热更新
+
+优先级：**命令行 flag > 环境变量 > 配置文件 > 默认值**。
+被 flag/env 固定的字段在窗口里仍会显示当前生效值，但修改后不会生效
+（保存时也不会写进文件），状态区会列出这些字段。
+
+保存后立即生效的部分：
+
+| 改动 | 生效方式 |
+|---|---|
+| server / token / device ID | 重建 HTTP 客户端，下一轮上报/拉取即使用新值 |
+| 活动 / 空闲 / 深度空闲间隔、深度空闲阈值、输入时间窗 | 上报器每一轮读取最新策略 |
+| 通知拉取间隔 | 通知 worker 下一轮生效（若 server 建议了更长的间隔，本轮仍按建议值） |
+| 日志级别 | 立即调整 slog LevelVar |
+
+`spool` 路径/上限、`logFile` 需要重新打开文件句柄，不热更新，下次启动生效
+（窗口也没有编辑这些项）。
+
+窗口创建失败（例如 DPI API 全部不可用、控件创建失败）不会让程序退出：
+只记一条 warning，客户端退回「仅命令行模式」继续工作。
+
 ## 配置
 
-优先级：命令行 flag > 环境变量 > 默认值。
+优先级：命令行 flag > 环境变量 > 配置文件 > 默认值。
+配置文件见上一节。
 
 | flag | 环境变量 | 默认 | 说明 |
 |---|---|---|---|
@@ -61,6 +117,10 @@ setx AGW_SERVER_URL "https://agw.example.com"
 | `-log-file` | — | stderr | 日志文件 |
 | `-probe` | — | — | 采样一次并打印 JSON |
 | `-version` | — | — | 打印版本 |
+| `-show-settings` | — | — | 启动时打开设置窗口 |
+| — | `AGW_CONFIG` | `%APPDATA%\attention-gateway\config.json` | 配置文件路径 |
+
+环境变量/flag 里没有的项用配置文件里的值，配置文件里没有的项用默认值。
 
 ## 采集的信号
 
@@ -158,7 +218,9 @@ GOOS=windows GOARCH=arm64 go build ./...
 
 单测覆盖：协议序列化（字段名/UTC/兼容解析）、进程名分类、spool 持久化/裁剪/损坏行、
 自适应间隔与状态跳变、上报重试与永久错误丢弃、通知去重/ack 重试/点击回调、
-采集聚合的部分失败与保守默认值。
+采集聚合的部分失败与保守默认值；配置文件读写/权限/优先级、Store 的原子替换与订阅、
+HTTP 客户端热替换；设置窗口的表单收集、校验、保存、恢复默认、取消、
+连接测试结果处理、语言切换和启动失败回退。
 
 Windows API 调用本身无法在容器里运行，所以采集层用
 `IdleSensor / ForegroundSensor / LockSensor / FullscreenSensor / MediaSensor`
@@ -168,7 +230,8 @@ Windows API 调用本身无法在容器里运行，所以采集层用
 
 ```
 cmd/agw-agent/        入口、配置装配、优雅退出、-probe 自检
-internal/config/      flag + 环境变量配置
+internal/config/      配置加载/校验、JSON 文件持久化、热更新 Store
+internal/settings/    设置窗口：表单/校验/i18n/连接测试/布局 + Win32 实现
 internal/protocol/    线协议类型与兼容解析
 internal/category/    进程名 → work/communication/entertainment/other
 internal/sensor/      采集接口 + 聚合逻辑 + Win32 实现
@@ -177,3 +240,19 @@ internal/api/         HTTP 客户端与错误分类
 internal/reporter/    自适应心跳、断网重传
 internal/notify/      通知轮询、ack 状态机、托盘气泡实现
 ```
+
+## 真机验证清单（容器无法覆盖）
+
+设置窗口的窗口过程、控件创建和 Win32 调用只能做编译级验证，
+以下部分必须在真机 Windows 上跑一次确认：
+
+- 视觉布局：控件是否重叠/截断，中英文长文案是否放得下；
+- DPI：100% / 150% / 200% 缩放下的字号、窗口尺寸和清晰度（窗口不支持跨屏重新布局，
+  拖到不同 DPI 的显示器后尺寸不会自动重算）；
+- ComboBox：创建时用较大高度、随后缩回单行高度，依赖 Win32 保留下拉列表高度的行为；
+- 托盘：启动时图标是否出现、左右键点击是否打开窗口、隐藏后再次点击是否能激活到前台
+  （Windows 前台锁可能拒绝 `SetForegroundWindow`，此时只会闪烁任务栏）；
+- 键盘导航（`IsDialogMessage` 的 Tab / Enter）和密码框遮罩；
+- 保存后 `%APPDATA%\attention-gateway\config.json` 的实际内容与权限，
+  以及保存后上报/轮询是否真的用了新值；
+- 关闭窗口隐藏、退出时托盘图标清理。

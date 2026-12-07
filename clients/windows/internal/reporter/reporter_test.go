@@ -363,3 +363,38 @@ func TestNewValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestTickUsesDynamicPolicyAndDevice(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	sampler := &fakeSampler{snaps: []sensor.Snapshot{{ObservedAt: now, IdleSeconds: 1, InputActive: true}}}
+	hot := Policy{Active: 42 * time.Second, Idle: 60 * time.Second, DeepIdle: 5 * time.Minute,
+		DeepIdleThreshold: 15 * time.Minute, InputActiveWindow: 5 * time.Second}
+	r, _, sink := newTestReporter(t, Options{
+		Sampler:    sampler,
+		PolicyFn:   func() Policy { return hot },
+		DeviceIDFn: func() string { return "win-hot" },
+	})
+
+	next, err := r.Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if next != hot.Active {
+		t.Errorf("next = %v, want dynamic active %v", next, hot.Active)
+	}
+	if len(sink.got) != 1 || sink.got[0].DeviceID != "win-hot" {
+		t.Errorf("signal device id not hot-updated: %+v", sink.got)
+	}
+	if r.LastReport().IsZero() {
+		t.Error("LastReport is zero after a successful tick")
+	}
+
+	// 动态策略非法时退回构造时的策略，不能拿坏值调度。
+	r2, _, _ := newTestReporter(t, Options{
+		Sampler:  &fakeSampler{snaps: []sensor.Snapshot{{ObservedAt: now}}},
+		PolicyFn: func() Policy { return Policy{} },
+	})
+	if next, err := r2.Tick(context.Background()); err != nil || next != DefaultPolicy().Active {
+		t.Errorf("invalid dynamic policy: next=%v err=%v, want %v", next, err, DefaultPolicy().Active)
+	}
+}

@@ -68,8 +68,10 @@ const (
 	niifWarning = 0x00000002
 	niifError   = 0x00000003
 
-	// 气泡事件码（低 16 位有效）。
+	// 托盘交互事件码（回调消息的 lParam 低 16 位有效）。
 	ninBalloonUserClick = 0x0405
+	wmLButtonUp         = 0x0202
+	wmRButtonUp         = 0x0205
 
 	// 默认应用图标资源 IDI_APPLICATION。
 	idiApplication = 32512
@@ -132,6 +134,14 @@ type msgW struct {
 	Private uint32
 }
 
+// 编译期断言：托盘实现同时满足三个可选能力接口。
+var (
+	_ Notifier        = (*TrayNotifier)(nil)
+	_ TrayAware       = (*TrayNotifier)(nil)
+	_ TrayClickAware  = (*TrayNotifier)(nil)
+	_ ActivationAware = (*TrayNotifier)(nil)
+)
+
 // TrayNotifier 是 Windows 托盘气泡通知实现。
 type TrayNotifier struct {
 	logger *slog.Logger
@@ -150,6 +160,7 @@ type TrayNotifier struct {
 	currentID string
 	closed    bool
 	activated func(string)
+	trayClick func()
 	closeOnce sync.Once
 }
 
@@ -170,6 +181,21 @@ func NewPlatformNotifier(logger *slog.Logger) Notifier {
 func (t *TrayNotifier) SetOnActivate(fn func(notificationID string)) {
 	t.mu.Lock()
 	t.activated = fn
+	t.mu.Unlock()
+}
+
+// Ensure 提前创建隐藏窗口和托盘图标，不依赖第一条通知。
+func (t *TrayNotifier) Ensure(ctx context.Context) error {
+	return t.ensure(ctx)
+}
+
+// SetOnTrayClick 注册「用户点击托盘图标」回调（左键或右键）。
+//
+// 回调在独立 goroutine 里执行：窗口线程需要自己跑消息循环，
+// 不能在托盘线程里直接创建/激活设置窗口。
+func (t *TrayNotifier) SetOnTrayClick(fn func()) {
+	t.mu.Lock()
+	t.trayClick = fn
 	t.mu.Unlock()
 }
 
@@ -370,7 +396,8 @@ const wmAppNotify = 0x0400 + 1 // WM_USER + 1
 func (t *TrayNotifier) wndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	switch msg {
 	case wmAppNotify:
-		if uint32(lparam)&0xFFFF == ninBalloonUserClick {
+		switch uint32(lparam) & 0xFFFF {
+		case ninBalloonUserClick:
 			t.mu.Lock()
 			id := t.currentID
 			cb := t.activated
@@ -378,7 +405,13 @@ func (t *TrayNotifier) wndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr)
 			if cb != nil && id != "" {
 				go cb(id)
 			}
-			return 0
+		case wmLButtonUp, wmRButtonUp:
+			t.mu.Lock()
+			click := t.trayClick
+			t.mu.Unlock()
+			if click != nil {
+				go click()
+			}
 		}
 		return 0
 	case wmClose:

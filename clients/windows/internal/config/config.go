@@ -1,7 +1,11 @@
 // Package config 负责 Windows 客户端的运行配置。
 //
-// 优先级：命令行 flag > 环境变量 > 默认值。
-// 所有时长用 time.Duration；对外暴露的 flag 用秒表示，避免用户写 Go duration 字符串。
+// 优先级：命令行 flag > 环境变量 > 配置文件 > 默认值。
+// 配置文件是 %APPDATA%\attention-gateway\config.json（格式见 file.go），
+// 既可以用设置窗口修改，也可以手工编辑；加载失败时会退回默认值继续启动。
+//
+// 所有时长用 time.Duration；对外暴露的 flag、环境值和配置文件都用秒表示，
+// 避免用户写 Go duration 字符串。
 package config
 
 import (
@@ -9,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,6 +28,34 @@ const (
 	EnvToken     = "AGW_TOKEN"
 	EnvDeviceID  = "AGW_DEVICE_ID"
 	EnvSpoolPath = "AGW_SPOOL_PATH"
+
+	// EnvConfigPath 覆盖配置文件路径，主要给测试和便携部署使用。
+	// 不设置时使用 %APPDATA%\attention-gateway\config.json。
+	EnvConfigPath = "AGW_CONFIG"
+)
+
+// 配置项键名。用于 JSON 字段、flag 映射，以及判断「这一项是否被环境变量/flag 固定」。
+const (
+	KeyServerURL         = "serverUrl"
+	KeyToken             = "token"
+	KeyDeviceID          = "deviceId"
+	KeySpoolPath         = "spoolPath"
+	KeySpoolMax          = "spoolMax"
+	KeyActiveInterval    = "activeInterval"
+	KeyIdleInterval      = "idleInterval"
+	KeyDeepIdleInterval  = "deepIdleInterval"
+	KeyDeepIdleThreshold = "deepIdleThreshold"
+	KeyInputActiveWindow = "inputActiveWindow"
+	KeyPollInterval      = "pollInterval"
+	KeyHTTPTimeout       = "httpTimeout"
+	KeyLogLevel          = "logLevel"
+	KeyLogFile           = "logFile"
+)
+
+// 界面语言（只有设置窗口使用，不影响上报协议）。
+const (
+	LangZH = "zh"
+	LangEN = "en"
 )
 
 // Config 是客户端运行配置。
@@ -50,9 +83,15 @@ type Config struct {
 	LogLevel string
 	LogFile  string
 
+	// Language 是设置窗口的界面语言（zh / en），会随配置文件持久化。
+	Language string
+
 	// Probe 只采样一次并打印，用于安装后自检。
-	Probe   bool
+	Probe bool
+	// Version 打印版本后退出。
 	Version bool
+	// ShowSettings 启动时直接打开设置窗口（不持久化）。
+	ShowSettings bool
 }
 
 // Default 返回默认配置。
@@ -71,15 +110,63 @@ func Default() Config {
 		HTTPTimeout:       10 * time.Second,
 		SpoolMax:          2000,
 		LogLevel:          "info",
+		Language:          LangZH,
 	}
 }
 
-// Load 从环境变量和命令行参数加载配置。
+// LoadResult 是一次完整加载的结果。
 //
-// args 不含程序名（传 os.Args[1:]）；out 用于打印 usage。
+// File 是磁盘上的配置（叠加默认值），Config 是按优先级合并后的生效配置，
+// Overrides 记录哪些键被环境变量或命令行固定（设置窗口据此提示用户）。
+type LoadResult struct {
+	Config      Config
+	File        Config
+	Path        string
+	Overrides   Overrides
+	FileErr     error
+	FileMissing bool
+}
+
+// Load 从配置文件、环境变量和命令行参数加载配置。
+//
+// args 不含程序名（传 os.Args[1:]）；out 用于打印 usage 和配置文件告警。
+// 配置文件损坏不算致命错误：告警后按默认值继续，保证客户端还能上报。
 func Load(args []string, out io.Writer) (Config, error) {
-	cfg := Default()
-	applyEnv(&cfg)
+	res, err := LoadAll(args, out)
+	if err != nil {
+		return Config{}, err
+	}
+	return res.Config, nil
+}
+
+// LoadAll 与 Load 相同，但额外返回配置文件来源、覆盖项等元数据。
+func LoadAll(args []string, out io.Writer) (LoadResult, error) {
+	res := LoadResult{Config: Default(), File: Default(), Overrides: Overrides{}}
+
+	path, pathErr := Path()
+	res.Path = path
+	if pathErr != nil {
+		// 找不到用户配置目录（例如非 Windows 的受限环境）：不加载文件，继续运行。
+		res.FileErr = pathErr
+	} else {
+		fileCfg, err := LoadFile(path)
+		switch {
+		case err == nil:
+			res.File = fileCfg
+		case errors.Is(err, os.ErrNotExist):
+			res.FileMissing = true
+		default:
+			res.FileErr = err
+		}
+	}
+	if out != nil && res.FileErr != nil {
+		fmt.Fprintf(out, "config: ignoring %s: %v\n", path, res.FileErr)
+	}
+
+	// 先套文件值，再套环境变量，最后解析 flag；flag 的默认值就是当前合并结果，
+	// 因此三者天然满足 flag > env > file > default。
+	cfg := res.File
+	applyEnv(&cfg, res.Overrides)
 
 	fs := flag.NewFlagSet("agw-agent", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -103,31 +190,85 @@ func Load(args []string, out io.Writer) (Config, error) {
 	fs.StringVar(&cfg.LogFile, "log-file", cfg.LogFile, "日志文件路径（默认写 stderr）")
 	fs.BoolVar(&cfg.Probe, "probe", false, "只采样一次并打印结果")
 	fs.BoolVar(&cfg.Version, "version", false, "打印版本后退出")
+	fs.BoolVar(&cfg.ShowSettings, "show-settings", false, "启动时打开设置窗口")
 
 	if err := fs.Parse(args); err != nil {
-		return Config{}, err
+		return LoadResult{}, err
 	}
 	if fs.NArg() > 0 {
-		return Config{}, fmt.Errorf("config: unexpected arguments: %v", strings.Join(fs.Args(), " "))
+		return LoadResult{}, fmt.Errorf("config: unexpected arguments: %v", strings.Join(fs.Args(), " "))
 	}
-	cfg.ServerURL = strings.TrimRight(strings.TrimSpace(cfg.ServerURL), "/")
-	cfg.DeviceID = strings.TrimSpace(cfg.DeviceID)
-	return cfg, cfg.Validate()
+	fs.Visit(func(f *flag.Flag) {
+		if key, ok := flagKeys[f.Name]; ok {
+			res.Overrides[key] = true
+		}
+	})
+	normalize(&cfg)
+	res.Config = cfg
+	if err := cfg.Validate(); err != nil {
+		return LoadResult{}, err
+	}
+	return res, nil
 }
 
-func applyEnv(cfg *Config) {
+// Overrides 记录被环境变量或命令行固定、从而优先于配置文件的配置项。
+type Overrides map[string]bool
+
+// Has 报告某个键是否被环境变量/命令固定。
+func (o Overrides) Has(key string) bool { return o[key] }
+
+// NormalizeLanguage 把任意语言标识规范成 zh / en，未知值按中文处理。
+func NormalizeLanguage(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case LangEN, "en-us", "en_us", "english":
+		return LangEN
+	default:
+		return LangZH
+	}
+}
+
+func applyEnv(cfg *Config, overrides Overrides) {
 	if v := os.Getenv(EnvServerURL); v != "" {
 		cfg.ServerURL = v
+		overrides[KeyServerURL] = true
 	}
 	if v := os.Getenv(EnvToken); v != "" {
 		cfg.Token = v
+		overrides[KeyToken] = true
 	}
 	if v := os.Getenv(EnvDeviceID); v != "" {
 		cfg.DeviceID = v
+		overrides[KeyDeviceID] = true
 	}
 	if v := os.Getenv(EnvSpoolPath); v != "" {
 		cfg.SpoolPath = v
+		overrides[KeySpoolPath] = true
 	}
+}
+
+// flagKeys 把 flag 名映射到配置项键名。
+var flagKeys = map[string]string{
+	"server":              KeyServerURL,
+	"token":               KeyToken,
+	"device-id":           KeyDeviceID,
+	"spool":               KeySpoolPath,
+	"spool-max":           KeySpoolMax,
+	"active-interval":     KeyActiveInterval,
+	"idle-interval":       KeyIdleInterval,
+	"deep-idle-interval":  KeyDeepIdleInterval,
+	"deep-idle-threshold": KeyDeepIdleThreshold,
+	"input-window":        KeyInputActiveWindow,
+	"poll-interval":       KeyPollInterval,
+	"http-timeout":        KeyHTTPTimeout,
+	"log-level":           KeyLogLevel,
+	"log-file":            KeyLogFile,
+}
+
+func normalize(cfg *Config) {
+	cfg.ServerURL = strings.TrimRight(strings.TrimSpace(cfg.ServerURL), "/")
+	cfg.DeviceID = strings.TrimSpace(cfg.DeviceID)
+	cfg.LogLevel = strings.ToLower(strings.TrimSpace(cfg.LogLevel))
+	cfg.Language = NormalizeLanguage(cfg.Language)
 }
 
 // Validate 检查配置自洽性。
@@ -177,7 +318,26 @@ func (c Config) Validate() error {
 	if c.InputActiveWindow <= 0 {
 		return errors.New("config: input window must be positive")
 	}
+	if _, ok := ParseLogLevel(c.LogLevel); !ok {
+		return fmt.Errorf("config: unknown log level %q", c.LogLevel)
+	}
 	return nil
+}
+
+// ParseLogLevel 把日志级别名转成 slog.Level；第二返回值表示是否认识该名称。
+func ParseLogLevel(s string) (slog.Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, true
+	case "info", "":
+		return slog.LevelInfo, true
+	case "warn":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	default:
+		return slog.LevelInfo, false
+	}
 }
 
 func defaultDeviceID() string {

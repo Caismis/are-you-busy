@@ -59,6 +59,10 @@ type Options struct {
 	Acker      Acker
 	Notifier   Notifier
 	PollPeriod time.Duration
+	// PollPeriodFn 返回当前轮询间隔，用于配置热更新；非 nil 时优先使用它。
+	PollPeriodFn func() time.Duration
+	// DeviceIDFn 返回当前设备 ID，用于配置热更新；返回空串表示保持 DeviceID。
+	DeviceIDFn func() string
 	// DedupeTTL 是同一条通知在这个时间窗内只弹一次。
 	DedupeTTL time.Duration
 	Logger    *slog.Logger
@@ -67,14 +71,16 @@ type Options struct {
 
 // Worker 轮询待投递通知并弹窗。
 type Worker struct {
-	deviceID   string
-	source     Source
-	acker      Acker
-	notifier   Notifier
-	pollPeriod time.Duration
-	dedupeTTL  time.Duration
-	logger     *slog.Logger
-	now        func() time.Time
+	deviceID     string
+	source       Source
+	acker        Acker
+	notifier     Notifier
+	pollPeriod   time.Duration
+	pollPeriodFn func() time.Duration
+	deviceIDFn   func() string
+	dedupeTTL    time.Duration
+	logger       *slog.Logger
+	now          func() time.Time
 
 	mu      sync.Mutex
 	seen    map[string]time.Time
@@ -108,22 +114,24 @@ func NewWorker(opts Options) (*Worker, error) {
 		opts.Now = time.Now
 	}
 	return &Worker{
-		deviceID:   opts.DeviceID,
-		source:     opts.Source,
-		acker:      opts.Acker,
-		notifier:   opts.Notifier,
-		pollPeriod: opts.PollPeriod,
-		dedupeTTL:  opts.DedupeTTL,
-		logger:     opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
-		now:        opts.Now,
-		seen:       make(map[string]time.Time),
-		unacked:    make(map[string]protocol.AckRequest),
+		deviceID:     opts.DeviceID,
+		source:       opts.Source,
+		acker:        opts.Acker,
+		notifier:     opts.Notifier,
+		pollPeriod:   opts.PollPeriod,
+		pollPeriodFn: opts.PollPeriodFn,
+		deviceIDFn:   opts.DeviceIDFn,
+		dedupeTTL:    opts.DedupeTTL,
+		logger:       opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
+		now:          opts.Now,
+		seen:         make(map[string]time.Time),
+		unacked:      make(map[string]protocol.AckRequest),
 	}, nil
 }
 
 // Run 持续轮询，直到 ctx 取消。
 func (w *Worker) Run(ctx context.Context) error {
-	next := w.pollPeriod
+	next := w.currentPollPeriod()
 	for {
 		_, suggested, err := w.Poll(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -132,7 +140,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		if suggested > 0 {
 			next = clampPoll(suggested)
 		} else {
-			next = w.pollPeriod
+			next = w.currentPollPeriod()
 		}
 		timer := time.NewTimer(next)
 		select {
@@ -149,7 +157,7 @@ func (w *Worker) Run(ctx context.Context) error {
 func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 	w.retryUnacked(ctx)
 
-	res, err := w.source.PendingNotifications(ctx, w.deviceID)
+	res, err := w.source.PendingNotifications(ctx, w.currentDeviceID())
 	if err != nil {
 		return 0, 0, err
 	}
@@ -273,6 +281,29 @@ func (w *Worker) pruneLocked(now time.Time) {
 			delete(w.seen, id)
 		}
 	}
+}
+
+// currentPollPeriod 返回当前配置的轮询间隔。
+//
+// 注意：如果 server 通过 nextPollAfterSeconds 建议了更长的间隔，
+// 本轮会继续按建议值等待，新配置在下一轮生效。
+func (w *Worker) currentPollPeriod() time.Duration {
+	if w.pollPeriodFn != nil {
+		if d := w.pollPeriodFn(); d > 0 {
+			return d
+		}
+	}
+	return w.pollPeriod
+}
+
+// currentDeviceID 返回当前设备 ID。
+func (w *Worker) currentDeviceID() string {
+	if w.deviceIDFn != nil {
+		if id := w.deviceIDFn(); id != "" {
+			return id
+		}
+	}
+	return w.deviceID
 }
 
 func clampPoll(d time.Duration) time.Duration {

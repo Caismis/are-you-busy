@@ -1,0 +1,117 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/attention-gateway/client-windows/internal/protocol"
+)
+
+func TestDynamicAppliesNewEndpointAndTracksStats(t *testing.T) {
+	var hits1, hits2 atomic.Int32
+	server1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits1.Add(1)
+		if got := r.Header.Get("Authorization"); got != "Bearer t1" {
+			t.Errorf("Authorization = %q", got)
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server1.Close()
+
+	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits2.Add(1)
+		if got := r.Header.Get("Authorization"); got != "Bearer t2" {
+			t.Errorf("Authorization = %q", got)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server2.Close()
+
+	d, err := NewDynamic(server1.URL, "t1", "dev-1", 2*time.Second)
+	if err != nil {
+		t.Fatalf("NewDynamic: %v", err)
+	}
+	sigs := []protocol.Signal{protocol.NewSignal("", protocol.SignalPayload{}, time.Now())}
+	if err := d.PostSignals(context.Background(), sigs); err != nil {
+		t.Fatalf("PostSignals: %v", err)
+	}
+	if hits1.Load() != 1 {
+		t.Errorf("server1 hits = %d", hits1.Load())
+	}
+	if !d.Stats().Connected() {
+		t.Errorf("stats after success = %+v", d.Stats())
+	}
+
+	if err := d.Apply(server2.URL, "t2", "dev-2", 2*time.Second); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if d.DeviceID() != "dev-2" {
+		t.Errorf("DeviceID = %q", d.DeviceID())
+	}
+	err = d.PostSignals(context.Background(), sigs)
+	if err == nil {
+		t.Fatal("PostSignals succeeded against 500 server")
+	}
+	if hits2.Load() != 1 {
+		t.Errorf("server2 hits = %d", hits2.Load())
+	}
+	stats := d.Stats()
+	if stats.Connected() {
+		t.Error("stats should report disconnected after failure")
+	}
+	if stats.LastError == "" || stats.LastErrorAt.IsZero() {
+		t.Errorf("error stats not recorded: %+v", stats)
+	}
+
+	// 成功后恢复已连接。
+	if err := d.Apply(server1.URL, "t1", "dev-1", 2*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.PostSignals(context.Background(), sigs); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Stats().Connected() {
+		t.Errorf("stats should reconnect: %+v", d.Stats())
+	}
+
+	// 非法参数不能破坏正在使用的 client。
+	if err := d.Apply("ftp://bad", "t", "dev", time.Second); err == nil {
+		t.Fatal("Apply accepted non-http URL")
+	}
+	if err := d.Apply(server1.URL, "t", "", time.Second); err == nil {
+		t.Fatal("Apply accepted empty device id")
+	}
+	if err := d.PostSignals(context.Background(), sigs); err != nil {
+		t.Fatalf("old client should remain usable: %v", err)
+	}
+}
+
+func TestDynamicConcurrentApply(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			_ = d.Apply(server.URL, "t", "dev", time.Second)
+		}
+	}()
+	sigs := []protocol.Signal{protocol.NewSignal("dev", protocol.SignalPayload{}, time.Now())}
+	for i := 0; i < 50; i++ {
+		if err := d.PostSignals(context.Background(), sigs); err != nil {
+			t.Fatalf("PostSignals: %v", err)
+		}
+	}
+	<-done
+}

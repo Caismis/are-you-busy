@@ -171,9 +171,40 @@ class NotificationDispatcher(private val context: Context) {
             }
         }
 
+        /**
+         * 通道名/描述按 id 取本地化资源。
+         *
+         * 为什么不让 core 直接带文案：core 是纯 JVM 模块，不能引用 R.string；
+         * 而通道名会显示在系统设置里，必须跟着应用语言变。
+         * 所以 core 只定义 id 与行为（重要性/声音/震动），文案在 app 层映射。
+         *
+         * **已知限制**：通道一旦创建，系统就不允许改名称和重要性。
+         * 用户在中文下创建过通道、之后切到英文，系统设置里仍显示中文。
+         * 这是 Android 的既定行为，不改（删了重建会把用户自定义的通道设置一起清掉）。
+         */
+        private fun NotificationChannelSpec.localizedName(context: Context): String =
+            context.getString(channelNameRes(this))
+
+        private fun NotificationChannelSpec.localizedDescription(context: Context): String =
+            context.getString(channelDescriptionRes(this))
+
+        private fun channelNameRes(spec: NotificationChannelSpec): Int = when (spec.id) {
+            NotificationChannels.URGENT.id -> R.string.channel_urgent_name
+            NotificationChannels.HIGH.id -> R.string.channel_high_name
+            NotificationChannels.LOW.id -> R.string.channel_low_name
+            else -> R.string.channel_normal_name
+        }
+
+        private fun channelDescriptionRes(spec: NotificationChannelSpec): Int = when (spec.id) {
+            NotificationChannels.URGENT.id -> R.string.channel_urgent_desc
+            NotificationChannels.HIGH.id -> R.string.channel_high_desc
+            NotificationChannels.LOW.id -> R.string.channel_low_desc
+            else -> R.string.channel_normal_desc
+        }
+
         private fun NotificationChannelSpec.toAndroidChannel(context: Context): NotificationChannel =
-            NotificationChannel(id, name, importance.androidLevel).apply {
-                description = this@toAndroidChannel.description
+            NotificationChannel(id, localizedName(context), importance.androidLevel).apply {
+                description = localizedDescription(context)
                 enableVibration(vibrate)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE

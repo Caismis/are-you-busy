@@ -51,11 +51,69 @@ clients/android/
 
 当前状态（容器内实际执行过，没有真机/模拟器）：
 
-- `:core`：**71 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间）。
-- `:app`：`assembleDebug` 编译通过、产出 debug APK；`:app` 的 13 个纯逻辑单测通过；
-  `lintDebug` 无 error（仅剩「电池优化权限涉及商店政策」「AGP/依赖有新版本」这类预期提示）。
-- **采集 / 保活 / 通知的真实行为必须在真机上按 `docs/KEEP_ALIVE.md` 第 3 节的清单逐条验证**，
-  尤其第 4 节列的 ROM 差异——这部分任何代码都替代不了。
+- `:core`：**106 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
+  连接测试判定、token 加密降级）。
+- `:app`：`assembleDebug` 编译通过、产出 debug APK；**32 个单测通过**（厂商识别、地址归一化、
+  连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
+- **采集 / 保活 / 通知 / 加密 / 语言切换的真实行为必须在真机上验证**，
+  清单见本文件末尾「必须真机验证」。
+
+## 国际化（中英双语）
+
+- `app/src/main/res/values/strings.xml` —— **英文**，默认语言。任何非中文系统都会回退到这里。
+- `app/src/main/res/values-zh/strings.xml` —— 简体中文。
+
+界面文案、屏幕状态、应用分类、时间描述、权限状态、OEM 保活步骤、通知通道名全部走资源，
+代码里不再硬编码任何用户可见文字。
+
+语言切换用 AndroidX **per-app language**（`AppCompatDelegate.setApplicationLocales`），
+入口在主界面「语言」按钮，选项：跟随系统 / English / 简体中文。
+它只影响本应用，Android 13+ 还会出现在系统的「应用语言」列表里。
+`AgwApp.onCreate` 里会在任何 Activity 创建前同步一次，避免首帧闪回系统语言。
+
+`StringResourceParityTest` 会强制中英键集合一致、占位符一致、英文资源里不残留中文——
+少翻一个键不会报错，只会静默回退成英文，所以用测试兜住。
+
+**已知限制**：通知通道的名称和重要性在**首次创建后**系统就不允许修改。
+如果用户在中文下创建过通道、之后切到英文，系统设置里仍显示中文。
+这是 Android 的既定行为；删掉重建会把用户自己调过的通道设置一起清掉，所以不做。
+
+## 连接测试
+
+主界面「测试连接」按钮，语义与 Windows 端（`clients/windows/internal/settings/tester.go`）一致：
+
+1. `GET /healthz` —— **不带 token**，确认 server 活着；
+2. `GET /api/v1/status` —— **带 token**，确认鉴权和 API 正常。
+
+healthz 失败就不再测 status——避免把「地址写错了」显示成「token 错了」。
+结果展示四段信息：成败、失败原因、HTTP 状态码、各自毫秒延迟。
+
+判定逻辑在 core 的 `ConnectionTestResult.summary`（有单测覆盖全部分支）：
+`BAD_URL` / `HEALTH_FAILED` / `UNAUTHORIZED` / `STATUS_BAD_STATUS` / `STATUS_FAILED` / `OK`。
+401/403 单独归类为「认证失败」，因为这是最常见的配置错误。
+
+测试在协程里跑，不阻塞 UI；超时 6 秒（比心跳客户端的 15 秒短——用户点了按钮在等）。
+用**待测试的**地址和 token，不读已保存的配置，方便先测再存。
+
+## token 加密存储
+
+token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
+（MasterKey 在 Android Keystore，AES256_GCM 加密值、AES256_SIV 加密键），
+与普通设置分开存在 `agw_secrets` 文件里。
+
+降级策略（`core/secret/SecretStore.kt`，有完整单测）：
+
+| 情况 | 行为 |
+|---|---|
+| 正常 | 读写加密存储 |
+| 旧版本残留明文 token | 一次性迁移进加密存储，**成功后立刻删明文** |
+| 迁移写入失败 | 保留明文不删（宁可多试一次，不能丢用户 token） |
+| 读取抛异常（密钥丢失 / 数据被篡改） | 吞掉异常、**清掉坏值**、返回空串，并标记 `tokenWasReset` |
+| 主密钥损坏 | 删掉加密文件重建一次 |
+| Keystore 完全不可用 | 降级为内存存储（本次运行可用，重启需重填），并记 error 日志 |
+| 写入失败 | 返回 false，UI 提示「Token 无法安全保存」，不假装成功 |
+
+读坏后主界面会弹一次提示（每个进程最多一次），让用户重新填。
 
 ## 采集了什么、从哪来、有什么限制
 
@@ -123,8 +181,45 @@ clients/android/
 - 未做多设备合并、未做通知合并摘要（`batch` 策略由 server 决定，客户端只展示）。
 - 没有真机验证：所有 ROM 行为（尤其保活）以 `docs/KEEP_ALIVE.md` 的验证清单为准。
 
+## 必须真机验证
+
+容器里跑不了模拟器，下面这些只能靠真机确认（按优先级排序）：
+
+**测试连接**
+1. 地址填错（例如 `192.168.1.99`）→ 应显示「连不上服务器」，且**不**提示 token 问题。
+2. server 没起 / 手机没连同一局域网 → 应在 6 秒内显示超时或连接失败，按钮恢复可点。
+3. token 填错 → `/healthz` 通过、`/api/v1/status` 返回 401 → 显示「认证失败（HTTP 401）」。
+4. token 留空但 server 开了鉴权 → 同样应显示 401，而不是笼统的网络错误。
+5. 正常配置 → 显示两段毫秒延迟，数值合理（局域网通常 < 100 ms）。
+6. 点击时界面不卡顿（协程在 IO 线程），连点不会重复发请求。
+
+**中英双语**
+7. 系统语言为中文时首次启动 → 全中文；英文系统 → 全英文。
+8. 在应用内切到 English → 界面、通知、系统设置里的应用名/通道名都变英文。
+9. 切换后回到桌面再进入 → 语言保持（`AppCompatDelegate` 持久化）。
+10. Android 12 及以下（per-app locale 走 AndroidX 兼容层）切换后是否立即生效、有无闪回。
+11. 中文下收到通知 → 标题/正文是 server 给的原文，但通道名、「暂停采集」按钮等是中文。
+
+**token 加密**
+12. 全新安装填 token → 杀掉进程重进，token 仍在。
+13. 从旧版本升级（明文 token）→ token 自动迁移，`/data/data/.../shared_prefs/agw_settings.xml`
+    里 **不再有** token 字段，`agw_secrets.xml` 里是密文。
+14. 用 adb 篡改/删除 `agw_secrets.xml` 后启动 → 不崩溃，提示「Token 无法解密，已清除，请重新填写」。
+15. 备份恢复 / 换机后启动 → 同上，不崩溃。
+16. 关闭锁屏密码后重新设置（Keystore 失效场景）→ 不崩溃，可重填。
+
+**保活**（详见 `docs/KEEP_ALIVE.md` 第 3 节）
+17. 锁屏 15 分钟，采样时间戳是否继续走。
+18. 重启手机后服务是否自启（考验厂商白名单）。
+19. 最近任务划掉后 2–3 分钟是否复活（考验 WorkManager 看门狗）。
+
 ## 隐私
 
 采集内容只发往用户自己配置的 server（局域网 HTTP，可用 bearer token）。
-不做任何本地统计上报、不接入第三方 SDK、`allowBackup=false`（token 不会进系统备份）。
-server 地址与 token 存在本机 SharedPreferences，只在 `Authorization` 头里使用。
+不做任何本地统计上报、不接入第三方 SDK、`allowBackup=false`（加密文件不会进系统备份，
+也就不会出现「恢复到新机后密钥对不上」的情况）。
+
+存储位置：
+- server 地址、设备 id、开关、运行统计 → 普通 SharedPreferences（`agw_settings`），非秘密。
+- **token → EncryptedSharedPreferences（`agw_secrets`），AES256_GCM + Keystore 主密钥。**
+- token 只在 `Authorization: Bearer` 头里出现；界面输入框用密码样式，不显示明文。

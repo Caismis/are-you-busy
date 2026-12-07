@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 简体中文。键名与 values/strings.xml 完全一致，缺键会回退到英文。 -->
+<resources>
+    <string name="app_name">注意力网关</string>
+    <string name="keep_alive_title">保活设置</string>
+
+    <!-- 前台服务常驻通知 -->
+    <string name="fg_channel_name">网关运行状态</string>
+    <string name="fg_channel_description">保持采集与通知投递运行。这条通知常驻，不可划掉。</string>
+    <string name="fg_title">注意力网关运行中</string>
+    <string name="fg_text_waiting">等待首次采集…</string>
+    <string name="fg_text_locked">锁屏 · 低频采样</string>
+    <string name="fg_text_screen_off">熄屏 · 低频采样</string>
+    <string name="fg_text_active">亮屏 · %1$s</string>
+    <string name="fg_action_stop">暂停采集</string>
+
+    <!-- 主界面：标题与说明 -->
+    <string name="main_subtitle">只上报原始信号，忙碌判断在 server 侧</string>
+    <string name="section_status">当前状态</string>
+    <string name="section_permissions">权限与保活</string>
+    <string name="section_connection">连接</string>
+
+    <!-- 主界面：状态行标签 -->
+    <string name="label_service">采集服务</string>
+    <string name="label_screen">屏幕</string>
+    <string name="label_foreground">前台应用</string>
+    <string name="label_category">分类</string>
+    <string name="label_streak">本次连续使用</string>
+    <string name="label_queue">待上传 / 待回执</string>
+    <string name="label_last_signal">最近采样</string>
+    <string name="label_last_upload">最近上报</string>
+    <string name="label_last_error">最近错误</string>
+    <string name="label_server">服务器</string>
+    <string name="label_device_id">设备 ID</string>
+
+    <!-- 主界面：按钮 -->
+    <string name="action_start">启动采集</string>
+    <string name="action_stop">暂停</string>
+    <string name="action_flush">立即上报</string>
+    <string name="action_keep_alive">保活设置</string>
+    <string name="action_app_details">应用详情</string>
+    <string name="action_edit_config">修改服务器 / Token</string>
+    <string name="action_test_connection">测试连接</string>
+    <string name="action_language">语言</string>
+
+    <!-- 状态值 -->
+    <string name="state_running">运行中</string>
+    <string name="state_stopped">未运行</string>
+    <string name="value_unknown">未知</string>
+    <string name="value_none">无</string>
+    <string name="value_never">从未</string>
+    <string name="value_foreground_unknown">未知（无使用权限或锁屏）</string>
+    <string name="value_duration">%1$d 分 %2$d 秒</string>
+    <string name="value_queue">%1$d / %2$d</string>
+    <string name="time_seconds_ago">%1$d 秒前</string>
+    <string name="time_minutes_ago">%1$d 分钟前</string>
+    <string name="time_hours_ago">%1$d 小时前</string>
+
+    <!-- 屏幕状态 -->
+    <string name="screen_off">熄屏</string>
+    <string name="screen_locked">锁屏界面</string>
+    <string name="screen_active">亮屏使用中</string>
+
+    <!-- 应用分类 -->
+    <string name="category_work">工作</string>
+    <string name="category_communication">通信</string>
+    <string name="category_entertainment">娱乐</string>
+    <string name="category_other">其他</string>
+
+    <!-- 权限状态 -->
+    <string name="perm_line">%1$s：%2$s</string>
+    <string name="perm_notification">通知</string>
+    <string name="perm_usage_access">使用情况访问</string>
+    <string name="perm_battery">电池优化</string>
+    <string name="state_notification_on">已允许</string>
+    <string name="state_notification_off">被关闭（投递会失败）</string>
+    <string name="state_usage_on">已授予</string>
+    <string name="state_usage_off">未授予（只能采锁屏状态）</string>
+    <string name="state_battery_on">已豁免</string>
+    <string name="state_battery_off">未豁免（容易被杀）</string>
+    <string name="notif_public_text">收到一条来自 Agent 的通知</string>
+
+    <!-- 连接设置对话框 -->
+    <string name="dialog_config_title">连接设置</string>
+    <string name="label_server_url">服务器地址</string>
+    <string name="hint_server_url">http://192.168.1.2:8080</string>
+    <string name="label_token">Bearer Token</string>
+    <string name="hint_token">AGW_TOKEN（server 未开鉴权可留空）</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="msg_token_save_failed">Token 无法安全保存，请重试。</string>
+    <string name="msg_token_reset">已保存的 Token 无法解密，已清除，请重新填写。</string>
+
+    <!-- 测试连接 -->
+    <string name="conn_not_run">尚未测试</string>
+    <string name="conn_testing">测试中…</string>
+    <string name="conn_ok">连接成功 · /healthz %1$d ms · /api/v1/status %2$d ms</string>
+    <string name="conn_bad_url_empty">请先填写服务器地址</string>
+    <string name="conn_bad_url_scheme">只支持 http:// 和 https://</string>
+    <string name="conn_bad_url_host">地址里没有主机名</string>
+    <string name="conn_bad_url_port">端口必须是 1–65535 之间的数字</string>
+    <string name="conn_health_network">连不上服务器：%1$s</string>
+    <string name="conn_health_timeout">访问 /healthz 超时（%1$d ms）</string>
+    <string name="conn_health_status">/healthz 返回 HTTP %1$d</string>
+    <string name="conn_health_malformed">/healthz 返回的不是合法 JSON（地址填错了？）</string>
+    <string name="conn_unauthorized">认证失败（HTTP %1$d）—— 请检查 Token</string>
+    <string name="conn_status_status">/api/v1/status 返回 HTTP %1$d</string>
+    <string name="conn_status_network">/api/v1/status 请求失败：%1$s</string>
+    <string name="conn_status_timeout">访问 /api/v1/status 超时（%1$d ms）</string>
+    <string name="conn_status_not_run">/healthz 已通过，但没走到 /api/v1/status</string>
+
+    <!-- 语言切换 -->
+    <string name="dialog_language_title">语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">简体中文</string>
+
+    <!-- 保活页 -->
+    <string name="keep_alive_detected_device">检测到设备：%1$s</string>
+    <string name="keep_alive_section_steps">逐项处理</string>
+    <string name="keep_alive_step_battery">① 忽略电池优化</string>
+    <string name="keep_alive_step_autostart">② 自启动白名单</string>
+    <string name="keep_alive_step_notifications">③ 通知设置</string>
+    <string name="keep_alive_step_usage">④ 使用情况访问</string>
+    <string name="keep_alive_section_path">%1$s 的具体路径</string>
+    <string name="keep_alive_section_traps">这个 ROM 的坑</string>
+    <string name="keep_alive_section_why">为什么需要手动设置</string>
+    <string name="keep_alive_why_body">Android 官方只给了「忽略电池优化」这一个豁免口子；其余的自启动、后台运行、省电策略都是厂商私有的，没有公开 API。前台服务能降低被杀概率，但降不到零。\n\n如果全部设置完仍然被冻结，把「应用详情 → 电池 → 不受限制」也开一遍，并在最近任务里给本应用加锁。</string>
+    <string name="keep_alive_doc_hint">详细说明见仓库 docs/KEEP_ALIVE.md</string>
+    <string name="keep_alive_status_ok_battery">✓ 电池优化已豁免</string>
+    <string name="keep_alive_status_bad_battery">✗ 电池优化未豁免：系统会在待机时冻结后台</string>
+    <string name="keep_alive_status_ok_notifications">✓ 通知已允许</string>
+    <string name="keep_alive_status_bad_notifications">✗ 通知被关闭：server 的投递会全部失败</string>
+    <string name="keep_alive_status_ok_usage">✓ 使用情况访问已授予</string>
+    <string name="keep_alive_status_bad_usage">✗ 使用情况访问未授予：拿不到前台应用，判断精度会掉一大截</string>
+    <string name="keep_alive_status_ok_service">✓ 采集服务在运行</string>
+    <string name="keep_alive_status_bad_service">✗ 采集服务未运行：回到主界面点「启动采集」</string>
+    <string name="keep_alive_summary">电池 %1$s · 通知 %2$s · 服务 %3$s</string>
+    <string name="keep_alive_summary_ignored">已豁免</string>
+    <string name="keep_alive_summary_not_ignored">未豁免</string>
+    <string name="keep_alive_summary_allowed">已允许</string>
+    <string name="keep_alive_summary_denied">被关闭</string>
+    <string name="keep_alive_summary_running">运行中</string>
+    <string name="keep_alive_summary_stopped">未运行</string>
+
+    <!-- 通知通道（在系统设置里显示） -->
+    <string name="channel_urgent_name">紧急 · Agent 等待审批</string>
+    <string name="channel_urgent_desc">Agent 卡住等你的决定，或服务本身故障。会响铃并震动。</string>
+    <string name="channel_high_name">重要</string>
+    <string name="channel_high_desc">高优先级任务完成通知。</string>
+    <string name="channel_normal_name">一般</string>
+    <string name="channel_normal_desc">普通任务完成通知。</string>
+    <string name="channel_low_name">低优先级 · 静默</string>
+    <string name="channel_low_desc">可以稍后看的通知，不响铃。</string>
+
+    <!-- OEM keep-alive guidance -->
+    <string name="oem_xiaomi">小米 / Redmi / POCO（MIUI / HyperOS）</string>
+    <string-array name="oem_xiaomi_steps">
+        <item>设置 → 应用设置 → 应用管理 → 注意力网关 → 自启动：打开</item>
+        <item>同一页 → 省电策略：选「无限制」（默认的「智能限制」会在夜里冻结后台）</item>
+        <item>同一页 → 通知管理：允许通知、允许横幅</item>
+        <item>最近任务界面里，把注意力网关的卡片下拉「加锁」，防止一键清理带走</item>
+    </string-array>
+    <string-array name="oem_xiaomi_notes">
+        <item>MIUI 的「后台弹出界面」权限也要开，否则通知点开可能被拦。</item>
+        <item>关闭「设置 → 省电与电池 → 夜间省电 / 极致省电」。</item>
+    </string-array>
+
+    <string name="oem_huawei">华为 / 荣耀（EMUI / HarmonyOS / MagicOS）</string>
+    <string-array name="oem_huawei_steps">
+        <item>手机管家 → 应用启动管理 → 找到注意力网关 → 关闭「自动管理」→ 手动打开「自启动」「关联启动」「后台活动」</item>
+        <item>设置 → 电池 → 更多电池设置：确保本应用不受「智能省电」限制</item>
+        <item>设置 → 应用和服务 → 应用管理 → 注意力网关 → 耗电详情：允许后台活动</item>
+        <item>最近任务界面下拉卡片的锁图标（部分版本没有）</item>
+    </string-array>
+    <string-array name="oem_huawei_notes">
+        <item>华为的「应用启动管理」是全自动的，必须切到手动，否则后台被一刀切。</item>
+        <item>荣耀新系统里这个页面叫「应用启动管理」，路径相同。</item>
+    </string-array>
+
+    <string name="oem_oppo">OPPO / realme / 一加（ColorOS / realme UI / OxygenOS）</string>
+    <string-array name="oem_oppo_steps">
+        <item>设置 → 电池 → 应用耗电管理（或「更多设置」）→ 注意力网关 → 允许后台运行、允许自启动</item>
+        <item>手机管家 → 权限隐私 → 自启动管理 → 允许注意力网关</item>
+        <item>设置 → 应用管理 → 注意力网关 → 耗电管理：选「允许后台运行」</item>
+        <item>realme / 一加：设置 → 电池 → 关闭「睡眠待机优化」</item>
+    </string-array>
+    <string-array name="oem_oppo_notes">
+        <item>ColorOS 的「应用速冻」会把后台应用直接冻住，务必在本应用的耗电管理里关掉速冻。</item>
+        <item>部分版本把自启动入口放在「手机管家 → 应用管理 → 自启动」。</item>
+    </string-array>
+
+    <string name="oem_vivo">vivo / iQOO（OriginOS / Funtouch OS）</string>
+    <string-array name="oem_vivo_steps">
+        <item>i管家 → 应用管理 → 权限管理 → 自启动：打开注意力网关</item>
+        <item>i管家 → 省电管理 → 后台高耗电：允许注意力网关</item>
+        <item>设置 → 电池 → 后台耗电管理 → 允许后台高耗电</item>
+        <item>设置 → 应用管理 → 权限 → 自启动：打开</item>
+    </string-array>
+    <string-array name="oem_vivo_notes">
+        <item>OriginOS 的「后台高耗电」开关藏在 i 管家里，不在系统设置里。</item>
+        <item>vivo 的「应用冻结」在设置 → 电池 → 后台耗电管理中，一并关掉。</item>
+    </string-array>
+
+    <string name="oem_samsung">三星（One UI）</string>
+    <string-array name="oem_samsung_steps">
+        <item>设置 → 电池 → 后台使用限制 → 把注意力网关加入「从不休眠的应用」</item>
+        <item>设置 → 应用 → 注意力网关 → 电池 → 不受限制</item>
+    </string-array>
+    <string-array name="oem_samsung_notes">
+        <item>三星的省电优化会休眠后台应用，必须显式加入白名单。</item>
+    </string-array>
+
+    <string name="oem_generic">通用（原生 Android / 其他厂商）</string>
+    <string-array name="oem_generic_steps">
+        <item>在「忽略电池优化」里把注意力网关设为「不优化」（下面的按钮）</item>
+        <item>如果系统有「自启动」或「后台限制」开关，允许本应用</item>
+        <item>不要用「省电模式」长期运行，它会限制后台网络</item>
+    </string-array>
+    <string-array name="oem_generic_notes">
+        <item>原生 Android 只需要电池优化豁免；国产 ROM 还需要厂商自启动白名单。</item>
+    </string-array>
+</resources>

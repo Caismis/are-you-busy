@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import com.attentiongateway.android.R
 import com.attentiongateway.android.service.SignalService
 
 /**
@@ -40,9 +41,14 @@ object KeepAliveManager {
      * 直接弹出系统「是否允许忽略电池优化」对话框。
      *
      * 需要 manifest 里声明 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS。
+     * lint 的 BatteryLife 警告针对的是「为了省电而滥用后台」的应用；
+     * 本项目是用户主动安装的常驻采集工具，前台服务 + 常驻通知已经明确告知用户，
+     * 豁免电池优化正是让「用户明知故选」的行为生效，因此就地抑制。
+     *
      * 注意：Google Play 对这条权限有审核，自托管工具类应用没问题；
      * 如果哪天要上架，这里要改成跳到 `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS` 让用户自己找。
      */
+    @Suppress("BatteryLife")
     fun ignoreBatteryOptimizationsIntent(context: Context): Intent =
         Intent(
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -110,11 +116,24 @@ object KeepAliveManager {
         false
     }
 
-    /** 一句话给出当前保活状态，UI 和诊断日志共用。 */
+    /**
+     * 一句话给出当前保活状态，UI 和诊断日志共用。
+     *
+     * 文案全部走资源，切语言后会跟着变；这里只负责挑哪一条。
+     */
     fun statusSummary(context: Context): String {
-        val battery = if (isIgnoringBatteryOptimizations(context)) "已豁免" else "未豁免"
-        val notif = if (notificationsEnabled(context)) "已允许" else "被关闭"
-        val service = if (isServiceRunning()) "运行中" else "未运行"
-        return "电池优化$battery · 通知$notif · 服务$service"
+        val battery = context.getString(
+            if (isIgnoringBatteryOptimizations(context)) R.string.keep_alive_summary_ignored
+            else R.string.keep_alive_summary_not_ignored,
+        )
+        val notif = context.getString(
+            if (notificationsEnabled(context)) R.string.keep_alive_summary_allowed
+            else R.string.keep_alive_summary_denied,
+        )
+        val service = context.getString(
+            if (isServiceRunning()) R.string.keep_alive_summary_running
+            else R.string.keep_alive_summary_stopped,
+        )
+        return context.getString(R.string.keep_alive_summary, battery, notif, service)
     }
 }

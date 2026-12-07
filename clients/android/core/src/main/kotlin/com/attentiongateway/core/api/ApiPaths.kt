@@ -10,6 +10,13 @@ object ApiPaths {
     const val SIGNALS = "/api/v1/signals"
     const val STATUS = "/api/v1/status"
 
+    /**
+     * 健康检查，**免认证**（server 的 `GET /healthz` 不在 auth 中间件后面）。
+     * 「测试连接」先打这个确认 server 活着，再带 token 打 [STATUS] 确认鉴权正常——
+     * 两步分开才能区分「连不上」「连上了但 token 不对」。
+     */
+    const val HEALTHZ = "/healthz"
+
     fun pendingNotifications(deviceId: String): String =
         "/api/v1/notifications/pending?deviceId=" + encodeQuery(deviceId)
 

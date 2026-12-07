@@ -3,6 +3,7 @@ package com.attentiongateway.android.data
 import android.content.Context
 import com.attentiongateway.android.collect.SignalCollector
 import com.attentiongateway.android.net.AgwApiClient
+import com.attentiongateway.android.net.ConnectionTester
 import com.attentiongateway.android.service.NotificationDispatcher
 import com.attentiongateway.core.classify.AppClassifier
 
@@ -23,6 +24,12 @@ class AppContainer(context: Context) {
     val outbox = OutboxStore(appContext)
     val delivered = DeliveredStore(appContext)
     val api = AgwApiClient(settings)
+
+    /**
+     * 「测试连接」用。与 [api] 分开是刻意的：它的超时更短（用户点按钮，等不了 15 秒），
+     * 而且它接受**未保存的**地址和 token，方便用户在对话框里先试再存。
+     */
+    val connectionTester = ConnectionTester()
     val dispatcher = NotificationDispatcher(appContext)
 
     /**

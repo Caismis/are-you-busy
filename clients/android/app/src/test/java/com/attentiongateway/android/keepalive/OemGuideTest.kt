@@ -1,14 +1,21 @@
 package com.attentiongateway.android.keepalive
 
+import com.attentiongateway.android.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 厂商识别与指引的纯逻辑测试。
+ * 厂商识别与指引结构的测试。
  *
- * 这个文件刻意不 import 任何 android.*，所以在普通 JVM 上就能跑（不需要 Robolectric）。
+ * 文案已经挪进资源文件（`values/` 英文、`values-zh/` 中文），这里只验证**结构**：
+ * 识别是否正确、每套指引是否都带了可用的资源 id 和自启动入口候选。
+ * 真正的文案由 lint 的 MissingTranslation 检查兜底（`:app:lintDebug` 会跑）。
+ *
+ * 这个文件刻意不 import 任何 android.*，也不调用 Context.getString，
+ * 所以在普通 JVM 上就能跑（不需要 Robolectric）。
  */
 class OemGuideTest {
 
@@ -39,6 +46,11 @@ class OemGuideTest {
     }
 
     @Test
+    fun `三星单独一套`() {
+        assertEquals("samsung", OemGuide.profileFor("samsung").key)
+    }
+
+    @Test
     fun `认不出的厂商退回通用指引`() {
         assertEquals("generic", OemGuide.profileFor("Google").key)
         assertEquals("generic", OemGuide.profileFor(null).key)
@@ -49,15 +61,28 @@ class OemGuideTest {
         for (key in listOf("xiaomi", "huawei", "oppo", "vivo")) {
             val profile = OemGuide.byKey(key)
             assertTrue("$key 缺少自启动入口", profile.autostartComponents.isNotEmpty())
+            profile.autostartComponents.forEach { spec ->
+                assertTrue("$key 的包名为空", spec.packageName.isNotBlank())
+                assertTrue("$key 的类名为空", spec.className.isNotBlank())
+            }
         }
     }
 
     @Test
-    fun `每家都有可读的文字步骤作为兜底`() {
+    fun `每套指引都指向非空的文案资源`() {
         for (profile in OemGuide.all) {
-            assertTrue("${profile.key} 没有文字步骤", profile.steps.isNotEmpty())
-            assertTrue("${profile.key} 名称是空的", profile.displayName.isNotBlank())
+            assertNotEquals("${profile.key} 的厂商名为空资源", 0, profile.nameRes)
+            assertNotEquals("${profile.key} 的步骤为空资源", 0, profile.stepRes)
+            assertNotEquals("${profile.key} 的坑为空资源", 0, profile.noteRes)
         }
+    }
+
+    @Test
+    fun `每家的资源 id 互不重复`() {
+        val nameIds = OemGuide.all.map { it.nameRes }
+        assertEquals("厂商名资源 id 有重复", nameIds.size, nameIds.toSet().size)
+        val stepIds = OemGuide.all.map { it.stepRes }
+        assertEquals("步骤资源 id 有重复", stepIds.size, stepIds.toSet().size)
     }
 
     @Test
@@ -68,5 +93,12 @@ class OemGuideTest {
     @Test
     fun `未知 key 退回通用指引`() {
         assertEquals("generic", OemGuide.byKey("nokia").key)
+    }
+
+    @Test
+    fun `资源 id 指向的是真实存在的资源`() {
+        // 只是防止重构时把某个 id 删掉后忘记改这里：值为 0 说明资源不存在
+        assertTrue(OemGuide.byKey("xiaomi").nameRes == R.string.oem_xiaomi)
+        assertTrue(OemGuide.byKey("generic").stepRes == R.array.oem_generic_steps)
     }
 }

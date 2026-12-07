@@ -1,41 +1,229 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  默认语言：英文。中文在 values-zh/strings.xml。
+
+  为什么默认是英文：Android 的规则是「找不到匹配语言就回退到默认 values/」。
+  把英文放默认，任何非中文系统都能读到可读文案；中文系统会命中 values-zh。
+  反过来做的话，日文/德文用户会看到中文。
+-->
 <resources>
-    <string name="app_name">注意力网关</string>
-    <string name="keep_alive_title">保活设置</string>
+    <string name="app_name">Attention Gateway</string>
+    <string name="keep_alive_title">Keep-alive settings</string>
 
     <!-- 前台服务常驻通知 -->
-    <string name="fg_channel_name">网关运行状态</string>
-    <string name="fg_channel_description">保持采集与通知投递运行。这条通知常驻，不可划掉。</string>
-    <string name="fg_title">注意力网关运行中</string>
-    <string name="fg_text_waiting">等待首次采集…</string>
-    <string name="fg_text_locked">锁屏 · 低频采样</string>
-    <string name="fg_text_screen_off">熄屏 · 低频采样</string>
-    <string name="fg_text_active">亮屏 · %1$s</string>
-    <string name="fg_action_stop">暂停采集</string>
+    <string name="fg_channel_name">Gateway status</string>
+    <string name="fg_channel_description">Keeps signal collection and notification delivery running. This notification is persistent and cannot be dismissed.</string>
+    <string name="fg_title">Attention Gateway running</string>
+    <string name="fg_text_waiting">Waiting for first sample…</string>
+    <string name="fg_text_locked">Locked · low-frequency sampling</string>
+    <string name="fg_text_screen_off">Screen off · low-frequency sampling</string>
+    <string name="fg_text_active">Screen on · %1$s</string>
+    <string name="fg_action_stop">Pause collection</string>
 
-    <!-- 状态值（主界面） -->
-    <string name="state_running">运行中</string>
-    <string name="state_stopped">未运行</string>
-    <string name="value_unknown">未知</string>
-    <string name="value_none">无</string>
-    <string name="value_never">从未</string>
-    <string name="value_foreground_unknown">未知（无使用权限或锁屏）</string>
-    <string name="value_duration">%1$d 分 %2$d 秒</string>
+    <!-- 主界面：标题与说明 -->
+    <string name="main_subtitle">Raw signals only — busyness is decided on the server</string>
+    <string name="section_status">Current status</string>
+    <string name="section_permissions">Permissions &amp; keep-alive</string>
+    <string name="section_connection">Connection</string>
+
+    <!-- 主界面：状态行标签 -->
+    <string name="label_service">Collection service</string>
+    <string name="label_screen">Screen</string>
+    <string name="label_foreground">Foreground app</string>
+    <string name="label_category">Category</string>
+    <string name="label_streak">Current streak</string>
+    <string name="label_queue">Pending upload / ack</string>
+    <string name="label_last_signal">Last sample</string>
+    <string name="label_last_upload">Last upload</string>
+    <string name="label_last_error">Last error</string>
+    <string name="label_server">Server</string>
+    <string name="label_device_id">Device ID</string>
+
+    <!-- 主界面：按钮 -->
+    <string name="action_start">Start collection</string>
+    <string name="action_stop">Pause</string>
+    <string name="action_flush">Upload now</string>
+    <string name="action_keep_alive">Keep-alive</string>
+    <string name="action_app_details">App details</string>
+    <string name="action_edit_config">Server / token</string>
+    <string name="action_test_connection">Test connection</string>
+    <string name="action_language">Language</string>
+
+    <!-- 状态值 -->
+    <string name="state_running">Running</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="value_unknown">Unknown</string>
+    <string name="value_none">None</string>
+    <string name="value_never">Never</string>
+    <string name="value_foreground_unknown">Unknown (no usage access, or locked)</string>
+    <string name="value_duration">%1$d min %2$d s</string>
     <string name="value_queue">%1$d / %2$d</string>
-    <string name="time_seconds_ago">%1$d 秒前</string>
-    <string name="time_minutes_ago">%1$d 分钟前</string>
-    <string name="time_hours_ago">%1$d 小时前</string>
+    <string name="time_seconds_ago">%1$d s ago</string>
+    <string name="time_minutes_ago">%1$d min ago</string>
+    <string name="time_hours_ago">%1$d h ago</string>
 
-    <!-- 权限状态（主界面） -->
-    <string name="perm_line">%1$s：%2$s</string>
-    <string name="perm_notification">通知</string>
-    <string name="perm_usage_access">使用情况访问</string>
-    <string name="perm_battery">电池优化</string>
-    <string name="state_notification_on">已允许</string>
-    <string name="state_notification_off">被关闭（投递会失败）</string>
-    <string name="state_usage_on">已授予</string>
-    <string name="state_usage_off">未授予（只能采锁屏状态）</string>
-    <string name="state_battery_on">已豁免</string>
-    <string name="state_battery_off">未豁免（容易被杀）</string>
-    <string name="notif_public_text">收到一条来自 Agent 的通知</string>
+    <!-- 屏幕状态 -->
+    <string name="screen_off">Screen off</string>
+    <string name="screen_locked">Lock screen</string>
+    <string name="screen_active">In use</string>
+
+    <!-- 应用分类 -->
+    <string name="category_work">Work</string>
+    <string name="category_communication">Communication</string>
+    <string name="category_entertainment">Entertainment</string>
+    <string name="category_other">Other</string>
+
+    <!-- 权限状态 -->
+    <string name="perm_line">%1$s: %2$s</string>
+    <string name="perm_notification">Notifications</string>
+    <string name="perm_usage_access">Usage access</string>
+    <string name="perm_battery">Battery optimization</string>
+    <string name="state_notification_on">allowed</string>
+    <string name="state_notification_off">disabled (delivery will fail)</string>
+    <string name="state_usage_on">granted</string>
+    <string name="state_usage_off">not granted (locked state only)</string>
+    <string name="state_battery_on">ignored</string>
+    <string name="state_battery_off">not ignored (likely to be killed)</string>
+    <string name="notif_public_text">You have a notification from an agent</string>
+
+    <!-- 连接设置对话框 -->
+    <string name="dialog_config_title">Connection settings</string>
+    <string name="label_server_url">Server address</string>
+    <string name="hint_server_url">http://192.168.1.2:8080</string>
+    <string name="label_token">Bearer token</string>
+    <string name="hint_token">AGW_TOKEN (leave empty if the server has no auth)</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="msg_token_save_failed">Could not save the token securely. Please try again.</string>
+    <string name="msg_token_reset">The stored token could not be decrypted and was cleared. Please enter it again.</string>
+
+    <!-- 测试连接 -->
+    <string name="conn_not_run">Not tested yet</string>
+    <string name="conn_testing">Testing…</string>
+    <string name="conn_ok">Connected · /healthz %1$d ms · /api/v1/status %2$d ms</string>
+    <string name="conn_bad_url_empty">Enter a server address first</string>
+    <string name="conn_bad_url_scheme">Only http:// and https:// are supported</string>
+    <string name="conn_bad_url_host">The address has no host name</string>
+    <string name="conn_bad_url_port">The port must be a number between 1 and 65535</string>
+    <string name="conn_health_network">Cannot reach the server: %1$s</string>
+    <string name="conn_health_timeout">Timed out after %1$d ms while reaching /healthz</string>
+    <string name="conn_health_status">/healthz returned HTTP %1$d</string>
+    <string name="conn_health_malformed">/healthz did not return valid JSON (wrong address?)</string>
+    <string name="conn_unauthorized">Authentication failed (HTTP %1$d) — check the token</string>
+    <string name="conn_status_status">/api/v1/status returned HTTP %1$d</string>
+    <string name="conn_status_network">/api/v1/status failed: %1$s</string>
+    <string name="conn_status_timeout">Timed out after %1$d ms on /api/v1/status</string>
+    <string name="conn_status_not_run">/healthz passed but /api/v1/status was not reached</string>
+
+    <!-- 语言切换 -->
+    <string name="dialog_language_title">Language</string>
+    <string name="language_system">Follow system</string>
+    <string name="language_english">English</string>
+    <string name="language_chinese">简体中文</string>
+
+    <!-- 保活页 -->
+    <string name="keep_alive_detected_device">Detected device: %1$s</string>
+    <string name="keep_alive_section_steps">Do these in order</string>
+    <string name="keep_alive_step_battery">① Ignore battery optimization</string>
+    <string name="keep_alive_step_autostart">② Autostart allowlist</string>
+    <string name="keep_alive_step_notifications">③ Notification settings</string>
+    <string name="keep_alive_step_usage">④ Usage access</string>
+    <string name="keep_alive_section_path">Exact path for %1$s</string>
+    <string name="keep_alive_section_traps">ROM-specific traps</string>
+    <string name="keep_alive_section_why">Why this must be done by hand</string>
+    <string name="keep_alive_why_body">Android only exposes one official exemption — "ignore battery optimization". Autostart, background-running and power-saving policies are vendor-private with no public API. A foreground service lowers the chance of being killed, but never to zero.\n\nIf the app is still frozen after all of the above, also set App details → Battery → Unrestricted, and lock the app in the recent-tasks screen.</string>
+    <string name="keep_alive_doc_hint">Full details: docs/KEEP_ALIVE.md in the repository</string>
+    <string name="keep_alive_status_ok_battery">✓ Battery optimization ignored</string>
+    <string name="keep_alive_status_bad_battery">✗ Battery optimization not ignored: the system will freeze the app in standby</string>
+    <string name="keep_alive_status_ok_notifications">✓ Notifications allowed</string>
+    <string name="keep_alive_status_bad_notifications">✗ Notifications disabled: all server deliveries will fail</string>
+    <string name="keep_alive_status_ok_usage">✓ Usage access granted</string>
+    <string name="keep_alive_status_bad_usage">✗ Usage access not granted: the foreground app is unavailable, accuracy drops sharply</string>
+    <string name="keep_alive_status_ok_service">✓ Collection service running</string>
+    <string name="keep_alive_status_bad_service">✗ Collection service not running: go back and tap "Start collection"</string>
+    <string name="keep_alive_summary">Battery %1$s · Notifications %2$s · Service %3$s</string>
+    <string name="keep_alive_summary_ignored">ignored</string>
+    <string name="keep_alive_summary_not_ignored">not ignored</string>
+    <string name="keep_alive_summary_allowed">allowed</string>
+    <string name="keep_alive_summary_denied">denied</string>
+    <string name="keep_alive_summary_running">running</string>
+    <string name="keep_alive_summary_stopped">stopped</string>
+
+    <!-- 通知通道（在系统设置里显示） -->
+    <string name="channel_urgent_name">Urgent · agent waiting for approval</string>
+    <string name="channel_urgent_desc">An agent is blocked waiting for your decision, or the service itself failed. Rings and vibrates.</string>
+    <string name="channel_high_name">Important</string>
+    <string name="channel_high_desc">High-priority task completion notices.</string>
+    <string name="channel_normal_name">Normal</string>
+    <string name="channel_normal_desc">Ordinary task completion notices.</string>
+    <string name="channel_low_name">Low priority · silent</string>
+    <string name="channel_low_desc">Can be read later. No sound.</string>
+
+    <!-- OEM keep-alive guidance -->
+    <string name="oem_xiaomi">Xiaomi / Redmi / POCO (MIUI / HyperOS)</string>
+    <string-array name="oem_xiaomi_steps">
+        <item>Settings → Apps → Manage apps → Attention Gateway → Autostart: on</item>
+        <item>Same page → Battery saver: choose "No restrictions" (the default "Smart" freezes background apps at night)</item>
+        <item>Same page → Notifications: allow notifications and banners</item>
+        <item>In recent tasks, pull the app card down to lock it so "clean all" does not kill it</item>
+    </string-array>
+    <string-array name="oem_xiaomi_notes">
+        <item>Also allow the "Display pop-up windows while running in the background" permission, otherwise tapping a notification may be blocked.</item>
+        <item>Turn off Settings → Battery &amp; performance → Night power saving / Ultra battery saver.</item>
+    </string-array>
+
+    <string name="oem_huawei">Huawei / Honor (EMUI / HarmonyOS / MagicOS)</string>
+    <string-array name="oem_huawei_steps">
+        <item>Optimizer → App launch → find Attention Gateway → turn OFF "Manage automatically" → enable "Auto-launch", "Secondary launch" and "Run in background"</item>
+        <item>Settings → Battery → More battery settings: make sure this app is not limited by "Smart power saving"</item>
+        <item>Settings → Apps → Apps → Attention Gateway → Power consumption details: allow background activity</item>
+        <item>In recent tasks, pull the card down to lock it (missing on some builds)</item>
+    </string-array>
+    <string-array name="oem_huawei_notes">
+        <item>"App launch" is fully automatic by default — you must switch it to manual, otherwise background is cut off.</item>
+        <item>On newer Honor builds the same page is called "App launch management" with the same path.</item>
+    </string-array>
+
+    <string name="oem_oppo">OPPO / realme / OnePlus (ColorOS / realme UI / OxygenOS)</string>
+    <string-array name="oem_oppo_steps">
+        <item>Settings → Battery → App battery management (or "More settings") → Attention Gateway → allow background running and autostart</item>
+        <item>Phone Manager → Privacy permissions → Autostart manager → allow Attention Gateway</item>
+        <item>Settings → App management → Attention Gateway → Power management: "Allow background running"</item>
+        <item>realme / OnePlus: Settings → Battery → turn off "Sleep standby optimization"</item>
+    </string-array>
+    <string-array name="oem_oppo_notes">
+        <item>ColorOS "App freeze" will freeze background apps outright — disable it in this app\'s power management.</item>
+        <item>Some builds put the autostart entry under Phone Manager → App management → Autostart.</item>
+    </string-array>
+
+    <string name="oem_vivo">vivo / iQOO (OriginOS / Funtouch OS)</string>
+    <string-array name="oem_vivo_steps">
+        <item>iManager → App management → Permission management → Autostart: enable Attention Gateway</item>
+        <item>iManager → Power management → Background high power consumption: allow Attention Gateway</item>
+        <item>Settings → Battery → Background power consumption management → allow high background power use</item>
+        <item>Settings → App management → Attention Gateway → Permissions → Autostart: on</item>
+    </string-array>
+    <string-array name="oem_vivo_notes">
+        <item>On OriginOS the "Background high power consumption" switch lives only in iManager, not in system settings.</item>
+        <item>vivo "App freeze" is under Settings → Battery → Background power consumption management — turn it off too.</item>
+    </string-array>
+
+    <string name="oem_samsung">Samsung (One UI)</string>
+    <string-array name="oem_samsung_steps">
+        <item>Settings → Battery → Background usage limits → add Attention Gateway to "Never sleeping apps"</item>
+        <item>Settings → Apps → Attention Gateway → Battery → Unrestricted</item>
+    </string-array>
+    <string-array name="oem_samsung_notes">
+        <item>Samsung\'s power optimization sleeps background apps; you must explicitly allowlist them.</item>
+    </string-array>
+
+    <string name="oem_generic">Generic (stock Android / other vendors)</string>
+    <string-array name="oem_generic_steps">
+        <item>Set Attention Gateway to "Not optimized" under Battery optimization (button below)</item>
+        <item>If the system has an "Autostart" or "Background restriction" switch, allow this app</item>
+        <item>Do not run in battery saver mode for long periods — it restricts background networking</item>
+    </string-array>
+    <string-array name="oem_generic_notes">
+        <item>Stock Android only needs the battery optimization exemption; Chinese ROMs also need the vendor autostart allowlist.</item>
+    </string-array>
 </resources>

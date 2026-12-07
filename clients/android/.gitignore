@@ -4,6 +4,9 @@ build/
 gradle-app.setting
 local.properties
 
+# Kotlin 编译期产生的本地缓存与错误日志
+.kotlin/
+
 # IDE
 .idea/
 *.iml

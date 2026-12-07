@@ -67,5 +67,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
 
+    // token 加密存储（MasterKey + AES256_GCM）。
+    // 用 1.1.0-alpha06 而不是 1.0.0：1.0.0 的 EncryptedSharedPreferences 在
+    // Android 12+ 上存在已知的「密钥损坏后无法恢复」问题，alpha06 修了并加了 setKeyScheme。
+    implementation(libs.androidx.security.crypto)
+
     testImplementation(libs.junit)
 }

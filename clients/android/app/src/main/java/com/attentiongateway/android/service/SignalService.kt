@@ -1,0 +1,415 @@
+package com.attentiongateway.android.service
+
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.IBinder
+import android.util.Log
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.attentiongateway.android.R
+import com.attentiongateway.android.agwContainer
+import com.attentiongateway.android.collect.CollectedSignal
+import com.attentiongateway.android.collect.UsageAccess
+import com.attentiongateway.android.keepalive.KeepAliveManager
+import com.attentiongateway.android.net.ApiResult
+import com.attentiongateway.core.heartbeat.HeartbeatPolicy
+import com.attentiongateway.core.json.AgwJson
+import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.NotificationAck
+import com.attentiongateway.core.model.RawSignal
+import com.attentiongateway.core.notify.DeliveryPlanner
+import com.attentiongateway.core.outbox.OutboxKind
+import com.attentiongateway.core.time.Rfc3339
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * 采集 + 上报 + 通知投递的主力，一个常驻前台服务。
+ *
+ * 为什么必须是前台服务：普通后台服务在 Android 8+ 活不过几十秒，而我们要以 20 秒的节奏采数据。
+ * 常驻通知就是代价——用户装这类工具就必须接受「通知栏有一条不可划掉的通知」，
+ * 这一点在 docs/KEEP_ALIVE.md 里写清楚了。
+ *
+ * 循环结构（一次 tick）：
+ *   采集 → 入队（先落盘）→ 尝试批量上报 → 按需拉通知 → 按心跳策略 sleep
+ * 任何一步失败都不中断循环：上报失败靠队列退避，拉通知失败靠下个周期。
+ */
+class SignalService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val tickMutex = Mutex()
+    private val heartbeat = HeartbeatPolicy()
+
+    private var loopJob: Job? = null
+    private var lastForegroundText: String? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> onScreenEvent()
+                Intent.ACTION_SCREEN_OFF -> onScreenEvent()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+        val container = agwContainer
+        val dispatcher = container.dispatcher
+        try {
+            startForeground(
+                NotificationDispatcher.FG_NOTIFICATION_ID,
+                dispatcher.buildForegroundNotification(getString(R.string.fg_text_waiting)),
+            )
+        } catch (e: Exception) {
+            // 极少数 ROM / 被系统限制时会拒绝前台服务。不能崩，交给看门狗稍后重试。
+            Log.e(TAG, "startForeground 失败", e)
+        }
+        registerScreenReceiver()
+        ServiceState.update { it.copy(running = true, serverUrl = container.settings.serverUrl, deviceId = container.settings.deviceId) }
+        ensureLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                agwContainer.settings.collectionEnabled = false
+                stopCollection()
+                return START_NOT_STICKY
+            }
+            // 「立即上报」也走完整的一次 tick：采集 + 入队 + 上报，全部在同一个互斥锁下
+            ACTION_FLUSH -> scope.launch { runCatching { tick() } }
+            else -> Unit
+        }
+        // 能收到启动指令就说明用户希望采集继续
+        agwContainer.settings.collectionEnabled = true
+        ensureLoop()
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        isRunning = false
+        loopJob?.cancel()
+        loopJob = null
+        runCatching { unregisterReceiver(screenReceiver) }
+        ServiceState.update { it.copy(running = false) }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    // ---------- 主循环 ----------
+
+    private fun ensureLoop() {
+        if (loopJob?.isActive == true) return
+        loopJob = scope.launch {
+            while (isActive) {
+                val nextDelay = try {
+                    tick()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "心跳失败", e)
+                    DEFAULT_RETRY_MILLIS
+                }
+                delay(nextDelay)
+            }
+        }
+    }
+
+    /** 一次完整心跳，返回下一次的等待时间。 */
+    private suspend fun tick(): Long = tickMutex.withLock {
+        val container = agwContainer
+        val settings = container.settings
+        val now = System.currentTimeMillis()
+
+        val collected = container.collector.collect(now)
+        container.outbox.use { it.enqueueSignal(collected.signal.toJson(), now) }
+        settings.lastSignalAtMillis = now
+
+        updateForegroundNotification(collected)
+
+        val uploaded = flushOutbox()
+        pollNotifications(collected.screen.active, now)
+        publishState(collected, uploaded)
+
+        heartbeat.nextDelayMillis(
+            collected.screen,
+            collected.summary.currentPackageStreakMillis,
+            container.outbox.use { it.consecutiveFailures() },
+        )
+    }
+
+    /**
+     * 亮屏 / 熄屏 / 解锁事件触发的即时采样。
+     *
+     * 为什么要补一次：解锁瞬间前台应用往往还是桌面，过 3 秒才稳定在用户真正打开的应用上。
+     * 补采一次能显著提高「刚解锁就在用微信」这类状态的准确率。
+     */
+    private fun onScreenEvent() {
+        scope.launch {
+            delay(600)
+            runCatching { tick() }.onFailure { Log.w(TAG, "屏幕事件采样失败", it) }
+            delay(heartbeat.screenEventFollowUpMillis())
+            runCatching { tick() }.onFailure { Log.w(TAG, "屏幕事件补采失败", it) }
+        }
+    }
+
+    private fun registerScreenReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            // 这几个是系统广播，用 EXPORTED 注册否则部分版本收不到
+            ContextCompat.registerReceiver(this, screenReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }.onFailure { Log.e(TAG, "注册屏幕广播失败", it) }
+    }
+
+    // ---------- 上报 ----------
+
+    /** 取出队列里的一批并发送。返回本轮是否全部成功。 */
+    private suspend fun flushOutbox(): Boolean {
+        val container = agwContainer
+        val settings = container.settings
+        val now = System.currentTimeMillis()
+
+        val batch = container.outbox.use { it.readyBatch(now) } ?: return true
+        var allOk = true
+
+        if (batch.signals.isNotEmpty()) {
+            val ids = batch.signals.map { it.id }
+            val signals = batch.signals.mapNotNull { decodeSignal(it.payload) }
+            if (signals.isEmpty()) {
+                // 报文解不开的是本地数据损坏，留着只会永远卡住队列，直接丢
+                container.outbox.use { it.onSuccess(ids, now) }
+                settings.lastUploadError = "本地信号解析失败，已丢弃 ${ids.size} 条"
+            } else {
+                when (val result = container.api.uploadSignals(signals)) {
+                    is ApiResult.Ok -> {
+                        container.outbox.use { it.onSuccess(ids, now) }
+                        settings.lastUploadAtMillis = now
+                        settings.lastUploadError = null
+                    }
+                    else -> {
+                        if (isPoison(result)) {
+                            container.outbox.use { it.onSuccess(ids, now) }
+                            settings.lastUploadError = "server 拒绝(${result.describe()})，已丢弃 ${ids.size} 条"
+                        } else {
+                            container.outbox.use { it.onFailure(ids, result.describe(), now) }
+                            settings.lastUploadError = result.describe()
+                            allOk = false
+                        }
+                    }
+                }
+            }
+        }
+
+        if (batch.acks.isNotEmpty()) {
+            val okIds = ArrayList<String>(batch.acks.size)
+            val failedIds = ArrayList<String>(batch.acks.size)
+            var lastError: String? = null
+            for (item in batch.acks) {
+                val ack = decodeAck(item.payload)
+                if (ack == null) {
+                    okIds += item.id
+                    continue
+                }
+                when (val result = container.api.ack(ack)) {
+                    is ApiResult.Ok -> okIds += item.id
+                    else -> {
+                        if (isPoison(result)) okIds += item.id else {
+                            failedIds += item.id
+                            lastError = result.describe()
+                        }
+                    }
+                }
+            }
+            if (okIds.isNotEmpty()) container.outbox.use { it.onSuccess(okIds, now) }
+            if (failedIds.isNotEmpty()) {
+                container.outbox.use { it.onFailure(failedIds, lastError, now) }
+                allOk = false
+            }
+        }
+        return allOk
+    }
+
+    /**
+     * 「毒数据」判定：只影响本地队列的清理，不改变 server 语义。
+     * 401/403 属于配置错误（token 填错），数据要留着等用户改配置；
+     * 4xx 的其它值说明这个报文 server 永远收不了，留着只会堵队列。
+     */
+    private fun isPoison(result: ApiResult<*>): Boolean = when (result) {
+        is ApiResult.ContractError -> true
+        is ApiResult.HttpError -> result.code in POISON_HTTP_CODES
+        else -> false
+    }
+
+    // ---------- 通知投递 ----------
+
+    private suspend fun pollNotifications(screenActive: Boolean, now: Long) {
+        val container = agwContainer
+        val settings = container.settings
+        val interval = if (screenActive) POLL_INTERVAL_ACTIVE_MILLIS else POLL_INTERVAL_IDLE_MILLIS
+        if (now - settings.lastNotificationPollAtMillis < interval) return
+        settings.lastNotificationPollAtMillis = now
+
+        when (val result = container.api.fetchPendingNotifications()) {
+            is ApiResult.Ok -> {
+                val plan = DeliveryPlanner.plan(
+                    nowMillis = now,
+                    pending = result.value,
+                    alreadyDelivered = container.delivered.snapshot(),
+                )
+                var ackQueued = false
+                for (request in plan.toShow) {
+                    val shown = container.dispatcher.show(request)
+                    if (shown) {
+                        container.delivered.markDelivered(request.notification.id)
+                        enqueueAck(request.notification.id, AckAction.DELIVERED, now, null)
+                    } else {
+                        enqueueAck(request.notification.id, AckAction.FAILED, now, "notification permission denied")
+                    }
+                    ackQueued = true
+                }
+                for (n in plan.expired) {
+                    enqueueAck(n.id, AckAction.FAILED, now, "expired")
+                    ackQueued = true
+                }
+                if (ackQueued) flushOutbox()
+            }
+            else -> Log.d(TAG, "拉取待投递通知失败: ${result.describe()}")
+        }
+    }
+
+    private fun enqueueAck(notificationId: String, action: AckAction, now: Long, error: String?) {
+        val ack = NotificationAck(
+            notificationId = notificationId,
+            deviceId = agwContainer.settings.deviceId,
+            action = action,
+            at = Rfc3339.fromMillis(now),
+            error = error,
+        )
+        agwContainer.outbox.use { outbox ->
+            outbox.enqueueAck(ack.toJson(), dedupeKey = "ack:$notificationId:${action.wire}", nowMillis = now)
+        }
+    }
+
+    // ---------- 状态与通知文案 ----------
+
+    private fun updateForegroundNotification(collected: CollectedSignal) {
+        val text = when {
+            !collected.screen.screenOn -> getString(R.string.fg_text_screen_off)
+            collected.screen.locked -> getString(R.string.fg_text_locked)
+            else -> getString(R.string.fg_text_active, collected.packageName ?: "前台应用未知")
+        }
+        if (text == lastForegroundText) return
+        lastForegroundText = text
+        agwContainer.dispatcher.updateForeground(text)
+    }
+
+    private fun publishState(collected: CollectedSignal, uploaded: Boolean) {
+        val container = agwContainer
+        val settings = container.settings
+        val outboxSnapshot = container.outbox.use { it.snapshot() }
+        ServiceState.update {
+            it.copy(
+                running = true,
+                screen = collected.screen,
+                foregroundPackage = collected.packageName,
+                category = collected.category,
+                foregroundStreakSeconds = collected.summary.currentPackageStreakSeconds(),
+                unlocksLast15m = collected.signal.signals.unlocksLast15m ?: 0,
+                lastSignalAtMillis = settings.lastSignalAtMillis,
+                lastUploadAtMillis = settings.lastUploadAtMillis,
+                lastUploadError = settings.lastUploadError,
+                queuedSignals = outboxSnapshot.items.count { item -> item.kind == OutboxKind.SIGNAL },
+                queuedAcks = outboxSnapshot.items.count { item -> item.kind == OutboxKind.ACK },
+                notificationPermissionGranted = NotificationManagerCompat.from(this).areNotificationsEnabled(),
+                usageAccessGranted = UsageAccess.isGranted(this),
+                batteryOptimizationIgnored = KeepAliveManager.isIgnoringBatteryOptimizations(this),
+                serverUrl = settings.serverUrl,
+                deviceId = settings.deviceId,
+            )
+        }
+        if (!uploaded) Log.d(TAG, "本轮上报未全部成功，队列积压 ${outboxSnapshot.items.size}")
+    }
+
+    private fun stopCollection() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun decodeSignal(payload: String): RawSignal? =
+        runCatching { AgwJson.decodeFromString(RawSignal.serializer(), payload) }.getOrNull()
+
+    private fun decodeAck(payload: String): NotificationAck? =
+        runCatching { AgwJson.decodeFromString(NotificationAck.serializer(), payload) }.getOrNull()
+
+    companion object {
+        private const val TAG = "AgwService"
+
+        const val ACTION_START = "com.attentiongateway.android.action.START"
+        const val ACTION_STOP = "com.attentiongateway.android.action.STOP"
+        const val ACTION_FLUSH = "com.attentiongateway.android.action.FLUSH"
+
+        /** 拉通知的节奏：亮屏 60 秒一轮，锁屏 5 分钟一轮（对齐心跳的省电思路）。 */
+        private const val POLL_INTERVAL_ACTIVE_MILLIS = 60_000L
+        private const val POLL_INTERVAL_IDLE_MILLIS = 300_000L
+
+        private const val DEFAULT_RETRY_MILLIS = 30_000L
+
+        /** 这些 HTTP 码说明报文本身有问题，重试多少次都一样。 */
+        private val POISON_HTTP_CODES = setOf(400, 404, 405, 409, 413, 415, 422)
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /**
+         * 启动采集。任何失败都只记日志：调用方可能是广播接收器，不能因为它崩掉。
+         * 真正保证最终启动的是 KeepAliveWorker 看门狗。
+         */
+        fun start(context: Context) {
+            if (isRunning) return
+            val intent = Intent(context, SignalService::class.java).setAction(ACTION_START)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "启动前台服务失败", e)
+            }
+        }
+
+        /** 让在跑的服务立刻做一次「采集 + 上报」，用于「立即上报」按钮和通知回执后的催促。 */
+        fun flushNow(context: Context) {
+            if (!isRunning) return
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, SignalService::class.java).setAction(ACTION_FLUSH),
+                )
+            }
+        }
+
+        /** 用户主动停止：清掉开关并停服务。 */
+        fun stop(context: Context) {
+            context.agwContainer.settings.collectionEnabled = false
+            runCatching { context.stopService(Intent(context, SignalService::class.java)) }
+            ServiceState.update { it.copy(running = false) }
+        }
+    }
+}

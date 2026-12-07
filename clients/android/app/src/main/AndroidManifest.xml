@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 上报信号 / 拉取通知 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- 开机自启（国产 ROM 上这条经常被系统忽略，必须配合厂商白名单，见 docs/KEEP_ALIVE.md） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- 前台服务常驻：Android 14 要求声明具体类型 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Android 13+ 弹通知必须运行时授权 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- 唤醒锁：保证心跳在 Doze 窗口外也能跑 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- 忽略电池优化：这是 Android 官方提供的「别杀我」入口，也是国产 ROM 省电策略的前置条件 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- 前台应用采集（需要在系统设置里手动授予「使用情况访问权限」，无法运行时弹窗申请） -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- 只查询有桌面入口的应用，避免申请 QUERY_ALL_PACKAGES 这种高敏感权限 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".AgwApp"
+        android:allowBackup="false"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Agw"
+        android:usesCleartextTraffic="true"
+        tools:ignore="UnusedAttribute,AllowBackup,DataExtractionRules">
+
+        <!-- 本应用是自托管的局域网服务客户端，server 通常只有 HTTP。
+             若要只用 HTTPS，把 usesCleartextTraffic 关掉即可。 -->
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.KeepAliveActivity"
+            android:exported="false"
+            android:label="@string/keep_alive_title" />
+
+        <!-- 采集 + 上报的主力：前台服务。stopWithTask=false 让用户划掉最近任务时不被带走。 -->
+        <service
+            android:name=".service.SignalService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:stopWithTask="false" />
+
+        <receiver
+            android:name=".service.BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 通知点开后直接回到主界面 -->
+        <receiver
+            android:name=".service.NotificationActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
+    </application>
+</manifest>

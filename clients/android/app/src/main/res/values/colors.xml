@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="agw_background">#FF0F1115</color>
+    <color name="agw_accent">#FF4C9AFF</color>
+    <color name="agw_text">#FFE8EAED</color>
+    <color name="agw_text_muted">#FF9AA0A6</color>
+</resources>

@@ -1,0 +1,371 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/attention-gateway/server/internal/store"
+)
+
+const (
+	maxTitleRunes = 200
+	maxBodyRunes  = 20000
+	maxMetadata   = 64 * 1024
+	maxAttempts   = 5
+)
+
+// Service 是通知队列的服务入口。
+type Service struct {
+	st  *store.Store
+	now func() time.Time
+}
+
+// New 创建通知服务。
+func New(st *store.Store) *Service {
+	return &Service{st: st, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// WithClock 注入时钟（测试用）。
+func (s *Service) WithClock(now func() time.Time) *Service {
+	if now != nil {
+		s.now = now
+	}
+	return s
+}
+
+// SubmitInput 是创建通知的输入。
+type SubmitInput struct {
+	SourceAgent    string
+	Title          string
+	Body           string
+	Priority       string
+	DeliveryPolicy string
+	Category       string
+	TargetDevice   string
+	DeliverAfter   *time.Time
+	ExpiresAt      *time.Time
+	Metadata       map[string]any
+}
+
+// Submit 校验并入库一条通知，初始状态为 queued。
+func (s *Service) Submit(ctx context.Context, in SubmitInput) (store.Notification, error) {
+	now := s.now()
+	source := strings.TrimSpace(in.SourceAgent)
+	if source == "" {
+		return store.Notification{}, fmt.Errorf("%w: sourceAgent is required", ErrInvalid)
+	}
+	title := strings.TrimSpace(in.Title)
+	body := strings.TrimSpace(in.Body)
+	if title == "" && body == "" {
+		return store.Notification{}, fmt.Errorf("%w: title or body is required", ErrInvalid)
+	}
+	if utf8.RuneCountInString(title) > maxTitleRunes {
+		return store.Notification{}, fmt.Errorf("%w: title exceeds %d characters", ErrInvalid, maxTitleRunes)
+	}
+	if utf8.RuneCountInString(body) > maxBodyRunes {
+		return store.Notification{}, fmt.Errorf("%w: body exceeds %d characters", ErrInvalid, maxBodyRunes)
+	}
+	priority, err := normalizePriority(in.Priority)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	policy, err := normalizePolicy(in.DeliveryPolicy)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	expires := normalizeTimePtr(in.ExpiresAt)
+	if expires != nil && !expires.After(now) {
+		return store.Notification{}, fmt.Errorf("%w: expiresAt must be in the future", ErrInvalid)
+	}
+	deliverAfter := normalizeTimePtr(in.DeliverAfter)
+	if deliverAfter != nil && expires != nil && deliverAfter.After(*expires) {
+		return store.Notification{}, fmt.Errorf("%w: deliverAfter must be before expiresAt", ErrInvalid)
+	}
+	var metadata []byte
+	if len(in.Metadata) > 0 {
+		metadata, err = json.Marshal(in.Metadata)
+		if err != nil {
+			return store.Notification{}, fmt.Errorf("%w: metadata is not serializable: %v", ErrInvalid, err)
+		}
+		if len(metadata) > maxMetadata {
+			return store.Notification{}, fmt.Errorf("%w: metadata exceeds %d bytes", ErrInvalid, maxMetadata)
+		}
+	}
+
+	n := store.Notification{
+		SourceAgent:    source,
+		Title:          title,
+		Body:           body,
+		Priority:       priority,
+		DeliveryPolicy: policy,
+		Category:       strings.ToLower(strings.TrimSpace(in.Category)),
+		State:          store.NotificationQueued,
+		TargetDevice:   strings.TrimSpace(in.TargetDevice),
+		DeliverAfter:   deliverAfter,
+		ExpiresAt:      expires,
+		Metadata:       metadata,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	out, err := s.st.CreateNotification(ctx, n)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	return out, nil
+}
+
+// Get 按 ID 查询通知。
+func (s *Service) Get(ctx context.Context, id string) (store.Notification, error) {
+	n, err := s.st.GetNotification(ctx, id)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	return *n, nil
+}
+
+// List 查询通知列表。
+func (s *Service) List(ctx context.Context, f store.NotificationFilter) ([]store.Notification, error) {
+	return s.st.ListNotifications(ctx, f)
+}
+
+// Count 统计通知数量。
+func (s *Service) Count(ctx context.Context, f store.NotificationFilter) (int, error) {
+	return s.st.CountNotifications(ctx, f)
+}
+
+// Update 在 queued/scheduled 状态下修改通知内容。
+// mutate 只能修改字段，不能修改状态；返回错误会中止更新。
+func (s *Service) Update(ctx context.Context, id string, mutate func(*store.Notification) error) (store.Notification, error) {
+	n, err := s.Get(ctx, id)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	if !Pending(n.State) {
+		return store.Notification{}, fmt.Errorf("%w: notification %s is %s, cannot update", ErrInvalidState, id, n.State)
+	}
+	originalState := n.State
+	if mutate != nil {
+		if err := mutate(&n); err != nil {
+			return store.Notification{}, err
+		}
+	}
+	n.State = originalState
+	if err := s.validateUpdated(&n); err != nil {
+		return store.Notification{}, err
+	}
+	n.UpdatedAt = s.now()
+	if err := s.st.UpdateNotification(ctx, n); err != nil {
+		return store.Notification{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+func (s *Service) validateUpdated(n *store.Notification) error {
+	n.Title = strings.TrimSpace(n.Title)
+	n.Body = strings.TrimSpace(n.Body)
+	if n.Title == "" && n.Body == "" {
+		return fmt.Errorf("%w: title or body is required", ErrInvalid)
+	}
+	if utf8.RuneCountInString(n.Title) > maxTitleRunes {
+		return fmt.Errorf("%w: title exceeds %d characters", ErrInvalid, maxTitleRunes)
+	}
+	if utf8.RuneCountInString(n.Body) > maxBodyRunes {
+		return fmt.Errorf("%w: body exceeds %d characters", ErrInvalid, maxBodyRunes)
+	}
+	if !PriorityValid(n.Priority) {
+		return fmt.Errorf("%w: unknown priority %q", ErrInvalid, n.Priority)
+	}
+	if !DeliveryPolicyValid(n.DeliveryPolicy) {
+		return fmt.Errorf("%w: unknown deliveryPolicy %q", ErrInvalid, n.DeliveryPolicy)
+	}
+	now := s.now()
+	n.DeliverAfter = normalizeTimePtr(n.DeliverAfter)
+	n.ExpiresAt = normalizeTimePtr(n.ExpiresAt)
+	if n.ExpiresAt != nil && !n.ExpiresAt.After(now) {
+		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalid)
+	}
+	if n.DeliverAfter != nil && n.ExpiresAt != nil && n.DeliverAfter.After(*n.ExpiresAt) {
+		return fmt.Errorf("%w: deliverAfter must be before expiresAt", ErrInvalid)
+	}
+	n.SourceAgent = strings.TrimSpace(n.SourceAgent)
+	n.TargetDevice = strings.TrimSpace(n.TargetDevice)
+	n.Category = strings.ToLower(strings.TrimSpace(n.Category))
+	return nil
+}
+
+// Cancel 取消一条尚未投递的通知。已取消时幂等返回。
+func (s *Service) Cancel(ctx context.Context, id string) (store.Notification, error) {
+	n, err := s.Get(ctx, id)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	if n.State == StateCancelled {
+		return n, nil
+	}
+	if !CanTransition(n.State, StateCancelled) {
+		return store.Notification{}, fmt.Errorf("%w: notification %s is %s, cannot cancel", ErrInvalidState, id, n.State)
+	}
+	n.State = StateCancelled
+	n.UpdatedAt = s.now()
+	if err := s.st.UpdateNotification(ctx, n); err != nil {
+		return store.Notification{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// AckInput 是投递结果上报。
+type AckInput struct {
+	// State 取值：delivered / read / dismissed / failed。
+	State string
+	Error string // failed 时的原因
+}
+
+// Ack 上报投递结果并推进状态机。
+func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notification, error) {
+	n, err := s.Get(ctx, id)
+	if err != nil {
+		return store.Notification{}, err
+	}
+	target := strings.ToLower(strings.TrimSpace(in.State))
+	if target == "" {
+		return store.Notification{}, fmt.Errorf("%w: ack state is required", ErrInvalid)
+	}
+	now := s.now()
+
+	switch target {
+	case StateDelivered:
+		if n.State == StateDelivered {
+			return n, nil
+		}
+		if !CanTransition(n.State, StateDelivered) {
+			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
+		}
+		n.State = StateDelivered
+		if n.DeliveredAt == nil {
+			n.DeliveredAt = &now
+		}
+
+	case StateRead:
+		if n.State == StateRead {
+			return n, nil
+		}
+		if !CanTransition(n.State, StateRead) {
+			return store.Notification{}, fmt.Errorf("%w: %s -> read", ErrInvalidState, n.State)
+		}
+		n.State = StateRead
+		n.ReadAt = &now
+		if n.DeliveredAt == nil {
+			n.DeliveredAt = &now
+		}
+
+	case StateDismissed:
+		if n.State == StateDismissed {
+			return n, nil
+		}
+		if !CanTransition(n.State, StateDismissed) {
+			return store.Notification{}, fmt.Errorf("%w: %s -> dismissed", ErrInvalidState, n.State)
+		}
+		n.State = StateDismissed
+		n.DismissedAt = &now
+		if n.ReadAt == nil {
+			n.ReadAt = &now
+		}
+
+	case "failed":
+		if n.State != StateDelivered && n.State != StateScheduled {
+			return store.Notification{}, fmt.Errorf("%w: %s -> failed", ErrInvalidState, n.State)
+		}
+		if n.Attempts >= maxAttempts {
+			n.State = StateExpired
+			n.LastError = strings.TrimSpace(in.Error)
+			n.UpdatedAt = now
+			if err := s.st.UpdateNotification(ctx, n); err != nil {
+				return store.Notification{}, err
+			}
+			return s.Get(ctx, id)
+		}
+		n.State = StateQueued
+		n.LastError = strings.TrimSpace(in.Error)
+		n.DeliveredAt = nil
+		n.ScheduledFor = nil
+		n.UpdatedAt = now
+		if err := s.st.UpdateNotification(ctx, n); err != nil {
+			return store.Notification{}, err
+		}
+		return s.Get(ctx, id)
+
+	default:
+		return store.Notification{}, fmt.Errorf("%w: unknown ack state %q", ErrInvalid, target)
+	}
+
+	n.UpdatedAt = now
+	if err := s.st.UpdateNotification(ctx, n); err != nil {
+		return store.Notification{}, err
+	}
+	return s.Get(ctx, id)
+}
+
+// ClaimDue 原子领取最多 limit 条可投递通知并标记为 delivered。
+// allow 为 nil 表示不额外过滤；breakpoint 包用它实现按窗口/优先级投递。
+func (s *Service) ClaimDue(
+	ctx context.Context,
+	now time.Time,
+	deviceID string,
+	limit int,
+	allow func(store.Notification) bool,
+) ([]store.Notification, error) {
+	return s.st.ClaimNotifications(ctx, now, deviceID, limit, allow)
+}
+
+// Schedule 把 queued 通知标记为 scheduled（表示已排到某个窗口）。
+func (s *Service) Schedule(ctx context.Context, ids []string, at time.Time) (int, error) {
+	if len(ids) > 200 {
+		ids = ids[:200]
+	}
+	changed := 0
+	for _, id := range ids {
+		n, err := s.Get(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return changed, err
+		}
+		if n.State != StateQueued {
+			continue
+		}
+		n.State = StateScheduled
+		n.ScheduledFor = &at
+		n.UpdatedAt = s.now()
+		if err := s.st.UpdateNotification(ctx, n); err != nil {
+			return changed, err
+		}
+		changed++
+	}
+	return changed, nil
+}
+
+// ExpireDue 把已过期且未投递的通知标记为 expired，返回条数。
+func (s *Service) ExpireDue(ctx context.Context, now time.Time) (int64, error) {
+	return s.st.ExpireNotifications(ctx, now)
+}
+
+// PendingCount 返回队列中待投递的通知数。
+func (s *Service) PendingCount(ctx context.Context) (int, error) {
+	return s.st.CountNotifications(ctx, store.NotificationFilter{
+		States: []string{StateQueued, StateScheduled},
+	})
+}
+
+func normalizeTimePtr(t *time.Time) *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}

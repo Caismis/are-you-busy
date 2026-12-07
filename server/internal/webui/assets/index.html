@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Are you busy?</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="dot"></span>
+    <h1>Are you busy?</h1>
+  </div>
+  <div class="head-right">
+    <span id="conn" class="pill">…</span>
+    <button id="langToggle" class="ghost" title="Language / 语言">EN</button>
+    <button id="refresh" class="ghost" data-i18n="refresh">刷新</button>
+  </div>
+</header>
+
+<main>
+  <section id="hero" class="card hero">
+    <div class="hero-main">
+      <div class="label" data-i18n="currentState">当前状态</div>
+      <div id="state" class="state">—</div>
+      <div id="source" class="source"></div>
+    </div>
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 120 120" class="gauge">
+        <circle cx="60" cy="60" r="50" class="gauge-bg"></circle>
+        <circle id="gaugeArc" cx="60" cy="60" r="50" class="gauge-arc"></circle>
+      </svg>
+      <div class="gauge-text">
+        <div id="gaugeNum" class="gauge-num">—</div>
+        <div class="gauge-cap" data-i18n="interruptibility">可打扰程度</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid-3">
+    <div class="card metric">
+      <div class="label" data-i18n="confidence">置信度</div>
+      <div id="conf" class="value">—</div>
+      <div class="bar"><i id="confBar"></i></div>
+    </div>
+    <div class="card metric">
+      <div class="label" data-i18n="pending">待投递通知</div>
+      <div id="pending" class="value">—</div>
+      <div class="sub" id="windowInfo">—</div>
+    </div>
+    <div class="card metric">
+      <div class="label" data-i18n="devices">在线设备</div>
+      <div id="devices" class="value">—</div>
+      <div class="sub" id="freeAt">—</div>
+    </div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2 data-i18n="reasons">判断依据</h2>
+      <ul id="reasons" class="reasons"><li class="empty">…</li></ul>
+      <div class="meta" id="validUntil"></div>
+    </div>
+
+    <div class="card">
+      <h2 data-i18n="explicitAndFocus">主动状态 / 专注计时器</h2>
+      <div id="explicit" class="slot"></div>
+      <div id="focus" class="slot"></div>
+      <div class="actions">
+        <button id="btnFocus25" class="primary" data-i18n="focus25">专注 25 分钟</button>
+        <button id="btnFocus60" class="ghost" data-i18n="focus60">60 分钟</button>
+        <button id="btnClear" class="ghost" data-i18n="clearState">清除状态</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2><span data-i18n="queue">通知队列</span> <span id="nCount" class="count">0</span></h2>
+    <div class="filters" id="filters">
+      <button data-state="" class="chip on" data-i18n="f_all">全部</button>
+      <button data-state="queued" class="chip" data-i18n="f_queued">排队中</button>
+      <button data-state="scheduled" class="chip" data-i18n="f_scheduled">已排期</button>
+      <button data-state="delivered" class="chip" data-i18n="f_delivered">已投递</button>
+      <button data-state="read" class="chip" data-i18n="f_read">已读</button>
+      <button data-state="expired" class="chip" data-i18n="f_expired">已过期</button>
+      <button data-state="cancelled" class="chip" data-i18n="f_cancelled">已取消</button>
+    </div>
+    <div id="notes" class="notes"></div>
+  </section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2 data-i18n="deviceList">设备</h2>
+      <div id="deviceList" class="list"></div>
+    </div>
+    <div class="card">
+      <h2 data-i18n="agentList">已注册 Agent</h2>
+      <div id="agentList" class="list"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n="sendTest">发起测试通知</h2>
+    <div class="form">
+      <input id="tTitle" data-i18n-placeholder="phTitle" value="">
+      <input id="tBody" data-i18n-placeholder="phBody" value="">
+      <select id="tPriority" aria-label="priority">
+        <option value="low">low</option>
+        <option value="normal" selected>normal</option>
+        <option value="high">high</option>
+        <option value="urgent">urgent</option>
+      </select>
+      <select id="tPolicy" aria-label="delivery policy">
+        <option value="next_breakpoint" selected>next_breakpoint</option>
+        <option value="immediate">immediate</option>
+        <option value="batch">batch</option>
+      </select>
+      <button id="btnSend" class="primary" data-i18n="submit">提交</button>
+    </div>
+    <div id="sendMsg" class="meta"></div>
+  </section>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

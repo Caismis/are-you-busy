@@ -1,0 +1,19 @@
+# Gradle
+.gradle/
+build/
+gradle-app.setting
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# Native
+.externalNativeBuild/
+.cxx/
+
+# 产物
+*.apk
+*.aab
+*.ap_

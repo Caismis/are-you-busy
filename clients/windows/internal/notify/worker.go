@@ -1,0 +1,286 @@
+// Package notify 负责把 server 决定投递的通知弹给用户，并回报投递结果。
+//
+// 流程（轮询模型，不需要 server 推送）：
+//
+//	GET  /api/v1/notifications/pending?deviceId=  →  弹原生通知  →  POST .../ack
+//
+// server 的 breakpoint 调度器只在「通知窗口」打开时返回通知，并在响应里给
+// nextPollAfterSeconds 建议下次拉取间隔，客户端尊重这个值，避免空转。
+//
+// 重复保护：server 在 pending 时会原子领取并标记为 delivered，客户端再做一层
+// 短期去重（DedupeTTL），防止网络重试导致同一条通知弹两次。
+package notify
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/attention-gateway/client-windows/internal/protocol"
+)
+
+// 轮询间隔的允许范围（server 的 nextPollAfterSeconds 会被夹到这个区间）。
+const (
+	minPollPeriod = 5 * time.Second
+	maxPollPeriod = 5 * time.Minute
+)
+
+// Notifier 展示一条 Windows 原生通知。
+type Notifier interface {
+	Show(ctx context.Context, n protocol.Notification) error
+	Close() error
+}
+
+// ActivationAware 是可选的「用户点击通知」回调扩展。
+//
+// 平台实现（托盘通知）在用户点击后调用 OnActivate(notificationID)，
+// Worker 收到后把状态 ack 成 read。
+type ActivationAware interface {
+	SetOnActivate(func(notificationID string))
+}
+
+// Source 拉取待投递通知（api.Client 满足这个接口）。
+type Source interface {
+	PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error)
+}
+
+// Acker 上报投递结果（api.Client 满足这个接口）。
+type Acker interface {
+	AckNotification(ctx context.Context, id string, req protocol.AckRequest) error
+}
+
+// Options 是 Worker 的构造参数。
+type Options struct {
+	DeviceID   string
+	Source     Source
+	Acker      Acker
+	Notifier   Notifier
+	PollPeriod time.Duration
+	// DedupeTTL 是同一条通知在这个时间窗内只弹一次。
+	DedupeTTL time.Duration
+	Logger    *slog.Logger
+	Now       func() time.Time
+}
+
+// Worker 轮询待投递通知并弹窗。
+type Worker struct {
+	deviceID   string
+	source     Source
+	acker      Acker
+	notifier   Notifier
+	pollPeriod time.Duration
+	dedupeTTL  time.Duration
+	logger     *slog.Logger
+	now        func() time.Time
+
+	mu      sync.Mutex
+	seen    map[string]time.Time
+	unacked map[string]protocol.AckRequest
+}
+
+// NewWorker 构造 Worker。
+func NewWorker(opts Options) (*Worker, error) {
+	if opts.DeviceID == "" {
+		return nil, errors.New("notify: device id is required")
+	}
+	if opts.Source == nil {
+		return nil, errors.New("notify: source is required")
+	}
+	if opts.Acker == nil {
+		return nil, errors.New("notify: acker is required")
+	}
+	if opts.Notifier == nil {
+		return nil, errors.New("notify: notifier is required")
+	}
+	if opts.PollPeriod <= 0 {
+		opts.PollPeriod = 15 * time.Second
+	}
+	if opts.DedupeTTL <= 0 {
+		opts.DedupeTTL = 10 * time.Minute
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Worker{
+		deviceID:   opts.DeviceID,
+		source:     opts.Source,
+		acker:      opts.Acker,
+		notifier:   opts.Notifier,
+		pollPeriod: opts.PollPeriod,
+		dedupeTTL:  opts.DedupeTTL,
+		logger:     opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
+		now:        opts.Now,
+		seen:       make(map[string]time.Time),
+		unacked:    make(map[string]protocol.AckRequest),
+	}, nil
+}
+
+// Run 持续轮询，直到 ctx 取消。
+func (w *Worker) Run(ctx context.Context) error {
+	next := w.pollPeriod
+	for {
+		_, suggested, err := w.Poll(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			w.logger.Warn("poll pending notifications failed", "error", err)
+		}
+		if suggested > 0 {
+			next = clampPoll(suggested)
+		} else {
+			next = w.pollPeriod
+		}
+		timer := time.NewTimer(next)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+// Poll 执行一轮：重试失败 ack、拉取通知、弹窗、ack。
+// 返回本轮新弹出的条数，以及 server 建议的下次拉取间隔（可能为 0）。
+func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
+	w.retryUnacked(ctx)
+
+	res, err := w.source.PendingNotifications(ctx, w.deviceID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(res.Notifications) == 0 {
+		return 0, res.NextPollAfter, nil
+	}
+
+	now := w.now()
+	shown := 0
+	var errs []error
+	for _, n := range res.Notifications {
+		if n.ID == "" {
+			w.logger.Warn("skip notification without id", "title", n.Title)
+			continue
+		}
+		if w.isSeen(n.ID, now) {
+			w.logger.Debug("skip already shown notification", "id", n.ID)
+			continue
+		}
+		if n.ExpiresAt != nil && now.After(*n.ExpiresAt) {
+			w.markSeen(n.ID, now)
+			// 终态：不用再展示，也不该让 server 重投。
+			w.ack(ctx, n.ID, protocol.AckStateDismissed, "notification expired before display")
+			continue
+		}
+
+		if showErr := w.notifier.Show(ctx, n); showErr != nil {
+			// 不标记 seen：ack failed 会让 server 退回队列稍后重投，
+			// 如果它真的重新进入 pending，我们应该再试一次弹窗。
+			w.ack(ctx, n.ID, protocol.AckStateFailed, showErr.Error())
+			errs = append(errs, fmt.Errorf("notify: show %s: %w", n.ID, showErr))
+			continue
+		}
+		w.markSeen(n.ID, now)
+		w.ack(ctx, n.ID, protocol.AckStateDelivered, "")
+		shown++
+		w.logger.Info("notification shown", "id", n.ID, "priority", n.Priority, "sourceAgent", n.SourceAgent)
+	}
+	return shown, res.NextPollAfter, errors.Join(errs...)
+}
+
+// HandleActivation 由平台 notifier 在用户点击通知时调用，把状态置为 read。
+func (w *Worker) HandleActivation(id string) {
+	if id == "" {
+		return
+	}
+	req := protocol.NewAck(protocol.AckStateRead, "")
+	if err := w.acker.AckNotification(context.Background(), id, req); err != nil {
+		w.logger.Warn("ack activation failed, will retry", "id", id, "error", err)
+		w.mu.Lock()
+		w.unacked[id] = req
+		w.mu.Unlock()
+		return
+	}
+	w.logger.Debug("notification marked read", "id", id)
+}
+
+// Close 释放平台 notifier。
+func (w *Worker) Close() error {
+	if w.notifier == nil {
+		return nil
+	}
+	return w.notifier.Close()
+}
+
+// ack 立即上报，失败则记录下来在下一轮重试。
+func (w *Worker) ack(ctx context.Context, id, state, errMsg string) {
+	req := protocol.NewAck(state, errMsg)
+	if err := w.acker.AckNotification(ctx, id, req); err != nil {
+		w.mu.Lock()
+		w.unacked[id] = req
+		w.mu.Unlock()
+		w.logger.Warn("ack failed, will retry", "id", id, "state", state, "error", err)
+	}
+}
+
+// retryUnacked 重试之前失败的 ack。
+func (w *Worker) retryUnacked(ctx context.Context) {
+	w.mu.Lock()
+	pending := make(map[string]protocol.AckRequest, len(w.unacked))
+	for id, req := range w.unacked {
+		pending[id] = req
+	}
+	w.mu.Unlock()
+
+	for id, req := range pending {
+		if err := w.acker.AckNotification(ctx, id, req); err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			w.logger.Debug("ack retry failed", "id", id, "error", err)
+			continue
+		}
+		w.mu.Lock()
+		delete(w.unacked, id)
+		w.mu.Unlock()
+	}
+}
+
+func (w *Worker) isSeen(id string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pruneLocked(now)
+	at, ok := w.seen[id]
+	return ok && now.Sub(at) < w.dedupeTTL
+}
+
+func (w *Worker) markSeen(id string, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pruneLocked(now)
+	w.seen[id] = now
+}
+
+func (w *Worker) pruneLocked(now time.Time) {
+	if len(w.seen) < 64 {
+		return
+	}
+	for id, at := range w.seen {
+		if now.Sub(at) >= w.dedupeTTL {
+			delete(w.seen, id)
+		}
+	}
+}
+
+func clampPoll(d time.Duration) time.Duration {
+	if d < minPollPeriod {
+		return minPollPeriod
+	}
+	if d > maxPollPeriod {
+		return maxPollPeriod
+	}
+	return d
+}

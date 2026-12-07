@@ -1,0 +1,113 @@
+package com.attentiongateway.core.model
+
+import com.attentiongateway.core.json.AgwJson
+import com.attentiongateway.core.time.Rfc3339
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * 通知优先级，语义见 ARCHITECTURE.md「优先级语义」：
+ * `urgent` 专用于「Agent 正在等用户审批」和真实故障，允许打断专注。
+ * 客户端**不重新判断**优先级，只按 server 给的值决定通道和提示方式。
+ */
+@Serializable
+enum class NotificationPriority(val wire: String, val rank: Int) {
+    @SerialName("urgent")
+    URGENT("urgent", 3),
+
+    @SerialName("high")
+    HIGH("high", 2),
+
+    @SerialName("normal")
+    NORMAL("normal", 1),
+
+    @SerialName("low")
+    LOW("low", 0);
+
+    companion object {
+        fun fromWire(value: String?): NotificationPriority {
+            if (value.isNullOrBlank()) return NORMAL
+            val normalized = value.trim().lowercase()
+            return entries.firstOrNull { it.wire == normalized } ?: NORMAL
+        }
+    }
+}
+
+/**
+ * `GET /api/v1/notifications/pending?deviceId=` 返回的待投递通知。
+ *
+ * **不确定点**：ARCHITECTURE.md 只定义了 Notification 的数据模型，没定义 pending 接口的响应包装。
+ * 客户端对 `[...]` / `{"notifications": [...]}` / `{"items": [...]}` / `{"data": [...]}` 四种形状都兼容，
+ * 见 [com.attentiongateway.core.api.PendingNotificationsParser]。后端定稿后可以只留一种。
+ */
+@Serializable
+data class PendingNotification(
+    val id: String,
+    val sourceAgent: String = "",
+    val title: String,
+    val body: String = "",
+    /** 原始字符串，通过 [priorityValue] 转枚举；未知值按 normal 处理。 */
+    val priority: String = NotificationPriority.NORMAL.wire,
+    /** immediate / next_breakpoint / batch。客户端不做策略判断，只用于日志与去重窗口。 */
+    val deliveryPolicy: String = "immediate",
+    val category: String = "",
+    /** 最早投递时间（RFC3339）；null 表示不限制。 */
+    val deliverAfter: String? = null,
+    /** 过期时间（RFC3339）；null 表示不过期。 */
+    val expiresAt: String? = null,
+    val createdAt: String? = null,
+) {
+    val priorityValue: NotificationPriority get() = NotificationPriority.fromWire(priority)
+
+    val deliverAfterMillis: Long? get() = Rfc3339.parseMillis(deliverAfter)
+    val expiresAtMillis: Long? get() = Rfc3339.parseMillis(expiresAt)
+    val createdAtMillis: Long? get() = Rfc3339.parseMillis(createdAt)
+
+    fun toJson(): String = AgwJson.encodeToString(serializer(), this)
+}
+
+/** 投递结果上报的动作类型。 */
+@Serializable
+enum class AckAction(val wire: String) {
+    /** 通知已弹出到系统通知栏 */
+    @SerialName("delivered")
+    DELIVERED("delivered"),
+
+    /** 用户点开了通知 */
+    @SerialName("read")
+    READ("read"),
+
+    /** 用户划掉了通知 */
+    @SerialName("dismissed")
+    DISMISSED("dismissed"),
+
+    /** 客户端放弃投递（过期 / 判重 / 权限缺失） */
+    @SerialName("failed")
+    FAILED("failed");
+
+    companion object {
+        fun fromWire(value: String?): AckAction =
+            entries.firstOrNull { it.wire == value?.trim()?.lowercase() } ?: DELIVERED
+    }
+}
+
+/**
+ * `POST /api/v1/notifications/{id}/ack` 的请求体。
+ *
+ * **不确定点**：路径里已经有 {id}，报文里再带一份 notificationId 是冗余的。
+ * 这里保留，是因为客户端 ack 走离线队列重传时需要一个稳定的关联键——
+ * 如果后端要求 body 里不要这个字段，删掉即可，不影响队列（队列条目自己也有 key）。
+ * 同理 `at` 与 `action` 的字段名也待后端定稿，改名只需改这个类。
+ */
+@Serializable
+data class NotificationAck(
+    val notificationId: String,
+    val deviceId: String,
+    val action: AckAction,
+    /** RFC3339 UTC，动作发生时刻 */
+    val at: String,
+    /** 仅 action=failed 时有值，给后端排查用 */
+    val error: String? = null,
+) {
+    fun toJson(): String = AgwJson.encodeToString(serializer(), this)
+}

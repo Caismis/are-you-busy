@@ -1,0 +1,46 @@
+# ---- Go ----
+# 编译产物
+/agw
+/agw.exe
+/agw-agent
+/agw-agent.exe
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# 运行时数据
+/data/
+*.db
+*.db-shm
+*.db-wal
+
+# ---- Android / Gradle ----
+.gradle/
+build/
+local.properties
+gradle-app.setting
+*.apk
+*.aab
+*.ap_
+.externalNativeBuild/
+.cxx/
+
+# ---- IDE / 编辑器 ----
+.idea/
+.vscode/
+*.iml
+*.swp
+captures/
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+
+# ---- 本地环境 ----
+.env
+.env.local
+env.sh

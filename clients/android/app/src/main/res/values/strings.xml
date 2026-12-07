@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">注意力网关</string>
+    <string name="keep_alive_title">保活设置</string>
+
+    <!-- 前台服务常驻通知 -->
+    <string name="fg_channel_name">网关运行状态</string>
+    <string name="fg_channel_description">保持采集与通知投递运行。这条通知常驻，不可划掉。</string>
+    <string name="fg_title">注意力网关运行中</string>
+    <string name="fg_text_waiting">等待首次采集…</string>
+    <string name="fg_text_locked">锁屏 · 低频采样</string>
+    <string name="fg_text_screen_off">熄屏 · 低频采样</string>
+    <string name="fg_text_active">亮屏 · %1$s</string>
+    <string name="fg_action_stop">暂停采集</string>
+
+    <!-- 状态值（主界面） -->
+    <string name="state_running">运行中</string>
+    <string name="state_stopped">未运行</string>
+    <string name="value_unknown">未知</string>
+    <string name="value_none">无</string>
+    <string name="value_never">从未</string>
+    <string name="value_foreground_unknown">未知（无使用权限或锁屏）</string>
+    <string name="value_duration">%1$d 分 %2$d 秒</string>
+    <string name="value_queue">%1$d / %2$d</string>
+    <string name="time_seconds_ago">%1$d 秒前</string>
+    <string name="time_minutes_ago">%1$d 分钟前</string>
+    <string name="time_hours_ago">%1$d 小时前</string>
+
+    <!-- 权限状态（主界面） -->
+    <string name="perm_line">%1$s：%2$s</string>
+    <string name="perm_notification">通知</string>
+    <string name="perm_usage_access">使用情况访问</string>
+    <string name="perm_battery">电池优化</string>
+    <string name="state_notification_on">已允许</string>
+    <string name="state_notification_off">被关闭（投递会失败）</string>
+    <string name="state_usage_on">已授予</string>
+    <string name="state_usage_off">未授予（只能采锁屏状态）</string>
+    <string name="state_battery_on">已豁免</string>
+    <string name="state_battery_off">未豁免（容易被杀）</string>
+    <string name="notif_public_text">收到一条来自 Agent 的通知</string>
+</resources>

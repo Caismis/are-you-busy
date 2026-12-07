@@ -1,0 +1,218 @@
+<h1 align="center">Are you busy?</h1>
+
+<p align="center">
+  <em>一个让 AI Agent 学会「等一下」的注意力网关</em>
+</p>
+
+<p align="center">
+  <a href="#english">English</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#12-个-mcp-工具">MCP 工具</a> ·
+  <a href="docs/ARCHITECTURE.md">架构</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/overview-zh.png" alt="WebUI 截图" width="820">
+</p>
+
+---
+
+## 为什么
+
+你的 Agent 完成任务就发通知，不管你是在写代码、在开会，还是已经睡了。
+
+结果要么是通知堆成山你得自己翻，要么是重要的事被淹掉。
+
+**Are you busy?** 让 Agent 在打扰你之前先问一句——然后自己决定现在投、等一会儿，还是攒着一起说。
+
+## 怎么工作
+
+**三步：感知 → 判断 → 择时投递。**
+
+客户端（Windows / Android）只上报原始信号——键盘鼠标动没动、前台是什么应用、锁屏没、麦克风占没占。**客户端不做任何判断。**
+
+Server 把多台设备的信号融合成一个状态交给 Agent：
+
+```json
+{
+  "state": "deep_focus",
+  "interruptibility": 0.08,
+  "confidence": 0.79,
+  "validUntil": "2026-12-07T02:30:33Z",
+  "estimatedFreeAt": "2026-12-07T02:30:33Z",
+  "reasons": ["Windows 前台全屏运行 Code.exe"]
+}
+```
+
+关键在于 **Agent 自己决定**。server 只报客观状态，不判断「这条通知重不重要」——那是语义判断，需要 LLM，而 server 里一个模型都不跑。
+
+### Breakpoint：不是勿扰模式
+
+不搞一刀切。server 找**自然间歇**——你解锁手机、切换应用、键鼠空闲几秒、专注计时器结束——在这些瞬间投递。
+
+你专心写代码时通知在队列里等着，你一停下来喝水，合并摘要就推过来了。
+
+### 三个投递策略
+
+| 策略 | 行为 |
+|---|---|
+| `immediate` | 立即投。但你开会或睡着时照样排队（`urgent` 除外） |
+| `next_breakpoint` | 默认。等自然间歇 |
+| `batch` | 攒着一起说。窗口质量 ≥0.75 或等满 30 分钟兜底 |
+
+`urgent` 能打断专注和通话，专留给「等你审批」和真实故障。
+
+**Agent 决定要不要等，server 决定等的时候具体哪一刻投。**
+
+## 12 个 MCP 工具
+
+**状态**
+`get_user_status` · `set_user_state` · `clear_user_state`
+
+**通知**
+`send_notification` · `get_notification` · `list_notifications` · `update_notification` · `cancel_notification`
+
+**通信（Mailbox）**
+`list_agents` · `send_message` · `get_inbox` · `ack_message`
+
+每个 Agent 有自己的收件箱。你对 Agent 说「两小时后提醒我」，它就调 `set_user_state` 设个计时器。
+
+## 快速开始
+
+```bash
+git clone https://github.com/<you>/are-you-busy.git
+cd are-you-busy/server
+
+export AGW_TOKEN=$(openssl rand -hex 16)
+export AGW_TZ=Asia/Shanghai      # 重要，见下方说明
+
+go build -o agw ./cmd/agw
+./agw
+```
+
+打开 `http://localhost:8787/ui/` 看状态。
+
+> **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
+> 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。
+> 不设时 server 启动会警告你。
+
+### 接入 Agent
+
+同一个二进制两种模式：
+
+```bash
+AGW_MODE=http   ./agw    # REST API，给客户端用（默认）
+AGW_MODE=stdio  ./agw    # MCP stdio，给本地 Agent 用
+```
+
+MCP 客户端配置：
+
+```json
+{
+  "mcpServers": {
+    "are-you-busy": {
+      "command": "/path/to/agw",
+      "env": {
+        "AGW_MODE": "stdio",
+        "AGW_AGENT_ID": "my-agent"
+      }
+    }
+  }
+}
+```
+
+### 客户端
+
+- **Windows** — 见 [clients/windows/README.md](clients/windows/README.md)
+- **Android** — 见 [clients/android/README.md](clients/android/README.md)，保活方案在 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md)
+
+## 项目结构
+
+```
+server/          Go 单体服务（SQLite，无其他中间件）
+  internal/
+    presence/      状态感知引擎：原始信号 → 统一状态
+    breakpoint/    breakpoint 检测与调度
+    notify/        通知队列与投递状态机
+    mcp/           12 个 MCP 工具
+    api/           HTTP REST
+    webui/         单页观察界面（embed）
+clients/
+  windows/       键鼠/前台应用/锁屏采集 + 托盘通知
+  android/       前台应用/锁屏采集 + 保活
+docs/            架构约定
+```
+
+架构的八条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 设计取舍
+
+**不在客户端做判断。** 手机上「打开微信」可能是工作也可能是闲聊。客户端只能粗分类，融合判断统一在 server，换算法不用升级客户端。
+
+**不为平台写补丁。** MCP Events 支持就用，不支持就退化成消息留在 Inbox 等 Agent 主动读。绝不写 webhook 适配器。
+
+**不跑 LLM。** server 里一个模型都没有。所有语义判断都在 Agent 那边。
+
+## 已知缺口
+
+- **「合并摘要」第一版是空的。** `batch` 只做批量投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
+- **Android 保活未在真机验证。** 容器里编译通过、84 个单测全绿，但国产 ROM 的实际行为需要按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节的清单上机验收。
+- **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
+- **MCP 层两个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤；未读总数最多统计 200 条。单用户自托管够用。
+
+## 开发
+
+```bash
+cd server
+go test ./...          # 61 个测试
+go test -race ./...
+go vet ./...
+
+# MCP 层改动后跑一遍端到端审计（48 项）
+go build -o /tmp/agw ./cmd/agw && go run ./cmd/mcp-audit /tmp/agw
+```
+
+Windows 客户端：
+
+```bash
+cd clients/windows
+go test ./...
+GOOS=windows GOARCH=amd64 go build ./...
+```
+
+Android：
+
+```bash
+cd clients/android
+./gradlew test assembleDebug
+```
+
+## 许可证
+
+[MIT](LICENSE)
+
+---
+
+<a name="english"></a>
+
+## English
+
+**Are you busy?** is a personal attention gateway. It lets your AI agents ask whether you're free before interrupting you.
+
+<p align="center">
+  <img src="docs/images/overview-en.png" alt="WebUI screenshot" width="820">
+</p>
+
+Your agents finish work and notify you — regardless of whether you're deep in code, in a meeting, or asleep. Notifications pile up, or important ones get buried.
+
+This project senses what you're doing (keyboard/mouse activity, foreground app, screen lock, mic/camera) across your devices, fuses it into an interruptibility status, and delivers notifications at natural breakpoints — the moments you unlock your phone, switch apps, or pause.
+
+**The server never runs an LLM.** It reports objective state; the agent decides whether to notify now, wait, or batch. Semantics belong to the model, timing belongs to the server.
+
+Quick start, the 12 MCP tools, and deployment notes are above. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture.
+
+> **Set `AGW_TZ`.** The sleep window (23:00–07:00) is judged in local time. Servers usually run UTC, so without it 9am in Beijing looks like 3am and the server reports you're asleep until 7:00. It warns you at startup if unset.
+
+## License
+
+[MIT](LICENSE)

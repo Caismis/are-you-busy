@@ -1,0 +1,411 @@
+package notify
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/attention-gateway/client-windows/internal/protocol"
+)
+
+type captureWriter struct{}
+
+func (captureWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(captureWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
+}
+
+// fakeSource 返回预设通知列表。
+type fakeSource struct {
+	lists     [][]protocol.Notification
+	nextAfter time.Duration
+	err       error
+	calls     int
+}
+
+func (s *fakeSource) PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error) {
+	s.calls++
+	if s.err != nil {
+		return protocol.PendingResult{}, s.err
+	}
+	res := protocol.PendingResult{NextPollAfter: s.nextAfter}
+	if len(s.lists) == 0 {
+		return res, nil
+	}
+	i := s.calls - 1
+	if i >= len(s.lists) {
+		i = len(s.lists) - 1
+	}
+	res.Notifications = s.lists[i]
+	return res, nil
+}
+
+// fakeAcker 记录 ack，可按 ID 注入失败。
+type fakeAcker struct {
+	acks    []ackRecord
+	failIDs map[string]int // id -> 剩余失败次数
+	failAll error
+}
+
+type ackRecord struct {
+	ID  string
+	Req protocol.AckRequest
+}
+
+func (a *fakeAcker) AckNotification(ctx context.Context, id string, req protocol.AckRequest) error {
+	if a.failAll != nil {
+		return a.failAll
+	}
+	if n, ok := a.failIDs[id]; ok && n > 0 {
+		a.failIDs[id] = n - 1
+		return errors.New("ack failed")
+	}
+	a.acks = append(a.acks, ackRecord{id, req})
+	return nil
+}
+
+func (a *fakeAcker) last() (ackRecord, bool) {
+	if len(a.acks) == 0 {
+		return ackRecord{}, false
+	}
+	return a.acks[len(a.acks)-1], true
+}
+
+// fakeNotifier 记录弹出的通知。
+type fakeNotifier struct {
+	shown  []string
+	failID string
+	closed bool
+}
+
+func (n *fakeNotifier) Show(ctx context.Context, notif protocol.Notification) error {
+	if notif.ID == n.failID {
+		return errors.New("balloon failed")
+	}
+	n.shown = append(n.shown, notif.ID)
+	return nil
+}
+func (n *fakeNotifier) Close() error { n.closed = true; return nil }
+
+func newTestWorker(t *testing.T, opts Options) (*Worker, *fakeSource, *fakeAcker, *fakeNotifier) {
+	t.Helper()
+	if opts.DeviceID == "" {
+		opts.DeviceID = "win-test"
+	}
+	if opts.Logger == nil {
+		opts.Logger = testLogger()
+	}
+	if opts.Now == nil {
+		opts.Now = func() time.Time { return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC) }
+	}
+	src, _ := opts.Source.(*fakeSource)
+	ack, _ := opts.Acker.(*fakeAcker)
+	notif, _ := opts.Notifier.(*fakeNotifier)
+	w, err := NewWorker(opts)
+	if err != nil {
+		t.Fatalf("NewWorker: %v", err)
+	}
+	return w, src, ack, notif
+}
+
+func notif(id, priority string) protocol.Notification {
+	return protocol.Notification{ID: id, Title: "T " + id, Body: "B", Priority: priority, SourceAgent: "Dot"}
+}
+
+func TestPollShowsAndAcks(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{{notif("n1", "high")}}}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	shown, _, err := w.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if shown != 1 {
+		t.Errorf("shown = %d", shown)
+	}
+	if len(notifier.shown) != 1 || notifier.shown[0] != "n1" {
+		t.Fatalf("notifier shown = %v", notifier.shown)
+	}
+	rec, ok := ack.last()
+	if !ok || rec.ID != "n1" {
+		t.Fatalf("ack = %v %v", rec, ok)
+	}
+	if rec.Req.State != protocol.AckStateDelivered {
+		t.Errorf("ack req = %+v", rec.Req)
+	}
+	if rec.Req.Error != "" {
+		t.Errorf("unexpected error in ack: %q", rec.Req.Error)
+	}
+}
+
+func TestPollHonorsNextPollAfter(t *testing.T) {
+	src := &fakeSource{nextAfter: 45 * time.Second}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:   src,
+		Acker:    &fakeAcker{},
+		Notifier: &fakeNotifier{},
+	})
+	_, suggested, err := w.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if suggested != 45*time.Second {
+		t.Errorf("suggested = %v, want 45s", suggested)
+	}
+	if clampPoll(suggested) != 45*time.Second {
+		t.Errorf("clampPoll(45s) = %v", clampPoll(suggested))
+	}
+}
+
+func TestClampPoll(t *testing.T) {
+	cases := map[time.Duration]time.Duration{
+		0:                minPollPeriod,
+		time.Second:      minPollPeriod,
+		30 * time.Second: 30 * time.Second,
+		time.Hour:        maxPollPeriod,
+	}
+	for in, want := range cases {
+		if got := clampPoll(in); got != want {
+			t.Errorf("clampPoll(%v) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestPollDeduplicates(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{
+		{notif("n1", "normal")},
+		{notif("n1", "normal")}, // server 又返回一次
+	}}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 1: %v", err)
+	}
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if len(notifier.shown) != 1 {
+		t.Errorf("notification shown %d times, want 1", len(notifier.shown))
+	}
+	if len(ack.acks) != 1 {
+		t.Errorf("acked %d times, want 1", len(ack.acks))
+	}
+}
+
+func TestPollSkipsExpired(t *testing.T) {
+	past := time.Date(2026, 12, 6, 11, 0, 0, 0, time.UTC)
+	n := notif("n-old", "low")
+	n.ExpiresAt = &past
+	src := &fakeSource{lists: [][]protocol.Notification{{n}}}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	shown, _, err := w.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if shown != 0 || len(notifier.shown) != 0 {
+		t.Errorf("expired notification should not be shown: %d %v", shown, notifier.shown)
+	}
+	rec, ok := ack.last()
+	if !ok || rec.ID != "n-old" {
+		t.Fatalf("expired notification should still be acked: %v %v", rec, ok)
+	}
+	if rec.Req.State != protocol.AckStateDismissed {
+		t.Errorf("state = %q, want dismissed", rec.Req.State)
+	}
+	if rec.Req.Error == "" {
+		t.Error("ack should carry the reason")
+	}
+}
+
+func TestPollAcksFailedWhenShowFails(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{
+		{notif("n1", "urgent")},
+		{notif("n1", "urgent")}, // server 收到 failed 后重投
+	}}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{failID: "n1"}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	shown, _, err := w.Poll(context.Background())
+	if err == nil {
+		t.Fatal("expected show error")
+	}
+	if shown != 0 {
+		t.Errorf("shown = %d", shown)
+	}
+	rec, ok := ack.last()
+	if !ok || rec.ID != "n1" {
+		t.Fatalf("failed show must be acked: %v %v", rec, ok)
+	}
+	if rec.Req.State != protocol.AckStateFailed {
+		t.Errorf("state = %q, want failed so server retries", rec.Req.State)
+	}
+	if rec.Req.Error == "" {
+		t.Error("ack should carry the display error")
+	}
+
+	// 弹窗失败不标记去重：server 重投时应该再试一次。
+	notifier.failID = ""
+	shown, _, err = w.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if shown != 1 || len(notifier.shown) != 1 {
+		t.Fatalf("retried notification should be shown once, got shown=%d notifier=%v", shown, notifier.shown)
+	}
+}
+
+func TestAckFailureRetriedWithoutReshow(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{
+		{notif("n1", "normal")},
+		{notif("n1", "normal")},
+	}}
+	ack := &fakeAcker{failIDs: map[string]int{"n1": 1}}
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 1: %v", err)
+	}
+	if len(ack.acks) != 0 {
+		t.Fatalf("ack should have failed on first poll: %+v", ack.acks)
+	}
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if len(ack.acks) != 1 {
+		t.Fatalf("ack should be retried on second poll, got %+v", ack.acks)
+	}
+	if len(notifier.shown) != 1 {
+		t.Errorf("notification should not be re-shown, shown = %v", notifier.shown)
+	}
+}
+
+func TestHandleActivationAcksRead(t *testing.T) {
+	ack := &fakeAcker{}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:   &fakeSource{},
+		Acker:    ack,
+		Notifier: &fakeNotifier{},
+	})
+
+	w.HandleActivation("n1")
+	rec, ok := ack.last()
+	if !ok || rec.ID != "n1" || rec.Req.State != protocol.AckStateRead {
+		t.Fatalf("activation ack = %v %+v %v", rec.ID, rec.Req, ok)
+	}
+
+	// 空 ID 不应该发请求。
+	before := len(ack.acks)
+	w.HandleActivation("")
+	if len(ack.acks) != before {
+		t.Error("empty activation id should be ignored")
+	}
+}
+
+func TestHandleActivationRetries(t *testing.T) {
+	ack := &fakeAcker{failIDs: map[string]int{"n1": 1}}
+	w, _, _, _ := newTestWorker(t, Options{Source: &fakeSource{}, Acker: ack, Notifier: &fakeNotifier{}})
+
+	w.HandleActivation("n1")
+	if len(ack.acks) != 0 {
+		t.Fatalf("ack should have failed: %+v", ack.acks)
+	}
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	rec, ok := ack.last()
+	if !ok || rec.ID != "n1" || rec.Req.State != protocol.AckStateRead {
+		t.Fatalf("activation ack not retried: %v %+v %v", rec.ID, rec.Req, ok)
+	}
+}
+
+func TestPollSourceError(t *testing.T) {
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:   &fakeSource{err: errors.New("network down")},
+		Acker:    &fakeAcker{},
+		Notifier: &fakeNotifier{},
+	})
+	if _, _, err := w.Poll(context.Background()); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestRunStopsOnCancel(t *testing.T) {
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:     &fakeSource{},
+		Acker:      &fakeAcker{},
+		Notifier:   &fakeNotifier{},
+		PollPeriod: 10 * time.Millisecond,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	time.Sleep(40 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
+
+func TestWorkerClose(t *testing.T) {
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source:   &fakeSource{},
+		Acker:    &fakeAcker{},
+		Notifier: notifier,
+	})
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if !notifier.closed {
+		t.Error("notifier should be closed")
+	}
+}
+
+func TestNewWorkerValidation(t *testing.T) {
+	src := &fakeSource{}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{}
+	cases := []Options{
+		{Source: src, Acker: ack, Notifier: notifier},    // no device
+		{Acker: ack, Notifier: notifier, DeviceID: "d"},  // no source
+		{Source: src, Notifier: notifier, DeviceID: "d"}, // no acker
+		{Source: src, Acker: ack, DeviceID: "d"},         // no notifier
+	}
+	for i, opts := range cases {
+		if _, err := NewWorker(opts); err == nil {
+			t.Errorf("case %d: expected error", i)
+		}
+	}
+}
+
+func TestPriorityLevel(t *testing.T) {
+	cases := map[string]int{
+		protocol.PriorityUrgent: 3,
+		protocol.PriorityHigh:   2,
+		protocol.PriorityNormal: 1,
+		protocol.PriorityLow:    1,
+		"unknown":               1,
+	}
+	for p, want := range cases {
+		if got := priorityLevel(p); got != want {
+			t.Errorf("priorityLevel(%q) = %d, want %d", p, got, want)
+		}
+	}
+}

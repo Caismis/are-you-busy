@@ -1,0 +1,109 @@
+package store
+
+// migrations 按顺序执行，索引 i 对应 schema 版本 i+1。
+// 修改表结构必须新增一条迁移，不要改历史条目。
+var migrations = []string{
+	// v1: 初始表结构
+	`
+CREATE TABLE IF NOT EXISTS raw_signals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    device_id   TEXT NOT NULL,
+    platform    TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    payload     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_raw_signals_device_time ON raw_signals(device_id, observed_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_raw_signals_time ON raw_signals(observed_at);
+
+CREATE TABLE IF NOT EXISTS devices (
+    device_id        TEXT PRIMARY KEY,
+    platform         TEXT NOT NULL,
+    first_seen_at    TEXT NOT NULL,
+    last_seen_at     TEXT NOT NULL,
+    last_observed_at TEXT NOT NULL,
+    last_payload     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS status_snapshots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    computed_at TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    payload     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_status_snapshots_time ON status_snapshots(computed_at DESC);
+
+CREATE TABLE IF NOT EXISTS explicit_states (
+    id               TEXT PRIMARY KEY,
+    agent            TEXT NOT NULL DEFAULT '',
+    state            TEXT NOT NULL,
+    interruptibility REAL NOT NULL,
+    note             TEXT NOT NULL DEFAULT '',
+    until_at         TEXT,
+    created_at       TEXT NOT NULL,
+    cleared_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_explicit_states_active ON explicit_states(cleared_at, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS focus_timers (
+    id               TEXT PRIMARY KEY,
+    label            TEXT NOT NULL DEFAULT '',
+    duration_seconds INTEGER NOT NULL,
+    started_at       TEXT NOT NULL,
+    expected_end_at  TEXT NOT NULL,
+    state            TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    ended_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_focus_timers_active ON focus_timers(state, expected_end_at);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id              TEXT PRIMARY KEY,
+    source_agent    TEXT NOT NULL,
+    title           TEXT NOT NULL,
+    body            TEXT NOT NULL DEFAULT '',
+    priority        TEXT NOT NULL,
+    delivery_policy TEXT NOT NULL,
+    category        TEXT NOT NULL DEFAULT '',
+    state           TEXT NOT NULL,
+    target_device   TEXT NOT NULL DEFAULT '',
+    deliver_after   TEXT,
+    expires_at      TEXT,
+    scheduled_for   TEXT,
+    delivered_at    TEXT,
+    read_at         TEXT,
+    dismissed_at    TEXT,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT NOT NULL DEFAULT '',
+    metadata        TEXT,
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_state ON notifications(state, created_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_agent ON notifications(source_agent, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS agents (
+    agent_id     TEXT PRIMARY KEY,
+    name         TEXT NOT NULL DEFAULT '',
+    platform     TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    capabilities TEXT,
+    created_at   TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id         TEXT PRIMARY KEY,
+    from_agent TEXT NOT NULL,
+    to_agent   TEXT NOT NULL,
+    subject    TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL,
+    state      TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    read_at    TEXT,
+    metadata   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(to_agent, state, created_at DESC);
+`,
+}

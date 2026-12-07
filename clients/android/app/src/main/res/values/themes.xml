@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色工具类应用，不做花哨主题；DayNight 保证系统切换时文字仍可读 -->
+    <style name="Theme.Agw" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/agw_accent</item>
+        <item name="colorPrimaryDark">@color/agw_background</item>
+        <item name="colorAccent">@color/agw_accent</item>
+        <item name="android:windowBackground">@color/agw_background</item>
+        <item name="android:statusBarColor">@color/agw_background</item>
+        <item name="android:navigationBarColor">@color/agw_background</item>
+    </style>
+</resources>

@@ -1,0 +1,163 @@
+package mcp
+
+import (
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// registerTools 注册 12 个固定名字的 MCP 工具。
+//
+// 工具名是跨 Bot 契约的一部分，不能改。描述里写清楚「什么时候用、参数什么含义、
+// 返回什么、有什么副作用」，目标是 Agent 只看工具描述就能正确使用。
+func (s *Server) registerTools() {
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "get_user_status",
+		Title: "Get user status",
+		Description: `Report how interruptible the user is right now. Call this before notifying the user.
+The server returns objective state only: state, interruptibility (0.0 = do not disturb,
+1.0 = interrupt freely), confidence (0.0-1.0), validUntil, estimatedFreeAt, reasons, and
+whether the state was inferred or explicitly set. The server never decides whether you
+should notify; that decision is yours. If validUntil has passed, call this again.
+Takes no parameters.`,
+		InputSchema:  getUserStatusInputSchema(),
+		OutputSchema: userStatusOutputSchema(),
+		Annotations:  toolAnnotations("Get user status", true, false, true, false),
+	}, s.getUserStatus)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "set_user_state",
+		Title: "Set explicit user state",
+		Description: `Explicitly override the user's state, for example while the user says they are in a
+meeting, sleeping, or focusing. The override wins over inferred device signals until its
+"until" deadline passes or clear_user_state is called. Returns the re-evaluated status.
+Set interruptibility yourself (0.0-1.0) when you know it; omit it to use a conservative
+default for the chosen state. Use this only when you have a real reason (user told you,
+calendar, etc.); otherwise prefer get_user_status and let the server infer.`,
+		InputSchema:  setUserStateInputSchema(),
+		OutputSchema: userStatusOutputSchema(),
+		Annotations:  toolAnnotations("Set explicit user state", false, false, true, false),
+	}, s.setUserState)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "clear_user_state",
+		Title: "Clear explicit user state",
+		Description: `Remove any explicit state override and return the status re-evaluated from device signals.
+Idempotent: succeeds even when no override exists. Use it when the reason for the override
+is gone (meeting ended, user woke up, focus session over).`,
+		InputSchema:  clearUserStateInputSchema(),
+		OutputSchema: clearUserStateOutputSchema(),
+		Annotations:  toolAnnotations("Clear explicit user state", false, true, true, false),
+	}, s.clearUserState)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "send_notification",
+		Title: "Send notification",
+		Description: `Queue a notification for the user. The server persists it and delivers it according to
+deliveryPolicy, priority, deliverAfter, expiresAt, and the user's actual state. It does not
+interpret the content or run an LLM, so write a self-contained title and body.
+
+Priority: use "urgent" only when the user must act for you to continue (approval) or for a
+real failure; it may interrupt deep focus. Use "normal" for ordinary task completion and
+"low" for information that can wait.
+deliveryPolicy: "immediate" delivers as soon as possible, "next_breakpoint" waits for a
+natural pause (good default for task completion), "batch" merges low-value updates.
+deliverAfter is an earliest time, not a guarantee; expiresAt drops the notification if it
+was never delivered. Returns the notification with its id and initial state; use
+get_notification or list_notifications to track delivery.`,
+		InputSchema:  sendNotificationInputSchema(),
+		OutputSchema: notificationOutputSchema(),
+		Annotations:  toolAnnotations("Send notification", false, false, false, false),
+	}, s.sendNotification)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "get_notification",
+		Title: "Get notification",
+		Description: `Fetch one notification by id, including its current state, priority, delivery policy, and
+timestamps (scheduledFor, deliveredAt, readAt, dismissedAt, expiresAt). Use
+list_notifications when you do not know the id.`,
+		InputSchema:  getNotificationInputSchema(),
+		OutputSchema: notificationOutputSchema(),
+		Annotations:  toolAnnotations("Get notification", true, false, true, false),
+	}, s.getNotification)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "list_notifications",
+		Title: "List notifications",
+		Description: `List notifications, newest first, optionally filtered by state, sourceAgent, priority, and
+createdAt >= since. Use it to find notification ids, check what is still queued, or review
+what was delivered. limit defaults to 20 and is capped at 100. States: queued, scheduled,
+delivered, read, dismissed, expired, cancelled.`,
+		InputSchema:  listNotificationsInputSchema(),
+		OutputSchema: notificationListOutputSchema(),
+		Annotations:  toolAnnotations("List notifications", true, false, true, false),
+	}, s.listNotifications)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "update_notification",
+		Title: "Update notification",
+		Description: `Change the content or scheduling of a notification that is still queued or scheduled.
+Only the fields you provide change; omit everything you do not want to touch. At least one
+field besides id is required. Delivered, read, dismissed, expired, and cancelled
+notifications cannot be updated. Use cancel_notification to stop delivery entirely.`,
+		InputSchema:  updateNotificationInputSchema(),
+		OutputSchema: notificationOutputSchema(),
+		Annotations:  toolAnnotations("Update notification", false, true, true, false),
+	}, s.updateNotification)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "cancel_notification",
+		Title: "Cancel notification",
+		Description: `Cancel a queued or scheduled notification so it will not be delivered. Already cancelled
+notifications are returned unchanged (idempotent). Delivered, read, dismissed, and expired
+notifications cannot be cancelled; inspect them with get_notification instead.`,
+		InputSchema:  cancelNotificationInputSchema(),
+		OutputSchema: notificationOutputSchema(),
+		Annotations:  toolAnnotations("Cancel notification", false, true, true, false),
+	}, s.cancelNotification)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "list_agents",
+		Title: "List agents",
+		Description: `List registered agent identities with their ids, platforms, descriptions, and capability
+tags. Use the returned agentId values with send_message and get_inbox. Takes no parameters.`,
+		InputSchema:  listAgentsInputSchema(),
+		OutputSchema: agentListOutputSchema(),
+		Annotations:  toolAnnotations("List agents", true, false, true, true),
+	}, s.listAgents)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "send_message",
+		Title: "Send agent message",
+		Description: `Send a message to another agent's mailbox. The message is persisted first; if the
+recipient supports MCP Events the server may wake it, otherwise it stays in the inbox until
+the recipient calls get_inbox. The server never guarantees that the other agent starts
+working immediately, and never runs the other agent itself. Sender identity comes from the
+authenticated token, the agentId parameter, or the server default. Cannot send to yourself.`,
+		InputSchema:  sendMessageInputSchema(),
+		OutputSchema: messageOutputSchema(),
+		Annotations:  toolAnnotations("Send agent message", false, false, false, true),
+	}, s.sendMessage)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "get_inbox",
+		Title: "Get inbox",
+		Description: `Read your mailbox, newest first. unreadOnly defaults to true; set it to false to include
+already-read messages. Reading does not mark messages as read: call ack_message after you
+have handled one, otherwise unreadCount stays high. limit defaults to 20 and is capped at
+100. If you do not pass agentId, your authenticated or configured identity is used.`,
+		InputSchema:  getInboxInputSchema(),
+		OutputSchema: inboxOutputSchema(),
+		Annotations:  toolAnnotations("Get inbox", true, false, true, true),
+	}, s.getInbox)
+
+	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
+		Name:  "ack_message",
+		Title: "Acknowledge message",
+		Description: `Mark a mailbox message as read/acknowledged. Idempotent: acknowledging an already-read
+message succeeds. Only the recipient can acknowledge; the backend rejects messages addressed
+to another agent. Call this after you have actually handled the message so unreadCount stays
+meaningful.`,
+		InputSchema:  ackMessageInputSchema(),
+		OutputSchema: messageOutputSchema(),
+		Annotations:  toolAnnotations("Acknowledge message", false, true, true, true),
+	}, s.ackMessage)
+}

@@ -1,0 +1,280 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+func testConfig() Config {
+	return Config{
+		DefaultAgentID: "tester",
+		Now:            func() time.Time { return fixedNow },
+	}
+}
+
+// newTestEnv 创建带内存后端的 MCP Server，并用 MCP 官方 SDK 的内存传输连一个客户端。
+// 所有断言都走真实的 MCP 协议（tools/list、tools/call），包括 schema 校验。
+func newTestEnv(t *testing.T, cfg Config) (*Server, *mockBackend, *sdkmcp.ClientSession) {
+	t.Helper()
+	backend := newMockBackend()
+	srv, cs := connectServer(t, backend, cfg)
+	return srv, backend, cs
+}
+
+// connectServer 用内存传输把任意 Backend 挂上 MCP Server 并连一个客户端。
+func connectServer(t *testing.T, backend Backend, cfg Config) (*Server, *sdkmcp.ClientSession) {
+	t.Helper()
+	if cfg.Now == nil {
+		cfg.Now = func() time.Time { return fixedNow }
+	}
+	srv, err := New(backend, cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
+	serverSession, err := srv.SDK().Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+	clientSession, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	t.Cleanup(func() { clientSession.Close() })
+
+	return srv, clientSession
+}
+
+func callTool(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[string]any) *sdkmcp.CallToolResult {
+	t.Helper()
+	if args == nil {
+		args = map[string]any{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		t.Fatalf("CallTool(%s) protocol error: %v", name, err)
+	}
+	if res == nil {
+		t.Fatalf("CallTool(%s) returned nil result", name)
+	}
+	return res
+}
+
+// decode 把 structuredContent 解回 Go 类型。
+func decode[T any](t *testing.T, res *sdkmcp.CallToolResult) T {
+	t.Helper()
+	if res.IsError {
+		t.Fatalf("expected success, got tool error: %s", toolErrorText(res))
+	}
+	b, err := json.Marshal(res.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("unmarshal structured content %s: %v", string(b), err)
+	}
+	return out
+}
+
+// expectToolError 断言调用失败，并检查错误信息包含所有指定片段。
+func expectToolError(t *testing.T, res *sdkmcp.CallToolResult, want ...string) string {
+	t.Helper()
+	if !res.IsError {
+		t.Fatalf("expected tool error, got success: %s", mustJSON(res.StructuredContent))
+	}
+	text := toolErrorText(res)
+	if text == "" {
+		t.Fatalf("tool error has empty message")
+	}
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Fatalf("tool error %q does not contain %q", text, w)
+		}
+	}
+	return text
+}
+
+func toolErrorText(res *sdkmcp.CallToolResult) string {
+	var b strings.Builder
+	for _, c := range res.Content {
+		switch v := c.(type) {
+		case *sdkmcp.TextContent:
+			b.WriteString(v.Text)
+		default:
+			b.WriteString(fmt.Sprint(v))
+		}
+	}
+	return b.String()
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// TestToolCatalog 校验 12 个工具的名字、描述和 JSON Schema。
+func TestToolCatalog(t *testing.T) {
+	_, _, cs := newTestEnv(t, testConfig())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+
+	want := []string{
+		"get_user_status", "set_user_state", "clear_user_state",
+		"send_notification", "get_notification", "list_notifications",
+		"update_notification", "cancel_notification",
+		"list_agents", "send_message", "get_inbox", "ack_message",
+	}
+	if len(list.Tools) != len(want) {
+		t.Fatalf("got %d tools, want %d", len(list.Tools), len(want))
+	}
+	byName := map[string]*sdkmcp.Tool{}
+	for _, tool := range list.Tools {
+		byName[tool.Name] = tool
+		if len(tool.Description) < 60 {
+			t.Errorf("tool %q description too short (%d chars)", tool.Name, len(tool.Description))
+		}
+		if tool.InputSchema == nil {
+			t.Errorf("tool %q has no input schema", tool.Name)
+		}
+		if tool.OutputSchema == nil {
+			t.Errorf("tool %q has no output schema", tool.Name)
+		}
+	}
+	for _, name := range want {
+		if byName[name] == nil {
+			t.Errorf("missing tool %q", name)
+		}
+	}
+
+	// 参数 schema：必填、枚举、默认值、范围都应能被 Agent 看到。
+	send := inputSchema(t, byName["send_notification"])
+	assertRequired(t, send, "title")
+	assertEnumContains(t, at(t, send, "properties", "priority", "enum"), "urgent", "normal")
+	assertJSONEqual(t, at(t, send, "properties", "priority", "default"), "normal")
+	assertJSONEqual(t, at(t, send, "properties", "deliveryPolicy", "default"), "next_breakpoint")
+	assertJSONEqual(t, at(t, send, "properties", "title", "maxLength"), float64(200))
+
+	get := inputSchema(t, byName["get_notification"])
+	assertRequired(t, get, "id")
+
+	msg := inputSchema(t, byName["send_message"])
+	assertRequired(t, msg, "toAgent", "body")
+	assertJSONEqual(t, at(t, msg, "properties", "body", "minLength"), float64(1))
+
+	inbox := inputSchema(t, byName["get_inbox"])
+	assertJSONEqual(t, at(t, inbox, "properties", "unreadOnly", "default"), true)
+	assertJSONEqual(t, at(t, inbox, "properties", "limit", "default"), float64(20))
+	assertJSONEqual(t, at(t, inbox, "properties", "limit", "maximum"), float64(100))
+
+	setState := inputSchema(t, byName["set_user_state"])
+	assertRequired(t, setState, "state")
+	assertEnumContains(t, at(t, setState, "properties", "state", "enum"),
+		"deep_focus", "working", "idle", "away", "meeting", "sleeping")
+	assertJSONEqual(t, at(t, setState, "properties", "interruptibility", "minimum"), float64(0))
+	assertJSONEqual(t, at(t, setState, "properties", "interruptibility", "maximum"), float64(1))
+
+	listNotifs := inputSchema(t, byName["list_notifications"])
+	assertEnumContains(t, at(t, listNotifs, "properties", "state", "enum"),
+		"queued", "scheduled", "delivered", "read", "dismissed", "expired", "cancelled")
+
+	// 只读工具要带 readOnlyHint，写工具不能误报只读。
+	if a := byName["get_user_status"].Annotations; a == nil || !a.ReadOnlyHint {
+		t.Errorf("get_user_status should be annotated read-only")
+	}
+	if a := byName["send_notification"].Annotations; a == nil || a.ReadOnlyHint {
+		t.Errorf("send_notification must not be annotated read-only")
+	}
+}
+
+func inputSchema(t *testing.T, tool *sdkmcp.Tool) map[string]any {
+	t.Helper()
+	m, ok := tool.InputSchema.(map[string]any)
+	if !ok {
+		t.Fatalf("tool %q input schema has type %T, want map", tool.Name, tool.InputSchema)
+	}
+	return m
+}
+
+// at 读取 schema 里的嵌套字段；路径不存在时返回 nil。
+func at(t *testing.T, root map[string]any, path ...string) any {
+	t.Helper()
+	var cur any = root
+	for _, p := range path {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		cur = m[p]
+	}
+	return cur
+}
+
+func assertRequired(t *testing.T, schema map[string]any, names ...string) {
+	t.Helper()
+	raw, ok := schema["required"].([]any)
+	if !ok {
+		t.Fatalf("schema has no required list: %v", schema["required"])
+	}
+	have := map[string]bool{}
+	for _, v := range raw {
+		if s, ok := v.(string); ok {
+			have[s] = true
+		}
+	}
+	for _, name := range names {
+		if !have[name] {
+			t.Errorf("required list %v is missing %q", raw, name)
+		}
+	}
+}
+
+func assertEnumContains(t *testing.T, v any, values ...string) {
+	t.Helper()
+	raw, ok := v.([]any)
+	if !ok {
+		t.Fatalf("enum is %T, want []any", v)
+	}
+	have := map[string]bool{}
+	for _, e := range raw {
+		if s, ok := e.(string); ok {
+			have[s] = true
+		}
+	}
+	for _, want := range values {
+		if !have[want] {
+			t.Errorf("enum %v is missing %q", raw, want)
+		}
+	}
+}
+
+func assertJSONEqual(t *testing.T, got any, want any) {
+	t.Helper()
+	gb, _ := json.Marshal(got)
+	wb, _ := json.Marshal(want)
+	if string(gb) != string(wb) {
+		t.Errorf("got %s, want %s", gb, wb)
+	}
+}

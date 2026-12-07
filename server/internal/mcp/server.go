@@ -12,13 +12,11 @@ import (
 )
 
 // Config 是 MCP 层的运行配置。
+//
+// 这里刻意没有任何「默认 Agent 身份」配置：身份只能来自调用方出示的 Agent 凭证
+// （由传输层校验后放进 auth.TokenInfo.Extra["agent_id"]）。stdio 时代的
+// DefaultAgentID 兜底已移除——远程接入下它等于没有认证。
 type Config struct {
-	// DefaultAgentID 是本地/stdio 场景下没有认证信息时的默认 Agent 身份。
-	//
-	// 远程部署应当让 MCP 授权层在 token 里带 agent_id（见 resolveAgentID），
-	// 而不是依赖这个默认值。留空时通信类工具会要求调用方显式传 agentId。
-	DefaultAgentID string
-
 	// Now 用于参数校验时取当前时间；nil 表示 time.Now。
 	// 只影响校验，持久化时间由 Backend 自己的时钟决定。
 	Now func() time.Time
@@ -33,8 +31,9 @@ type Config struct {
 
 // Server 是 attention-gateway 的 MCP 接口层。
 //
-// 它把 12 个工具注册到一个官方 SDK 的 Server 上；传输方式（stdio / streamable HTTP）
-// 和认证由调用方决定，本包不绑定任何 Agent 平台。
+// 它把 12 个工具注册到一个官方 SDK 的 Server 上。传输方式由调用方决定
+// （生产只有 Streamable HTTP，见 internal/mcptransport），本包不绑定任何
+// Agent 平台。
 type Server struct {
 	backend Backend
 	cfg     Config
@@ -48,13 +47,6 @@ func New(backend Backend, cfg Config) (*Server, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
-	}
-	if cfg.DefaultAgentID != "" {
-		id, err := validateAgentID("DefaultAgentID", cfg.DefaultAgentID, true)
-		if err != nil {
-			return nil, fmt.Errorf("mcp: %w", err)
-		}
-		cfg.DefaultAgentID = id
 	}
 
 	s := &Server{backend: backend, cfg: cfg}
@@ -74,17 +66,12 @@ func New(backend Backend, cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// SDK 返回底层 MCP Server，供 main 绑定 stdio 或 streamable HTTP 传输。
+// SDK 返回底层 MCP Server，供传输层绑定 Streamable HTTP。
 func (s *Server) SDK() *sdkmcp.Server { return s.sdk }
 
 // Run 在给定传输上运行 MCP Server，直到 ctx 结束或传输关闭。
 func (s *Server) Run(ctx context.Context, transport sdkmcp.Transport) error {
 	return s.sdk.Run(ctx, transport)
-}
-
-// RunStdio 在 stdio 上运行，供本地 Agent（Desktop / CLI）直接启动。
-func (s *Server) RunStdio(ctx context.Context) error {
-	return s.Run(ctx, &sdkmcp.StdioTransport{})
 }
 
 const serverInstructions = `Attention Gateway tells you how interruptible the user is, schedules
@@ -108,38 +95,41 @@ Recommended workflow:
 The server never runs an LLM and never judges message semantics. All decisions
 belong to you. Times are UTC RFC3339.`
 
-// resolveAgentID 解析调用方的 Agent 身份。
+// ErrUnauthorized 表示调用方没有出示可识别的 Agent 凭证。
 //
-// 优先级：
-//  1. MCP 授权 token 里 agent_id / agentId 声明（有认证时不可伪造，最高优先）；
-//  2. 工具参数 agentId（stdio / 本地部署没有认证时的显式身份）；
-//  3. Config.DefaultAgentID。
+// 工具层把它原样返回：传输层的 bearer 中间件会据此回 401，Agent 侧看到
+// 「unauthorized」，而不是一个可以靠参数补救的参数错误。
+var ErrUnauthorized = errors.New("attention-gateway: unauthorized")
+
+// resolveAgentID 解析调用方的 Agent 身份。身份只能来自凭证，参数无法冒充。
 //
-// token 身份与显式 agentId 冲突时直接报错，避免在远程部署里冒用别的 Agent。
-func (s *Server) resolveAgentID(req *sdkmcp.CallToolRequest, explicit string, required bool) (string, error) {
+// 规则（没有例外、没有兜底）：
+//  1. 请求必须携带传输层校验过的凭证身份（auth.TokenInfo.Extra 的 agent_id /
+//     agentId）。没有凭证一律返回 ErrUnauthorized，不再看工具参数。
+//  2. 凭证身份就是调用方身份；它必须是合法的 Agent 标识。
+//  3. 如果工具参数里也显式传了 agentId，它会与实际凭证身份比较：
+//     不一致直接报错（拒绝冒用），而不是静默忽略；一致时继续。
+//
+// explicit 只是「调用方以为自己是谁」的声明，永远不参与身份判定。
+func (s *Server) resolveAgentID(req *sdkmcp.CallToolRequest, explicit string) (string, error) {
 	explicit = strings.TrimSpace(explicit)
-	tokenID := tokenAgentID(req)
-	if tokenID != "" {
-		id, err := validateAgentID("authenticated agent identity", tokenID, true)
-		if err != nil {
-			return "", err
-		}
-		if explicit != "" && explicit != id {
-			return "", fmt.Errorf("agentId %q does not match the authenticated agent identity %q", explicit, id)
-		}
-		return id, nil
+	tokenID := strings.TrimSpace(tokenAgentID(req))
+	if tokenID == "" {
+		// 不提示可以「传 agentId」或「配置默认身份」：那两条路已经被堵死。
+		return "", fmt.Errorf("%w: no authenticated agent identity; connect with a valid Agent "+
+			"credential (Authorization: Bearer <agent token>)", ErrUnauthorized)
 	}
-	if explicit != "" {
-		return validateAgentID("agentId", explicit, true)
+	id, err := validateAgentID("authenticated agent identity", tokenID, true)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrUnauthorized, err)
 	}
-	if s.cfg.DefaultAgentID != "" {
-		return s.cfg.DefaultAgentID, nil
+	if explicit != "" && explicit != id {
+		// 用 ErrConflict 表达「人是对的，只是声称的身份和别人不一致」：
+		// 传输层的 bearer 中间件只在凭证无效时回 401，这里不能把有效凭证变成 401。
+		return "", fmt.Errorf("%w: agentId %q does not match the authenticated agent identity %q; "+
+			"omit agentId or pass your own id", ErrConflict, explicit, id)
 	}
-	if required {
-		return "", errors.New("agent identity is required: pass agentId, configure a default agent, " +
-			"or authenticate with a token that carries an agent_id claim")
-	}
-	return "", nil
+	return id, nil
 }
 
 // tokenAgentID 从 MCP 授权信息里取 Agent 身份。

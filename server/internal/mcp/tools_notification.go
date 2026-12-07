@@ -20,7 +20,7 @@ type SendNotificationInput struct {
 	ExpiresAt      *time.Time     `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification must not be delivered. Must be in the future."`
 	TargetDevice   string         `json:"targetDevice,omitempty" jsonschema:"Optional device id to target; empty means any of the user's devices."`
 	Metadata       map[string]any `json:"metadata,omitempty" jsonschema:"Optional JSON object with machine-readable context, echoed back unchanged. Maximum 8 KiB."`
-	AgentID        string         `json:"agentId,omitempty" jsonschema:"Agent submitting the notification. Only needed when the transport does not authenticate the agent."`
+	AgentID        string         `json:"agentId,omitempty" jsonschema:"Optional. The source agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
 }
 
 // GetNotificationInput 是 get_notification 的参数。
@@ -104,7 +104,7 @@ func (s *Server) sendNotification(ctx context.Context, req *sdkmcp.CallToolReque
 			in.ExpiresAt.Format(time.RFC3339), in.DeliverAfter.Format(time.RFC3339))
 	}
 
-	agentID, err := s.resolveAgentID(req, in.AgentID, true)
+	agentID, err := s.resolveAgentID(req, in.AgentID)
 	if err != nil {
 		return nil, Notification{}, err
 	}

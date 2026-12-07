@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,12 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
+	if len(os.Args) < 2 {
+		fmt.Println("usage: mcp-audit <path-to-agw>")
+		os.Exit(2)
+	}
 	bin := os.Args[1]
+
 	dir, err := os.MkdirTemp("", "agw-mcp-audit-")
 	if err != nil {
 		fmt.Println("create temp dir:", err)
@@ -54,14 +60,50 @@ func main() {
 	defer os.RemoveAll(dir)
 	db := filepath.Join(dir, "audit.db")
 
+	addr, err := freeAddr()
+	if err != nil {
+		fmt.Println("pick free port:", err)
+		os.Exit(1)
+	}
+
+	// 起网关。stdio 模式已移除，Agent 只能走 /mcp + 凭证。
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Env = append(os.Environ(),
-		"AGW_MODE=stdio", "AGW_DB="+db, "AGW_AGENT_ID=auditor")
+		"AGW_ADDR="+addr, "AGW_DB="+db,
+		"AGW_TOKEN="+deviceToken, "AGW_TZ=Asia/Shanghai")
 	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		fmt.Println("start gateway:", err)
+		os.Exit(1)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	}()
+
+	base := "http://" + addr
+	if err := waitHealthy(ctx, base); err != nil {
+		fmt.Println("gateway not healthy:", err)
+		os.Exit(1)
+	}
+
+	// 给 auditor 和另一个 agent 各签发一条凭证。
+	_, auditorToken, err := issueCredential(db, "auditor")
+	if err != nil {
+		fmt.Println("issue credential:", err)
+		os.Exit(1)
+	}
+	if _, _, err := issueCredential(db, "other-agent"); err != nil {
+		fmt.Println("issue credential:", err)
+		os.Exit(1)
+	}
 
 	sess, err := sdkmcp.NewClient(
 		&sdkmcp.Implementation{Name: "audit", Version: "1.0.0"}, nil,
-	).Connect(ctx, &sdkmcp.CommandTransport{Command: cmd}, nil)
+	).Connect(ctx, &sdkmcp.StreamableClientTransport{
+		Endpoint:   base + "/mcp",
+		HTTPClient: authedClient(auditorToken),
+	}, nil)
 	if err != nil {
 		fmt.Println("connect failed:", err)
 		os.Exit(1)
@@ -183,14 +225,57 @@ func main() {
 	res, _ = call("clear_user_state", map[string]any{})
 	check("clear_user_state 幂等", res != nil && !res.IsError, truncate(textOf(res), 50))
 
-	fmt.Println("\n===== 5. 身份解析 =====")
+	fmt.Println("\n===== 5. 身份解析（凭证决定，参数不能冒充）=====")
 	res, _ = call("get_inbox", map[string]any{})
-	check("默认身份可读自己 inbox", res != nil && !res.IsError, truncate(textOf(res), 50))
+	check("凭证绑定的 agent 可读自己 inbox", res != nil && !res.IsError, truncate(textOf(res), 50))
 
+	// 身份只来自凭证。传别人的 agentId 必须硬报错，而不是静默使用凭证身份，
+	// 也不是静默使用参数身份 —— 两者都会让调用方误以为操作成功了。
+	res, _ = call("send_message", map[string]any{
+		"toAgent": "someone-else", "body": "hello", "agentId": "other-agent",
+	})
+	mismatch := res != nil && res.IsError
+	msg = ""
+	if res != nil {
+		msg = textOf(res)
+	}
+	check("agentId 与凭证不一致 → 报错", mismatch, truncate(msg, 70))
+	check("报错信息说明是身份不匹配", strings.Contains(msg, "does not match") ||
+		strings.Contains(msg, "authenticated agent identity"), truncate(msg, 70))
+
+	// 传自己的 agentId 应当允许（与凭证一致）。
 	res, _ = call("send_message", map[string]any{
 		"toAgent": "someone-else", "body": "hello", "agentId": "auditor",
 	})
-	check("显式 agentId 与默认一致可用", res != nil && !res.IsError, truncate(textOf(res), 50))
+	check("agentId 与凭证一致 → 允许", res != nil && !res.IsError, truncate(textOf(res), 50))
+
+	// get_inbox / ack_message 的 schema 里没有 agentId：传了应被 schema 拒绝，
+	// 所以不可能读别人的收件箱。
+	res, _ = call("get_inbox", map[string]any{"agentId": "other-agent"})
+	schemaRejects := (res != nil && res.IsError) || err != nil
+	msg = ""
+	if res != nil {
+		msg = textOf(res)
+	}
+	check("get_inbox 不接受 agentId（无法读别人收件箱）", schemaRejects, truncate(msg, 60))
+
+	// 无凭证的裸 HTTP 请求必须是 401。
+	code, body, herr := rawPost(base+"/mcp", "")
+	if herr != nil {
+		check("无凭证请求", false, herr.Error())
+	} else {
+		check("无凭证请求返回 401", code == http.StatusUnauthorized,
+			fmt.Sprintf("status=%d body=%s", code, truncate(body, 40)))
+	}
+
+	// 设备凭证不能当 Agent 凭证用。
+	code, body, herr = rawPost(base+"/mcp", deviceToken)
+	if herr != nil {
+		check("设备 token 用于 /mcp", false, herr.Error())
+	} else {
+		check("设备 token 用于 /mcp 返回 401", code == http.StatusUnauthorized,
+			fmt.Sprintf("status=%d body=%s", code, truncate(body, 40)))
+	}
 
 	fmt.Println("\n===== 6. 并发调用 =====")
 	var wg sync.WaitGroup

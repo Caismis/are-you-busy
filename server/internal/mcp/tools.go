@@ -130,8 +130,9 @@ tags. Use the returned agentId values with send_message and get_inbox. Takes no 
 		Description: `Send a message to another agent's mailbox. The message is persisted first; if the
 recipient supports MCP Events the server may wake it, otherwise it stays in the inbox until
 the recipient calls get_inbox. The server never guarantees that the other agent starts
-working immediately, and never runs the other agent itself. Sender identity comes from the
-authenticated token, the agentId parameter, or the server default. Cannot send to yourself.`,
+working immediately, and never runs the other agent itself. The sender is always the agent
+bound to your credential; do not pass agentId unless it equals your own id. Cannot send to
+yourself.`,
 		InputSchema:  sendMessageInputSchema(),
 		OutputSchema: messageOutputSchema(),
 		Annotations:  toolAnnotations("Send agent message", false, false, false, true),
@@ -143,7 +144,8 @@ authenticated token, the agentId parameter, or the server default. Cannot send t
 		Description: `Read your mailbox, newest first. unreadOnly defaults to true; set it to false to include
 already-read messages. Reading does not mark messages as read: call ack_message after you
 have handled one, otherwise unreadCount stays high. limit defaults to 20 and is capped at
-100. If you do not pass agentId, your authenticated or configured identity is used.`,
+100. The inbox is always your own: the agent is determined by your credential and there is
+no parameter to read another agent's inbox.`,
 		InputSchema:  getInboxInputSchema(),
 		OutputSchema: inboxOutputSchema(),
 		Annotations:  toolAnnotations("Get inbox", true, false, true, true),
@@ -153,9 +155,9 @@ have handled one, otherwise unreadCount stays high. limit defaults to 20 and is 
 		Name:  "ack_message",
 		Title: "Acknowledge message",
 		Description: `Mark a mailbox message as read/acknowledged. Idempotent: acknowledging an already-read
-message succeeds. Only the recipient can acknowledge; the backend rejects messages addressed
-to another agent. Call this after you have actually handled the message so unreadCount stays
-meaningful.`,
+message succeeds. Only the recipient can acknowledge; messages addressed to another agent are
+rejected. The recipient identity comes from your credential. Call this after you have
+actually handled the message so unreadCount stays meaningful.`,
 		InputSchema:  ackMessageInputSchema(),
 		OutputSchema: messageOutputSchema(),
 		Annotations:  toolAnnotations("Acknowledge message", false, true, true, true),

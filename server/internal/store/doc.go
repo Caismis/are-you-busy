@@ -15,6 +15,7 @@
 //	notifications     通知及其投递状态
 //	agents            已注册 Agent 身份
 //	messages          Mailbox 消息
+//	agent_credentials Agent 凭证（远程 MCP 接入的唯一身份来源；只存 token 的 sha256）
 //
 // # 导出的类型
 //
@@ -78,6 +79,22 @@
 //	func (s *Store) ListAgents(ctx context.Context) ([]Agent, error)
 //	func (s *Store) TouchAgent(ctx context.Context, id string, now time.Time) error
 //
+//	// Agent 凭证（internal/mcp 与 MCP 传输层用；与设备凭证 AGW_TOKEN 完全分开）
+//	type AgentCredential struct { ID, AgentID string; CreatedAt, LastUsedAt time.Time; RevokedAt *time.Time }
+//	func (s *Store) IssueAgentCredential(ctx, agentID) (AgentCredential, token string, err error)
+//	   // == CreateAgentCredential；明文 token 只返回这一次，库里只有 sha256
+//	func (s *Store) CreateAgentCredential(ctx, agentID) (AgentCredential, string, error)
+//	func (s *Store) LookupAgentCredential(ctx, token) (AgentCredential, error)     // 无效/已撤销 → ErrUnauthorized
+//	func (s *Store) AuthenticateAgentCredential(ctx, token) (AgentCredential, error) // 传输层入口：校验 + 刷新 last_used_at
+//	func (s *Store) TouchAgentCredential(ctx, credentialID string, now time.Time) error
+//	func (s *Store) RevokeAgentCredential(ctx, agentID) (AgentCredential, error)   // 幂等；撤销后立即 401
+//	func (s *Store) RevokeAgentCredentialByID(ctx, credentialID) (AgentCredential, error)
+//	func (s *Store) GetAgentCredential(ctx, credentialID) (AgentCredential, error)
+//	func (s *Store) ListAgentCredentials(ctx) ([]AgentCredential, error)            // 含已撤销（审计）
+//	func NewAgentToken() (string, error)      // agw_agent_ + 256bit base64url
+//	func HashAgentToken(token string) string  // sha256 十六进制
+//	func IsAgentTokenFormat(s string) bool
+//
 //	// Mailbox
 //	type Message struct { ID, FromAgent, ToAgent, Subject, Body, State string; CreatedAt time.Time; ReadAt *time.Time; Metadata []byte }
 //	func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error)
@@ -95,6 +112,7 @@
 //
 // 错误：
 //
-//	ErrNotFound  记录不存在
-//	ErrConflict  唯一约束冲突
+//	ErrNotFound      记录不存在
+//	ErrConflict      唯一约束冲突（Agent 凭证：该 Agent 已有有效凭证）
+//	ErrUnauthorized  Agent 凭证无效（不存在 / 已撤销 / 格式不符 / 是设备 token）
 package store

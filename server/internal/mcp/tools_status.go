@@ -21,12 +21,12 @@ type SetUserStateInput struct {
 	Interruptibility *float64   `json:"interruptibility,omitempty" jsonschema:"How interruptible the user is, 0.0-1.0. Omit to use a conservative default for the state."`
 	Until            *time.Time `json:"until,omitempty" jsonschema:"RFC3339 UTC time after which the override stops applying. Must be in the future. Omit for no expiry."`
 	Note             string     `json:"note,omitempty" jsonschema:"Optional reason for the override, shown to the user and stored for audit. Maximum 500 characters."`
-	AgentID          string     `json:"agentId,omitempty" jsonschema:"Agent setting the state. Only needed when the transport does not authenticate the agent; ignored when it does."`
+	AgentID          string     `json:"agentId,omitempty" jsonschema:"Optional. The acting agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
 }
 
 // ClearUserStateInput 是 clear_user_state 的参数。
 type ClearUserStateInput struct {
-	AgentID string `json:"agentId,omitempty" jsonschema:"Agent clearing the state, for audit. Only needed when the transport does not authenticate the agent."`
+	AgentID string `json:"agentId,omitempty" jsonschema:"Optional. The acting agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
 }
 
 // getUserStatus 返回当前融合状态。
@@ -63,7 +63,7 @@ func (s *Server) setUserState(ctx context.Context, req *sdkmcp.CallToolRequest, 
 		return nil, UserStatus{}, err
 	}
 
-	agentID, err := s.resolveAgentID(req, in.AgentID, false)
+	agentID, err := s.resolveAgentID(req, in.AgentID)
 	if err != nil {
 		return nil, UserStatus{}, err
 	}
@@ -84,7 +84,7 @@ func (s *Server) setUserState(ctx context.Context, req *sdkmcp.CallToolRequest, 
 
 // clearUserState 清除显式状态并返回重新融合后的状态。
 func (s *Server) clearUserState(ctx context.Context, req *sdkmcp.CallToolRequest, in ClearUserStateInput) (*sdkmcp.CallToolResult, ClearUserStateOutput, error) {
-	if _, err := s.resolveAgentID(req, in.AgentID, false); err != nil {
+	if _, err := s.resolveAgentID(req, in.AgentID); err != nil {
 		return nil, ClearUserStateOutput{}, err
 	}
 	status, err := s.backend.ClearExplicitState(ctx)

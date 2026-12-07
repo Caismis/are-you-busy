@@ -22,20 +22,24 @@ type SendMessageInput struct {
 	Subject  string         `json:"subject,omitempty" jsonschema:"Optional short subject, up to 200 characters."`
 	Body     string         `json:"body" jsonschema:"Message body. Required, 1-10000 characters. The recipient may read it much later, so make it self-contained."`
 	Metadata map[string]any `json:"metadata,omitempty" jsonschema:"Optional JSON object with machine-readable context, echoed back unchanged. Maximum 8 KiB."`
-	AgentID  string         `json:"agentId,omitempty" jsonschema:"Sender agent id. Only needed when the transport does not authenticate the agent."`
+	AgentID  string         `json:"agentId,omitempty" jsonschema:"Optional. The sender identity always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
 }
 
 // GetInboxInput 是 get_inbox 的参数。
+//
+// 没有 agentId 参数：收件箱永远是「你自己」的，只能读凭证绑定的 Agent 的 Inbox。
+// 别的 Agent 的 Inbox 任何人都读不到，这正是旧版 agentId 参数被删除的原因。
 type GetInboxInput struct {
-	AgentID    string `json:"agentId,omitempty" jsonschema:"Whose inbox to read. Defaults to your authenticated or configured agent identity."`
-	UnreadOnly *bool  `json:"unreadOnly,omitempty" jsonschema:"When true (default), only unread messages are returned. Set false to include read messages."`
-	Limit      int    `json:"limit,omitempty" jsonschema:"Maximum number of messages to return, 1-100. Defaults to 20."`
+	UnreadOnly *bool `json:"unreadOnly,omitempty" jsonschema:"When true (default), only unread messages are returned. Set false to include read messages."`
+	Limit      int   `json:"limit,omitempty" jsonschema:"Maximum number of messages to return, 1-100. Defaults to 20."`
 }
 
 // AckMessageInput 是 ack_message 的参数。
+//
+// 同样没有 agentId：只能 ack 发给「你自己」（凭证绑定的 Agent）的消息，
+// 尝试 ack 别人的消息由后端拒绝。
 type AckMessageInput struct {
-	ID      string `json:"id" jsonschema:"Message id returned by get_inbox."`
-	AgentID string `json:"agentId,omitempty" jsonschema:"Recipient agent id. Only needed when the transport does not authenticate the agent."`
+	ID string `json:"id" jsonschema:"Message id returned by get_inbox."`
 }
 
 // listAgents 返回已注册的 Agent。
@@ -56,7 +60,7 @@ func (s *Server) sendMessage(ctx context.Context, req *sdkmcp.CallToolRequest, i
 	if err != nil {
 		return nil, Message{}, err
 	}
-	fromAgent, err := s.resolveAgentID(req, in.AgentID, true)
+	fromAgent, err := s.resolveAgentID(req, in.AgentID)
 	if err != nil {
 		return nil, Message{}, err
 	}
@@ -102,9 +106,11 @@ func (s *Server) sendMessage(ctx context.Context, req *sdkmcp.CallToolRequest, i
 	return nil, msg, nil
 }
 
-// getInbox 读取某个 Agent 的收件箱。
+// getInbox 读取调用方自己的收件箱。
+//
+// 收件箱身份只来自凭证；没有凭证直接拒绝，参数里没有任何办法指定别人。
 func (s *Server) getInbox(ctx context.Context, req *sdkmcp.CallToolRequest, in GetInboxInput) (*sdkmcp.CallToolResult, Inbox, error) {
-	agentID, err := s.resolveAgentID(req, in.AgentID, true)
+	agentID, err := s.resolveAgentID(req, "")
 	if err != nil {
 		return nil, Inbox{}, err
 	}
@@ -136,7 +142,7 @@ func (s *Server) ackMessage(ctx context.Context, req *sdkmcp.CallToolRequest, in
 	if strings.TrimSpace(in.ID) == "" {
 		return nil, Message{}, fmt.Errorf("id is required")
 	}
-	agentID, err := s.resolveAgentID(req, in.AgentID, true)
+	agentID, err := s.resolveAgentID(req, "")
 	if err != nil {
 		return nil, Message{}, err
 	}

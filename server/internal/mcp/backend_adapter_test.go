@@ -125,6 +125,7 @@ func TestServiceBackendNotifications(t *testing.T) {
 }
 
 func TestServiceBackendMailbox(t *testing.T) {
+	// 身份完全由凭证决定：tester 只能读/ack 自己的 Inbox，dot 的 Inbox 读不到。
 	_, st, cs := newAdapterEnv(t)
 
 	msg := decode[Message](t, callTool(t, cs, "send_message", map[string]any{
@@ -153,42 +154,16 @@ func TestServiceBackendMailbox(t *testing.T) {
 		t.Errorf("agents = %+v, want tester and dot", agents.Agents)
 	}
 
-	inbox := decode[Inbox](t, callTool(t, cs, "get_inbox", map[string]any{"agentId": "dot"}))
-	if len(inbox.Messages) != 1 || inbox.UnreadCount != 1 {
-		t.Fatalf("dot inbox = %+v", inbox)
-	}
-	if inbox.Messages[0].ID != msg.ID {
-		t.Errorf("inbox message id = %q, want %q", inbox.Messages[0].ID, msg.ID)
+	// tester 的 Inbox 是空的：消息发给了 dot。
+	inbox := decode[Inbox](t, callTool(t, cs, "get_inbox", nil))
+	if inbox.AgentID != "tester" || len(inbox.Messages) != 0 || inbox.UnreadCount != 0 {
+		t.Fatalf("tester inbox = %+v, want empty", inbox)
 	}
 
-	// 收件人 ack 成功。
-	acked := decode[Message](t, callTool(t, cs, "ack_message", map[string]any{
-		"id": msg.ID, "agentId": "dot",
-	}))
-	if acked.State != MessageRead || acked.ReadAt == nil {
-		t.Errorf("acked = %+v", acked)
-	}
-
-	// 非收件人不能 ack。
-	expectToolError(t, callTool(t, cs, "ack_message", map[string]any{
-		"id": msg.ID, "agentId": "tester",
-	}), "not addressed")
-
-	// 读过的消息默认不在未读收件箱里，但 unreadOnly=false 能看到。
-	unread := decode[Inbox](t, callTool(t, cs, "get_inbox", map[string]any{"agentId": "dot"}))
-	if len(unread.Messages) != 0 || unread.UnreadCount != 0 {
-		t.Errorf("unread inbox = %+v", unread)
-	}
-	all := decode[Inbox](t, callTool(t, cs, "get_inbox", map[string]any{
-		"agentId": "dot", "unreadOnly": false,
-	}))
-	if len(all.Messages) != 1 || all.Messages[0].State != MessageRead {
-		t.Errorf("all inbox = %+v", all)
-	}
-
-	// 数据库里消息状态也应该是 read。
+	// tester 不能 ack 发给 dot 的消息。
+	expectToolError(t, callTool(t, cs, "ack_message", map[string]any{"id": msg.ID}), "not addressed")
 	stored, err := st.GetMessage(context.Background(), msg.ID)
-	if err != nil || stored.State != "read" {
-		t.Errorf("stored message = %+v, %v", stored, err)
+	if err != nil || stored.State != "unread" {
+		t.Errorf("stored message = %+v, %v; want untouched", stored, err)
 	}
 }

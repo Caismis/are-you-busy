@@ -80,46 +80,79 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 ## 快速开始
 
 ```bash
-git clone https://github.com/<you>/are-you-busy.git
+git clone https://github.com/Caismis/are-you-busy.git
 cd are-you-busy/server
 
-export AGW_TOKEN=$(openssl rand -hex 16)
-export AGW_TZ=Asia/Shanghai      # 重要，见下方说明
+export AGW_TOKEN=$(openssl rand -hex 16)   # 设备侧凭证
+export AGW_TZ=Asia/Shanghai                # 重要，见下方说明
 
 go build -o agw ./cmd/agw
 ./agw
 ```
 
-打开 `http://localhost:8787/ui/` 看状态。
+打开 `http://<服务器IP>:8787/ui/` 看状态。
 
 > **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
 > 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。
 > 不设时 server 启动会警告你。
 
+### 一个服务，两类入口
+
+| 入口 | 用途 | 认证 |
+|---|---|---|
+| `/api/v1/*` | Windows / Android 上报信号、收通知 | `AGW_TOKEN`（设备凭证） |
+| `/mcp` | Agent 唯一入口，MCP Streamable HTTP | Agent 独立凭证 |
+| `/ui/` | 观察界面 | 免认证（API 调用自带设备 token） |
+
+两类入口共用一份 SQLite 和一个调度器。Agent 在另一台机器上接入时，看到的就是 Windows 和 Android 上报的同一份状态。
+
 ### 接入 Agent
 
-同一个二进制两种模式：
+**1. 在网关本机签发凭证**
 
 ```bash
-AGW_MODE=http   ./agw    # REST API，给客户端用（默认）
-AGW_MODE=stdio  ./agw    # MCP stdio，给本地 Agent 用
+go build -o agw-agent ./cmd/agw-agent
+./agw-agent issue my-agent --name "My Agent"
 ```
 
-MCP 客户端配置：
+明文 token **只打印一次**，服务端只存 hash。把它交给该 Agent。
+
+**2. 配进 Agent 的 MCP 客户端**
 
 ```json
 {
   "mcpServers": {
     "are-you-busy": {
-      "command": "/path/to/agw",
-      "env": {
-        "AGW_MODE": "stdio",
-        "AGW_AGENT_ID": "my-agent"
+      "type": "http",
+      "url": "http://<网关地址>:8787/mcp",
+      "headers": {
+        "Authorization": "Bearer <刚签发的 token>"
       }
     }
   }
 }
 ```
+
+**凭证管理**
+
+```bash
+./agw-agent list                # 看有哪些凭证
+./agw-agent revoke my-agent     # 撤销
+```
+
+### 身份与撤销
+
+**身份只由凭证决定。** 服务端把每条凭证绑定到一个 `agent_id`，Agent 不能靠请求参数冒充别人：传了不一致的 `agentId` 会直接报错；`get_inbox` 和 `ack_message` 的参数里干脆没有 `agentId`，只能操作自己凭证绑定的数据。
+
+**撤销立即生效。** 每个 HTTP 请求都重新检查凭证的撤销状态，所以撤销后旧凭证的下一次请求就是 401 —— 不需要重启客户端、不需要重启网关、也不需要等任何会话超时。
+
+**撤销凭证不等于取消提醒。** 已经持久化受理的通知继续按 breakpoint 投递，设备回执照常记录。撤销只阻止该 Agent 再提交新请求。
+
+### 关于传输
+
+首版只提供**无状态** Streamable HTTP。选无状态是因为首版不做主动唤醒（Agent 消息留在 Inbox 等它主动 `get_inbox`），不需要维护长连接。
+
+> 无状态不是撤销生效的原因。撤销生效靠的是逐请求检查凭证状态 —— MCP 授权规范要求同一逻辑会话里的每个 HTTP 请求都带授权，有状态会话同样必须逐请求校验。
 
 ### 客户端
 
@@ -143,7 +176,7 @@ clients/
 docs/            架构约定
 ```
 
-架构的八条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 设计取舍
 

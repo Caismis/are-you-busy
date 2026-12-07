@@ -8,28 +8,57 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// testAgentID 是认证会话默认绑定的 Agent 身份。
+//
+// 身份不再有配置兜底：测试里模拟的是「已经用 Agent 凭证认证过的会话」，
+// 真实部署里这件事由 internal/mcptransport 从 store 的凭证表校验后完成。
+const testAgentID = "tester"
+
 func testConfig() Config {
 	return Config{
-		DefaultAgentID: "tester",
-		Now:            func() time.Time { return fixedNow },
+		Now: func() time.Time { return fixedNow },
 	}
 }
 
 // newTestEnv 创建带内存后端的 MCP Server，并用 MCP 官方 SDK 的内存传输连一个客户端。
 // 所有断言都走真实的 MCP 协议（tools/list、tools/call），包括 schema 校验。
+// 默认会话以 testAgentID 认证。
 func newTestEnv(t *testing.T, cfg Config) (*Server, *mockBackend, *sdkmcp.ClientSession) {
 	t.Helper()
+	return newTestEnvAs(t, cfg, testAgentID)
+}
+
+// newTestEnvAs 同 newTestEnv，但使用指定 Agent 的凭证身份。
+func newTestEnvAs(t *testing.T, cfg Config, agentID string) (*Server, *mockBackend, *sdkmcp.ClientSession) {
+	t.Helper()
 	backend := newMockBackend()
-	srv, cs := connectServer(t, backend, cfg)
+	srv, cs := connectServerAuth(t, backend, cfg, agentID)
 	return srv, backend, cs
 }
 
-// connectServer 用内存传输把任意 Backend 挂上 MCP Server 并连一个客户端。
+// connectServer 用内存传输把任意 Backend 挂上 MCP Server，并以 agentID 认证。
 func connectServer(t *testing.T, backend Backend, cfg Config) (*Server, *sdkmcp.ClientSession) {
 	t.Helper()
+	return connectServerAuth(t, backend, cfg, testAgentID)
+}
+
+// connectServerAuth 用内存传输连一个客户端，在服务端侧模拟传输层认证结果：
+//
+//   - agentID 非空：等价于传输层用 Agent 凭证校验成功，把绑定的 agent_id 写进
+//     auth.TokenInfo.Extra 与 UserID（与 internal/mcptransport 的行为一致）；
+//   - agentID 为空：等价于没有凭证（匿名请求 / stdio），MCP 层必须拒绝。
+//
+// 注入发生在服务端会话的 receiving middleware：它正处在
+// RequireBearerToken 结果被翻译成 RequestExtra 的位置，之后工具 handler
+// 拿到的 CallToolRequest.Extra 与真实部署完全一致。
+func connectServerAuth(t *testing.T, backend Backend, cfg Config, agentID string) (*Server, *sdkmcp.ClientSession) {
+	t.Helper()
+	// currentSession 是本函数即将建立的会话；middleware 只给它的请求注入身份。
+	var currentSession *sdkmcp.ServerSession
 	if cfg.Now == nil {
 		cfg.Now = func() time.Time { return fixedNow }
 	}
@@ -41,11 +70,40 @@ func connectServer(t *testing.T, backend Backend, cfg Config) (*Server, *sdkmcp.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 
+	var tokenInfo *auth.TokenInfo
+	if agentID != "" {
+		tokenInfo = &auth.TokenInfo{
+			UserID: agentID,
+			Extra:  map[string]any{"agent_id": agentID},
+		}
+	}
+
+	// 服务端 receiving middleware 模拟「传输层已认证」：真实部署里这一步由
+	// RequireBearerToken 完成，并把 TokenInfo 放进 RequestExtra。
+	//
+	// 注入身份必须跟着「本次请求的会话」走，不能用闭包捕获的身份：middleware 挂在
+	// Server 上而不是会话上，同一服务器连多个客户端时每层都会执行。真实部署里
+	// 传输层也是每个 HTTP 请求各自校验，同理。
+	srv.SDK().AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			if call, ok := req.(*sdkmcp.CallToolRequest); ok &&
+				call.Session != nil && call.Session == currentSession {
+				if call.Extra == nil {
+					call.Extra = &sdkmcp.RequestExtra{}
+				}
+				call.Extra.TokenInfo = tokenInfo
+			}
+			return next(ctx, method, req)
+		}
+	})
+
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := srv.SDK().Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
+	currentSession = serverSession
+
 	t.Cleanup(func() { serverSession.Close() })
 
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
@@ -73,6 +131,16 @@ func callTool(t *testing.T, cs *sdkmcp.ClientSession, name string, args map[stri
 		t.Fatalf("CallTool(%s) returned nil result", name)
 	}
 	return res
+}
+
+// callToolRaw 调用工具并同时返回协议错误，供「参数 schema 层就拒绝」的断言使用。
+func callToolRaw(cs *sdkmcp.ClientSession, name string, args map[string]any) (*sdkmcp.CallToolResult, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return cs.CallTool(ctx, &sdkmcp.CallToolParams{Name: name, Arguments: args})
 }
 
 // decode 把 structuredContent 解回 Go 类型。
@@ -188,6 +256,22 @@ func TestToolCatalog(t *testing.T) {
 	assertJSONEqual(t, at(t, inbox, "properties", "unreadOnly", "default"), true)
 	assertJSONEqual(t, at(t, inbox, "properties", "limit", "default"), float64(20))
 	assertJSONEqual(t, at(t, inbox, "properties", "limit", "maximum"), float64(100))
+
+	// 身份相关：读别人数据/确认别人消息的工具不再暴露 agentId 参数，
+	// 其余带 agentId 的工具在 schema 里保留（语义改成「必须与凭证一致」）。
+	for _, name := range []string{"get_inbox", "ack_message"} {
+		schema := inputSchema(t, byName[name])
+		if _, ok := schema["properties"].(map[string]any)["agentId"]; ok {
+			t.Errorf("tool %q must not accept agentId: identity comes only from the credential", name)
+		}
+	}
+	for _, name := range []string{"send_message", "send_notification", "set_user_state", "clear_user_state"} {
+		schema := inputSchema(t, byName[name])
+		props, ok := schema["properties"].(map[string]any)
+		if !ok || props["agentId"] == nil {
+			t.Errorf("tool %q should keep agentId as an optional consistency check", name)
+		}
+	}
 
 	setState := inputSchema(t, byName["set_user_state"])
 	assertRequired(t, setState, "state")

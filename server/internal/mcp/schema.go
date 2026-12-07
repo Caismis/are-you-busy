@@ -182,18 +182,19 @@ func sendMessageInputSchema() *jsonschema.Schema {
 	return s
 }
 
+// getInboxInputSchema 刻意不含 agentId：收件箱固定是凭证绑定的 Agent 自己的，
+// schema 里不暴露任何「读谁的」入口（additionalProperties=false 会拒绝多余参数）。
 func getInboxInputSchema() *jsonschema.Schema {
 	s := mustSchema[GetInboxInput]()
-	withAgentIDPattern(prop(s, "agentId"))
 	withDefault(prop(s, "unreadOnly"), true)
 	withLimit(prop(s, "limit"))
 	return s
 }
 
+// ackMessageInputSchema 同样不含 agentId：只能 ack 发给自己的消息。
 func ackMessageInputSchema() *jsonschema.Schema {
 	s := mustSchema[AckMessageInput]()
 	withLength(prop(s, "id"), 1, maxIDLen)
-	withAgentIDPattern(prop(s, "agentId"))
 	return s
 }
 

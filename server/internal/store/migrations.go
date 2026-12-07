@@ -106,4 +106,33 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(to_agent, state, created_at DESC);
 `,
+
+	// v2: Agent 凭证（远程 MCP 接入的唯一身份来源）。
+	//
+	// 与设备凭证（/api/v1/* 用的 AGW_TOKEN 环境变量）完全分开：本表只服务
+	// MCP 传输层，两套凭证互不通用。只存 sha256(token) 的十六进制，不存明文。
+	v2AgentCredentials,
 }
+
+// v2AgentCredentials 建表语句单独成常量，便于测试描述 schema。
+//
+//   - token_hash 唯一：防止同一 token 被绑到两个 Agent；
+//   - 「每个 Agent 同一时刻只有一条有效凭证」由 partial unique index 保证，而不是
+//     agent_id 上的普通 UNIQUE：轮换时旧记录要保留（带 revoked_at）用于审计，
+//     普通唯一约束会把历史行也挡住；
+//   - revoked_at 非空表示已撤销，撤销后的凭证查询时不再返回；
+//   - last_used_at 初始为创建时间，认证成功时刷新。
+const v2AgentCredentials = `
+CREATE TABLE IF NOT EXISTS agent_credentials (
+    id           TEXT PRIMARY KEY,
+    agent_id     TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    revoked_at   TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_credentials_active_agent
+    ON agent_credentials(agent_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_agent_credentials_agent ON agent_credentials(agent_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_agent_credentials_revoked ON agent_credentials(revoked_at, created_at DESC);
+`

@@ -4,15 +4,16 @@
 
 ## 项目定位
 
-个人注意力网关（Personal Attention Gateway）。
+集中式个人注意力网关（Centralized Personal Attention Gateway）。
 
 多个 AI Agent（Claude、Codex、Grok Bot、各类自建 Agent……）完成任务后要通知用户，
 但它们不知道用户当下忙不忙。
 本项目负责：**感知用户在做什么 → 判断可打扰程度 → 择时投递通知 → 在 Agent 之间传递消息**。
 
-Agent 侧只通过 MCP 接入。
+Agent 侧**只通过远程 MCP 接入**。用户状态、通知队列和投递调度全部统一交给服务端：
+一个进程、一份 SQLite、一个调度器。
 
-## 八条铁律
+## 十条铁律
 
 1. **Server Only Go** —— 单体服务 + SQLite，不引入 Redis / 消息队列 / 任何额外中间件。
 2. **MCP Only** —— Agent 侧唯一接入协议。不为任何特定 Agent 平台写专用适配器。
@@ -24,6 +25,10 @@ Agent 侧只通过 MCP 接入。
 7. **Reuse First** —— 成熟开源方案优先，不重复实现通用功能。
 8. **Best Effort Compatibility** —— 不为第三方平台的能力缺失开发专用补丁。
    支持就用，不支持就退化成普通 MCP 工具调用。
+9. **One Gateway, Two Entrances** —— 一个服务、两类入口。`/api/v1/*` 给设备，
+   `/mcp` 给 Agent；两者共用同一份 SQLite 和同一个调度器。
+10. **Identity By Credential** —— Agent 身份只由服务端校验过的凭证决定。
+    请求参数不能冒充其他 Agent；没有凭证就没有身份。
 
 ## 目录结构与职责边界
 
@@ -31,13 +36,20 @@ Agent 侧只通过 MCP 接入。
 are-you-busy/
 ├── docs/                    架构约定、协议文档
 ├── server/
+│   ├── cmd/
+│   │   ├── agw/             网关入口
+│   │   ├── agw-agent/       Agent 凭证签发/撤销（本机运行）
+│   │   ├── e2e/             端到端验证
+│   │   ├── mcp-audit/       MCP 层深度审计
+│   │   └── mcp-revoke-verify/  凭证撤销验收
 │   └── internal/
-│       ├── store/           SQLite 持久化（表结构、迁移、CRUD）
+│       ├── store/           SQLite 持久化（表结构、迁移、CRUD、Agent 凭证）
 │       ├── presence/        状态感知引擎：原始信号 → 统一忙碌状态
 │       ├── breakpoint/      breakpoint 检测与通知调度
 │       ├── notify/          通知队列、优先级、投递状态机
-│       ├── api/             HTTP REST，供客户端上报/拉取
+│       ├── api/             HTTP REST，供客户端上报/拉取（设备凭证）
 │       ├── mcp/             MCP 接口层，12 个工具 + Mailbox
+│       ├── mcptransport/    MCP Streamable HTTP 挂载 + 凭证校验
 │       └── webui/           单页观察界面（embed 进二进制）
 └── clients/
     ├── windows/             键鼠/前台应用/锁屏采集 + 通知
@@ -117,9 +129,12 @@ are-you-busy/
 | `GET` | `/api/v1/notifications/pending?deviceId=` | 拉取待投递通知 |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
 
-认证：单用户自托管，默认 bearer token（`AGW_TOKEN` 环境变量）。不是多租户系统。
+认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
 
-### Agent ↔ Server（MCP）
+### Agent ↔ Server（MCP over Streamable HTTP）
+
+Agent 的**唯一**入口是 `/mcp`。不提供 stdio：Agent 在另一台机器上用 stdio 接入时，
+本地进程会打开自己的数据库和调度器，看不到设备上报的同一份状态。
 
 12 个工具，名字固定：
 
@@ -127,11 +142,22 @@ are-you-busy/
 通知类：`send_notification`、`get_notification`、`list_notifications`、`update_notification`、`cancel_notification`
 通信类：`list_agents`、`send_message`、`get_inbox`、`ack_message`
 
-**Mailbox 模型**：每个 Agent 有独立身份和 Inbox。用户可以从客户端直接给某个 Agent 发消息，
-Agent 之间也能通过 `send_message` 互相转达。Server **不保证** Agent 立即开始执行。
+**身份**：每个 Agent 一条独立凭证，服务端把它绑定到一个 `agent_id`，与设备凭证完全分开。
+身份只来自传输层校验过的凭证；工具参数里的 `agentId` 与凭证不一致时报错，
+`get_inbox` / `ack_message` 的 schema 里没有 `agentId` —— 物理上无法读别人的收件箱。
 
-**MCP Events 是条件能力**：目标 Agent 支持就自动触发唤醒；不支持就消息留在 Inbox，
-等 Agent 主动 `get_inbox`。绝不为不支持的平台写 webhook 补丁。
+**撤销**：每个 HTTP 请求都重新检查凭证的撤销状态。撤销成功后旧凭证的下一次请求就是 401，
+不依赖会话状态、不需要重启客户端或网关。撤销凭证不等于取消提醒：已持久化受理的通知
+继续投递，设备回执照常记录。
+
+**已受理 ≠ 已送达**：`send_notification` 在通知持久化后才返回。Agent 下线不影响后续投递。
+
+**首版不做主动唤醒**：Agent 消息留在 Inbox 等它主动 `get_inbox`。
+
+**MCP Events 是条件能力**：目标 Agent 支持就自动触发唤醒；不支持就消息留在 Inbox。
+绝不为不支持的平台写 webhook 补丁。
+
+**边界**：首版以私网自托管为边界，不承诺公网接入或仅支持 OAuth 的宿主。
 
 ## 时间与时区
 

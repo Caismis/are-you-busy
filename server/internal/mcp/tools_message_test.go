@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -188,22 +189,44 @@ func TestGetInbox(t *testing.T) {
 		t.Errorf("limit=1 returned %d messages", len(limited.Messages))
 	}
 
-	// 显式指定别人的收件箱。
-	other := decode[Inbox](t, callTool(t, cs, "get_inbox", map[string]any{"agentId": "dot"}))
-	if other.AgentID != "dot" || len(other.Messages) != 0 {
-		t.Errorf("dot inbox = %+v", other)
+	// 读别人的收件箱：get_inbox 已经没有 agentId 参数，schema 直接拒绝多余参数，
+	// 所以无论传什么都读不到 dot 的 Inbox。
+	for _, args := range []map[string]any{
+		{"agentId": "dot"},
+		{"agentId": "dot", "unreadOnly": false},
+	} {
+		res, err := callToolRaw(cs, "get_inbox", args)
+		if err == nil && res != nil && !res.IsError {
+			t.Errorf("get_inbox %v succeeded, want rejection", args)
+		}
+	}
+
+	// dot 用自己凭证的会话能读到自己的 Inbox，和 tester 的互不可见。
+	_, dotBackend, dot := newTestEnvAs(t, testConfig(), "dot")
+	seedMessage(t, dotBackend, "tester", "dot", "for dot only")
+	dotInbox := decode[Inbox](t, callTool(t, dot, "get_inbox", nil))
+	if dotInbox.AgentID != "dot" || len(dotInbox.Messages) != 1 {
+		t.Fatalf("dot inbox = %+v", dotInbox)
+	}
+	if dotInbox.Messages[0].ToAgent != "dot" {
+		t.Errorf("dot inbox leaked a message for %q", dotInbox.Messages[0].ToAgent)
 	}
 }
 
 func TestGetInboxValidation(t *testing.T) {
 	_, _, cs := newTestEnv(t, testConfig())
 
-	expectToolError(t, callTool(t, cs, "get_inbox", map[string]any{"agentId": "bad agent!"}), "agentId")
 	expectToolError(t, callTool(t, cs, "get_inbox", map[string]any{"limit": 101}), "limit")
 
-	// 没有认证信息、没有默认身份时必须给出可操作的错误。
-	_, _, noIdentity := newTestEnv(t, Config{Now: testConfig().Now})
-	expectToolError(t, callTool(t, noIdentity, "get_inbox", nil), "agent identity is required")
+	// 没有凭证（匿名 / stdio）一律拒绝。
+	_, anonymous := connectServerAuth(t, newMockBackend(), testConfig(), "")
+	expectToolError(t, callTool(t, anonymous, "get_inbox", nil), "unauthorized")
+	// 而且不能靠 agentId 参数补救：schema 根本就没有这个参数。
+	for _, args := range []map[string]any{{"agentId": "dot"}, {"agentId": testAgentID}} {
+		if res, err := callToolRaw(anonymous, "get_inbox", args); err == nil && res != nil && !res.IsError {
+			t.Fatalf("get_inbox %v succeeded without credential", args)
+		}
+	}
 }
 
 func TestGetInboxBackendError(t *testing.T) {
@@ -239,8 +262,15 @@ func TestAckMessageValidation(t *testing.T) {
 	expectToolError(t, callTool(t, cs, "ack_message", nil), "id")
 	expectToolError(t, callTool(t, cs, "ack_message", map[string]any{"id": "missing"}),
 		"not found", "get_inbox")
-	expectToolError(t, callTool(t, cs, "ack_message", map[string]any{"id": msg.ID, "agentId": "dot"}),
-		"not addressed", "dot")
+	// ack 别人的消息：ack_message 也没有 agentId 参数，schema 拒绝多余参数。
+	if res, err := callToolRaw(cs, "ack_message", map[string]any{"id": msg.ID, "agentId": "dot"}); err == nil &&
+		res != nil && !res.IsError {
+		t.Fatalf("ack_message with agentId succeeded, want rejection")
+	}
+	// 换成 dot 的凭证去 ack 发给 tester 的消息，后端必须拒绝。
+	_, otherBackend, dotCs := newTestEnv(t, testConfig())
+	seedMessage(t, otherBackend, "tester", "dot", "for dot")
+	expectToolError(t, callTool(t, dotCs, "ack_message", map[string]any{"id": msg.ID}), "not addressed")
 }
 
 func TestAckMessageBackendError(t *testing.T) {
@@ -252,10 +282,68 @@ func TestAckMessageBackendError(t *testing.T) {
 		"ack_message", "write failed")
 }
 
-func TestSendNotificationRequiresIdentity(t *testing.T) {
-	_, _, cs := newTestEnv(t, Config{Now: testConfig().Now})
-	expectToolError(t, callTool(t, cs, "send_notification", map[string]any{"title": "x"}),
-		"agent identity is required")
+// TestToolsRequireCredential 覆盖「没有凭证 → 拒绝」：所有需要身份的写/读工具
+// 都不能靠参数自报身份。
+func TestToolsRequireCredential(t *testing.T) {
+	_, _, cs := newTestEnv(t, testConfig())
+	_, anonymous := connectServerAuth(t, newMockBackend(), testConfig(), "")
+
+	cases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"send_notification", map[string]any{"title": "x"}},
+		{"send_notification", map[string]any{"title": "x", "agentId": testAgentID}},
+		{"set_user_state", map[string]any{"state": "working"}},
+		{"set_user_state", map[string]any{"state": "working", "agentId": testAgentID}},
+		{"clear_user_state", nil},
+		{"clear_user_state", map[string]any{"agentId": testAgentID}},
+		{"send_message", map[string]any{"toAgent": "dot", "body": "x"}},
+		{"send_message", map[string]any{"toAgent": "dot", "body": "x", "agentId": testAgentID}},
+		{"get_inbox", nil},
+		{"get_inbox", map[string]any{"agentId": testAgentID}},
+		{"ack_message", map[string]any{"id": "m-001"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool+fmt.Sprint(len(tc.args)), func(t *testing.T) {
+			res, err := callToolRaw(anonymous, tc.tool, tc.args)
+			if tc.tool == "get_inbox" || tc.tool == "ack_message" {
+				// 这两个工具没有 agentId 参数，带 agentId 的情况由 schema 拦截；
+				// 真正的无凭证调用必须报 unauthorized。
+				if len(tc.args) == 0 || tc.args["agentId"] == nil {
+					text := toolErrorText(res)
+					if err != nil {
+						t.Fatalf("protocol error: %v", err)
+					}
+					if !res.IsError || !strings.Contains(text, "unauthorized") {
+						t.Fatalf("got %q, want unauthorized", text)
+					}
+				}
+				return
+			}
+			text := toolErrorText(res)
+			if !res.IsError || !strings.Contains(text, "unauthorized") {
+				t.Fatalf("got %q (err %v), want unauthorized", text, err)
+			}
+		})
+	}
+
+	// 有凭证的会话正常可用，说明上面失败的原因确实是身份而不是别的东西。
+	for _, tc := range cases {
+		switch tc.tool {
+		case "ack_message":
+			continue
+		case "get_inbox":
+			// get_inbox 没有 agentId 参数，带 agentId 的调用会被 schema 拒绝
+			// （这正是「不能读别人 Inbox」的保证），这里只验证无参数的调用可用。
+			if tc.args != nil && tc.args["agentId"] != nil {
+				continue
+			}
+		}
+		if res, err := callToolRaw(cs, tc.tool, tc.args); err != nil || res.IsError {
+			t.Errorf("%s with credential failed: %v %s", tc.tool, err, toolErrorText(res))
+		}
+	}
 }
 
 func seedMessage(t *testing.T, b *mockBackend, from, to, body string) Message {

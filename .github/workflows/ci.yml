@@ -1,0 +1,176 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # This repository uses SHA-256 object IDs. actions/checkout initializes an empty
+  # repository before fetching, so git-init must know the object format up front.
+  GIT_DEFAULT_HASH: sha256
+
+# Pull-request merge refs are created asynchronously. Checkout refs/pull/N/head so
+# synchronize events do not race refs/pull/N/merge generation; a raw 64-character
+# SHA is not accepted as a checkout ref by actions/checkout in this SHA-256 repository.
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: server / Go
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: server/go.sum
+
+      - name: gofmt
+        run: |
+          files=$(find . -name '*.go' -print0 | xargs -0 gofmt -l)
+          if [ -n "$files" ]; then
+            echo "gofmt failed:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: build
+        run: go build ./...
+
+      - name: tests with race detector
+        run: go test -race ./...
+
+  windows-client:
+    name: windows-client / Go
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: clients/windows/go.sum
+
+      - name: gofmt
+        run: |
+          files=$(find . -name '*.go' -print0 | xargs -0 gofmt -l)
+          if [ -n "$files" ]; then
+            echo "gofmt failed:"
+            echo "$files"
+            exit 1
+          fi
+
+      - name: go vet (host platform)
+        run: go vet ./...
+
+      - name: tests with race detector
+        run: go test -race ./...
+
+      - name: go vet (GOOS=windows)
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: cross-compile amd64
+        run: mkdir -p dist && GOOS=windows GOARCH=amd64 go build -o dist/agw-agent-windows-amd64.exe ./cmd/agw-agent
+
+      - name: cross-compile arm64
+        run: GOOS=windows GOARCH=arm64 go build -o dist/agw-agent-windows-arm64.exe ./cmd/agw-agent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agw-agent-windows
+          path: clients/windows/dist/agw-agent-windows-*.exe
+          if-no-files-found: error
+
+  android:
+    name: android / Gradle
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    defaults:
+      run:
+        working-directory: clients/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('clients/android/gradle/wrapper/gradle-wrapper.properties', 'clients/android/**/*.gradle.kts', 'clients/android/gradle/libs.versions.toml') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: cache Android SDK components
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-34
+            /usr/local/lib/android/sdk/build-tools/34.0.0
+          key: ${{ runner.os }}-android-sdk-34-v1
+
+      - name: install Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: unit tests
+        run: ./gradlew --no-daemon test
+
+      - name: lint
+        run: ./gradlew --no-daemon lintDebug
+
+      - name: assemble debug APK
+        run: ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: clients/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  webui:
+    name: webui / embedded assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: validate embedded assets and i18n
+        run: node scripts/check-webui.js

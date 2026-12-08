@@ -72,6 +72,12 @@
             android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
 
+        <!-- JobScheduler 看门狗：进程被杀后由系统重新创建进程执行 -->
+        <service
+            android:name=".keepalive.KeepAliveJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <receiver
             android:name=".service.BootReceiver"
             android:enabled="true"

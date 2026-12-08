@@ -2,7 +2,7 @@ package com.attentiongateway.android
 
 import android.app.Application
 import com.attentiongateway.android.data.AppContainer
-import com.attentiongateway.android.keepalive.KeepAliveWorker
+import com.attentiongateway.android.keepalive.KeepAliveJobService
 import com.attentiongateway.android.service.NotificationDispatcher
 import com.attentiongateway.android.ui.LanguageManager
 
@@ -26,7 +26,7 @@ class AgwApp : Application() {
         // 必须在任何 Activity / 通知构造之前
         LanguageManager.applySaved(this)
         NotificationDispatcher.ensureChannels(this)
-        KeepAliveWorker.schedule(this)
+        KeepAliveJobService.schedule(this)
     }
 }
 

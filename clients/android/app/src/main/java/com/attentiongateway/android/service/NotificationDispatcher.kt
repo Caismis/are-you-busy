@@ -79,6 +79,19 @@ class NotificationDispatcher(private val context: Context) {
             .setSubText(if (n.sourceAgent.isBlank()) null else n.sourceAgent)
 
         val notificationManager = manager ?: return false
+        if (!notificationManager.areNotificationsEnabled()) {
+            Log.w(TAG, "没有通知权限，投递失败")
+            return false
+        }
+        val channel = notificationManager.getNotificationChannel(spec.id)
+        if (channel == null) {
+            Log.w(TAG, "通知通道不存在，投递失败: ${spec.id}")
+            return false
+        }
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) {
+            Log.w(TAG, "通知通道被用户关闭，投递失败: ${spec.id}")
+            return false
+        }
         return try {
             notificationManager.notify(n.id, NOTIFICATION_ID_BASE, builder.build())
             true

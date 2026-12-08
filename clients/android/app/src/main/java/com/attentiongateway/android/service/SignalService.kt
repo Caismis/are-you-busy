@@ -53,6 +53,7 @@ class SignalService : Service() {
 
     private var loopJob: Job? = null
     private var lastForegroundText: String? = null
+    private var lastNotificationPermissionGranted: Boolean? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -91,6 +92,7 @@ class SignalService : Service() {
             }
             // 「立即上报」也走完整的一次 tick：采集 + 入队 + 上报，全部在同一个互斥锁下
             ACTION_FLUSH -> scope.launch { runCatching { tick() } }
+            ACTION_REFRESH_FOREGROUND -> refreshForegroundNotificationNow()
             else -> Unit
         }
         ensureLoop()
@@ -309,13 +311,22 @@ class SignalService : Service() {
 
     // ---------- 状态与通知文案 ----------
 
+    private fun refreshForegroundNotificationNow() {
+        val text = lastForegroundText ?: getString(R.string.fg_text_waiting)
+        lastForegroundText = text
+        agwContainer.dispatcher.updateForeground(text)
+    }
+
     private fun updateForegroundNotification(collected: CollectedSignal) {
         val text = when {
             !collected.screen.screenOn -> getString(R.string.fg_text_screen_off)
             collected.screen.locked -> getString(R.string.fg_text_locked)
-            else -> getString(R.string.fg_text_active, collected.packageName ?: "前台应用未知")
+            else -> getString(R.string.fg_text_active, collected.packageName ?: getString(R.string.fg_text_unknown_app))
         }
-        if (text == lastForegroundText) return
+        val permissionGranted = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        val permissionJustGranted = lastNotificationPermissionGranted == false && permissionGranted
+        lastNotificationPermissionGranted = permissionGranted
+        if (!permissionJustGranted && text == lastForegroundText) return
         lastForegroundText = text
         agwContainer.dispatcher.updateForeground(text)
     }
@@ -364,6 +375,7 @@ class SignalService : Service() {
         const val ACTION_START = "com.attentiongateway.android.action.START"
         const val ACTION_STOP = "com.attentiongateway.android.action.STOP"
         const val ACTION_FLUSH = "com.attentiongateway.android.action.FLUSH"
+        const val ACTION_REFRESH_FOREGROUND = "com.attentiongateway.android.action.REFRESH_FOREGROUND"
 
         /** 拉通知的节奏：亮屏 60 秒一轮，锁屏 5 分钟一轮（对齐心跳的省电思路）。 */
         private const val POLL_INTERVAL_ACTIVE_MILLIS = 60_000L
@@ -400,6 +412,14 @@ class SignalService : Service() {
                     context,
                     Intent(context, SignalService::class.java).setAction(ACTION_FLUSH),
                 )
+            }
+        }
+
+        /** 权限刚恢复时立刻重发前台通知；不能排在一次可能受网络阻塞的完整 tick 后面。 */
+        fun refreshForegroundNow(context: Context) {
+            if (!isRunning) return
+            runCatching {
+                context.startService(Intent(context, SignalService::class.java).setAction(ACTION_REFRESH_FOREGROUND))
             }
         }
 

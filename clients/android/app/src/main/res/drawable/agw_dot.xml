@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 状态指示点。颜色由代码按状态 tint（成功/警告/次要），形状固定为圆。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <solid android:color="@color/agw_text_secondary" />
+    <size android:width="@dimen/agw_dot_size" android:height="@dimen/agw_dot_size" />
+</shape>

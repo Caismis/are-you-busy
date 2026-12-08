@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深色配色，对应 docs/DESIGN.md「配色」表的深色列。键名与 values/colors.xml 一致。 -->
+<resources>
+    <color name="agw_accent">#479EF5</color>
+    <color name="agw_accent_subtle">#33479EF5</color>
+
+    <color name="agw_success">#4ADE80</color>
+    <color name="agw_warning">#FBBF24</color>
+    <color name="agw_danger">#F87171</color>
+
+    <color name="agw_background">#141414</color>
+    <color name="agw_card">#1E1E1E</color>
+    <color name="agw_control">#2A2A2A</color>
+    <color name="agw_stroke">#333333</color>
+
+    <color name="agw_text">#EDEDED</color>
+    <color name="agw_text_secondary">#A0A0A0</color>
+
+    <color name="agw_status_bar">#1A1A1A</color>
+</resources>

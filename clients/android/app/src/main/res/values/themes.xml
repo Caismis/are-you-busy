@@ -1,12 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 深色工具类应用，不做花哨主题；DayNight 保证系统切换时文字仍可读 -->
+    <!--
+      主题：浅色为主，跟随系统深色（DayNight）。
+      配色/字号/圆角全部来自 docs/DESIGN.md，具体值在 colors.xml、dimens.xml。
+      这里只把系统控件的默认色挂到设计色板上，让 Switch、对话框、输入光标都用对颜色。
+    -->
     <style name="Theme.Agw" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="colorPrimary">@color/agw_accent</item>
         <item name="colorPrimaryDark">@color/agw_background</item>
+        <!-- colorAccent 决定 Switch 轨道、光标、对话框按钮的强调色 -->
         <item name="colorAccent">@color/agw_accent</item>
+        <item name="android:colorAccent">@color/agw_accent</item>
+
         <item name="android:windowBackground">@color/agw_background</item>
+        <item name="android:colorBackground">@color/agw_background</item>
         <item name="android:statusBarColor">@color/agw_background</item>
         <item name="android:navigationBarColor">@color/agw_background</item>
+        <!-- 浅色背景上用深色状态栏图标，深色背景反之 -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:textColorPrimary">@color/agw_text</item>
+        <item name="android:textColorSecondary">@color/agw_text_secondary</item>
+        <item name="android:textColorHint">@color/agw_text_secondary</item>
+
+        <item name="alertDialogTheme">@style/Theme.Agw.Dialog</item>
+    </style>
+
+    <style name="Theme.Agw.Dialog" parent="Theme.AppCompat.DayNight.Dialog.Alert">
+        <!-- 对话框圆角 12dp：只能通过背景 drawable 做到，见 agw_dialog_bg -->
+        <item name="android:windowBackground">@drawable/agw_dialog_bg</item>
+        <item name="colorAccent">@color/agw_accent</item>
     </style>
 </resources>

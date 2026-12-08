@@ -1,146 +1,173 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  默认语言：英文。中文在 values-zh/strings.xml。
+  默认语言：英文。中文在 values-zh/strings.xml。两份键集合必须一致
+  （StringResourceParityTest 会强制校验）。
 
-  为什么默认是英文：Android 的规则是「找不到匹配语言就回退到默认 values/」。
-  把英文放默认，任何非中文系统都能读到可读文案；中文系统会命中 values-zh。
-  反过来做的话，日文/德文用户会看到中文。
+  文案规则（docs/DESIGN.md「文案」）：
+  - 说人话：不出现 foregroundCategory / idleInterval 这种字段名；
+  - 说明写影响，不写实现：「空闲时每 60 秒上报一次，省电」而不是「idleInterval = 60s」；
+  - 错误要说下一步：「网关地址无效，应形如 http://192.168.1.10:8787」。
 -->
 <resources>
     <string name="app_name">Attention Gateway</string>
     <string name="keep_alive_title">Keep-alive settings</string>
 
-    <!-- 前台服务常驻通知 -->
+    <!-- ========== 前台服务常驻通知 ========== -->
     <string name="fg_channel_name">Gateway status</string>
     <string name="fg_channel_description">Keeps signal collection and notification delivery running. This notification is persistent and cannot be dismissed.</string>
     <string name="fg_title">Attention Gateway running</string>
-    <string name="fg_text_waiting">Waiting for first sample…</string>
-    <string name="fg_text_locked">Locked · low-frequency sampling</string>
-    <string name="fg_text_screen_off">Screen off · low-frequency sampling</string>
-    <string name="fg_text_active">Screen on · %1$s</string>
-    <string name="fg_action_stop">Pause collection</string>
+    <string name="fg_text_waiting">Starting…</string>
+    <string name="fg_text_locked">Screen locked · checking less often to save battery</string>
+    <string name="fg_text_screen_off">Screen off · checking less often to save battery</string>
+    <string name="fg_text_active">In use · %1$s</string>
+    <string name="fg_action_stop">Pause</string>
 
-    <!-- 主界面：标题与说明 -->
-    <string name="main_subtitle">Raw signals only — busyness is decided on the server</string>
-    <string name="section_status">Current status</string>
-    <string name="section_permissions">Permissions &amp; keep-alive</string>
-    <string name="section_connection">Connection</string>
+    <!-- ========== 状态条（常驻顶部） ========== -->
+    <!-- 第一行是结论，第二行是细节（DESIGN.md「四段结构」） -->
+    <string name="status_collecting">Collecting</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_detail">%1$s · last report %2$s · %3$s</string>
+    <plurals name="queued_count">
+        <item quantity="one">%d queued</item>
+        <item quantity="other">%d queued</item>
+    </plurals>
+    <string name="status_paused_hint">Turn on collection below to let the gateway know whether you\'re busy</string>
 
-    <!-- 主界面：状态行标签 -->
-    <string name="label_service">Collection service</string>
-    <string name="label_screen">Screen</string>
-    <string name="label_foreground">Foreground app</string>
-    <string name="label_category">Category</string>
-    <string name="label_streak">Current streak</string>
-    <string name="label_queue">Pending upload / ack</string>
-    <string name="label_last_signal">Last sample</string>
-    <string name="label_last_upload">Last upload</string>
-    <string name="label_last_error">Last error</string>
-    <string name="label_server">Server</string>
-    <string name="label_device_id">Device ID</string>
+    <!-- ========== 分组标题 ========== -->
+    <string name="group_collection">Collection</string>
+    <string name="group_connection">Connection</string>
+    <string name="group_keepalive">Keep-alive</string>
+    <string name="group_diagnostics">Diagnostics</string>
 
-    <!-- 主界面：按钮 -->
-    <string name="action_start">Start collection</string>
-    <string name="action_stop">Pause</string>
-    <string name="action_flush">Upload now</string>
-    <string name="action_keep_alive">Keep-alive</string>
-    <string name="action_app_details">App details</string>
-    <string name="action_edit_config">Server / token</string>
+    <!-- ========== 采集 ========== -->
+    <string name="collection_toggle_title">Collect activity</string>
+    <string name="collection_toggle_desc">Reports raw signals; the gateway decides whether you\'re busy. Frequent while the screen is on, once every 5 minutes while locked.</string>
+
+    <!-- ========== 连接 ========== -->
+    <string name="connection_server_title">Gateway address</string>
+    <string name="connection_server_desc">Where signals are sent and notifications come from, e.g. http://192.168.1.10:8787</string>
+    <string name="connection_token_title">Access token</string>
+    <string name="connection_token_desc">Leave empty if the gateway has no authentication.</string>
+    <string name="connection_device_title">Device ID</string>
+    <string name="connection_device_desc">Identifies this phone to the gateway. Fixed for the life of the install.</string>
+    <string name="action_show_token">Show</string>
+    <string name="action_hide_token">Hide</string>
+    <string name="action_change">Change</string>
     <string name="action_test_connection">Test connection</string>
+
+    <!-- ========== 保活 ========== -->
+    <string name="keepalive_notif_title">Notification permission</string>
+    <string name="keepalive_notif_desc_on">Notifications can be shown on this phone.</string>
+    <string name="keepalive_notif_desc_off">Without it the gateway can\'t reach you — every notification will be dropped.</string>
+    <string name="keepalive_notif_action">Allow</string>
+
+    <string name="keepalive_usage_title">Usage access</string>
+    <string name="keepalive_usage_desc_on">The gateway can tell which app you\'re using.</string>
+    <string name="keepalive_usage_desc_off">Without it only lock state is known, so "working" vs "watching videos" can\'t be told apart.</string>
+    <string name="keepalive_usage_action">Open settings</string>
+
+    <string name="keepalive_battery_title">Ignore battery optimization</string>
+    <string name="keepalive_battery_desc_on">The system won\'t freeze collection while idle.</string>
+    <string name="keepalive_battery_desc_off">Without it the system may freeze the app after a few minutes on standby and collection stops.</string>
+    <string name="keepalive_battery_action">Allow</string>
+
+    <string name="keepalive_autostart_title">Autostart allowlist</string>
+    <string name="keepalive_autostart_desc">%1$s phones only restart background apps that you explicitly allow; otherwise nothing is collected after a reboot.</string>
+    <string name="keepalive_autostart_action">Open settings</string>
+
+    <string name="keepalive_link_title">Step-by-step guide</string>
+    <string name="keepalive_link_desc">Exact menu paths for Xiaomi, Huawei, OPPO and vivo.</string>
+
+    <!-- 状态词：颜色之外必须有文字（DESIGN.md「可访问性」） -->
+    <string name="diag_foreground_title">Foreground app</string>
+    <string name="diag_category_title">App category</string>
+    <string name="diag_streak_title">In this app for</string>
+    <string name="diag_unlocks_title">Unlocks (15 min)</string>
+    <string name="diag_queue_title">Queued for upload</string>
+    <string name="diag_queue_desc">Saved on the phone until the gateway is reachable again.</string>
+    <string name="diag_last_upload_title">Last successful report</string>
+    <string name="diag_error_title">Last error</string>
+    <string name="action_upload_now">Report now</string>
+    <string name="action_reset_history">Reset delivered-notification history</string>
     <string name="action_language">Language</string>
 
-    <!-- 状态值 -->
-    <string name="state_running">Running</string>
-    <string name="state_stopped">Stopped</string>
+    <!-- ========== 通用值 ========== -->
     <string name="value_unknown">Unknown</string>
     <string name="value_none">None</string>
-    <string name="value_never">Never</string>
-    <string name="value_foreground_unknown">Unknown (no usage access, or locked)</string>
+    <string name="value_never">never</string>
+    <string name="value_foreground_unknown">Unknown — no usage access, or screen locked</string>
     <string name="value_duration">%1$d min %2$d s</string>
     <string name="value_queue">%1$d / %2$d</string>
+    <string name="value_count">%1$d</string>
+    <string name="time_just_now">just now</string>
     <string name="time_seconds_ago">%1$d s ago</string>
     <string name="time_minutes_ago">%1$d min ago</string>
     <string name="time_hours_ago">%1$d h ago</string>
 
-    <!-- 屏幕状态 -->
+    <!-- ========== 屏幕状态 ========== -->
     <string name="screen_off">Screen off</string>
-    <string name="screen_locked">Lock screen</string>
-    <string name="screen_active">In use</string>
+    <string name="screen_locked">Locked</string>
+    <string name="screen_active">Screen on</string>
 
-    <!-- 应用分类 -->
+    <!-- ========== 应用分类 ========== -->
     <string name="category_work">Work</string>
-    <string name="category_communication">Communication</string>
+    <string name="category_communication">Messages</string>
     <string name="category_entertainment">Entertainment</string>
     <string name="category_other">Other</string>
 
-    <!-- 权限状态 -->
-    <string name="perm_line">%1$s: %2$s</string>
-    <string name="perm_notification">Notifications</string>
-    <string name="perm_usage_access">Usage access</string>
-    <string name="perm_battery">Battery optimization</string>
-    <string name="state_notification_on">allowed</string>
-    <string name="state_notification_off">disabled (delivery will fail)</string>
-    <string name="state_usage_on">granted</string>
-    <string name="state_usage_off">not granted (locked state only)</string>
-    <string name="state_battery_on">ignored</string>
-    <string name="state_battery_off">not ignored (likely to be killed)</string>
     <string name="notif_public_text">You have a notification from an agent</string>
 
-    <!-- 连接设置对话框 -->
-    <string name="dialog_config_title">Connection settings</string>
-    <string name="label_server_url">Server address</string>
-    <string name="hint_server_url">http://192.168.1.2:8080</string>
-    <string name="label_token">Bearer token</string>
-    <string name="hint_token">AGW_TOKEN (leave empty if the server has no auth)</string>
+    <!-- ========== 对话框 ========== -->
+    <string name="dialog_config_title">Connection</string>
+    <string name="label_server_url">Gateway address</string>
+    <string name="hint_server_url">http://192.168.1.10:8787</string>
+    <string name="label_token">Access token</string>
+    <string name="hint_token">Optional — leave empty if not required</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
-    <string name="msg_token_save_failed">Could not save the token securely. Please try again.</string>
-    <string name="msg_token_reset">The stored token could not be decrypted and was cleared. Please enter it again.</string>
+    <string name="msg_url_invalid">That address is not usable, it should look like http://192.168.1.10:8787</string>
+    <string name="msg_token_save_failed">The token couldn\'t be stored securely. Please try again.</string>
+    <string name="msg_token_reset">The saved token couldn\'t be decrypted and was cleared. Please enter it again.</string>
+    <string name="msg_reset_history_done">Delivered-notification history cleared. Notifications still pending on the gateway may be shown again.</string>
 
-    <!-- 测试连接 -->
+    <!-- ========== 测试连接 ========== -->
     <string name="conn_not_run">Not tested yet</string>
     <string name="conn_testing">Testing…</string>
-    <string name="conn_ok">Connected · /healthz %1$d ms · /api/v1/status %2$d ms</string>
-    <string name="conn_bad_url_empty">Enter a server address first</string>
-    <string name="conn_bad_url_scheme">Only http:// and https:// are supported</string>
-    <string name="conn_bad_url_host">The address has no host name</string>
+    <string name="conn_ok">Connected · health check %1$d ms · status %2$d ms</string>
+    <string name="conn_bad_url_empty">Enter a gateway address first</string>
+    <string name="conn_bad_url_scheme">Only http:// and https:// work — the address should look like http://192.168.1.10:8787</string>
+    <string name="conn_bad_url_host">The address has no host name — it should look like http://192.168.1.10:8787</string>
     <string name="conn_bad_url_port">The port must be a number between 1 and 65535</string>
-    <string name="conn_health_network">Cannot reach the server: %1$s</string>
-    <string name="conn_health_timeout">Timed out after %1$d ms while reaching /healthz</string>
-    <string name="conn_health_status">/healthz returned HTTP %1$d</string>
-    <string name="conn_health_malformed">/healthz did not return valid JSON (wrong address?)</string>
-    <string name="conn_unauthorized">Authentication failed (HTTP %1$d) — check the token</string>
-    <string name="conn_status_status">/api/v1/status returned HTTP %1$d</string>
-    <string name="conn_status_network">/api/v1/status failed: %1$s</string>
-    <string name="conn_status_timeout">Timed out after %1$d ms on /api/v1/status</string>
-    <string name="conn_status_not_run">/healthz passed but /api/v1/status was not reached</string>
+    <string name="conn_health_network">Can\'t reach the gateway: %1$s. Check the address and that the phone is on the same network.</string>
+    <string name="conn_health_timeout">The gateway didn\'t answer in %1$d ms. Check the address and the network.</string>
+    <string name="conn_health_status">The gateway answered with HTTP %1$s instead of 200. It may be a different service.</string>
+    <string name="conn_health_malformed">The reply wasn\'t from the gateway — the address may point to another service.</string>
+    <string name="conn_unauthorized">Authentication failed (HTTP %1$d). Check the access token.</string>
+    <string name="conn_status_status">Status endpoint returned HTTP %1$d.</string>
+    <string name="conn_status_network">Reached the gateway but the status request failed: %1$s</string>
+    <string name="conn_status_timeout">The gateway is up but the status request timed out after %1$d ms.</string>
+    <string name="conn_status_not_run">The gateway is up, but authentication wasn\'t checked.</string>
 
-    <!-- 语言切换 -->
+    <!-- ========== 语言切换 ========== -->
     <string name="dialog_language_title">Language</string>
     <string name="language_system">Follow system</string>
     <string name="language_english">English</string>
     <string name="language_chinese">简体中文</string>
 
-    <!-- 保活页 -->
+    <!-- ========== 保活页 ========== -->
     <string name="keep_alive_detected_device">Detected device: %1$s</string>
     <string name="keep_alive_section_steps">Do these in order</string>
-    <string name="keep_alive_step_battery">① Ignore battery optimization</string>
-    <string name="keep_alive_step_autostart">② Autostart allowlist</string>
-    <string name="keep_alive_step_notifications">③ Notification settings</string>
-    <string name="keep_alive_step_usage">④ Usage access</string>
+    <string name="keep_alive_step_battery">Ignore battery optimization</string>
+    <string name="keep_alive_step_autostart">Autostart allowlist</string>
+    <string name="keep_alive_step_notifications">Notification settings</string>
+    <string name="keep_alive_step_usage">Usage access</string>
     <string name="keep_alive_section_path">Exact path for %1$s</string>
     <string name="keep_alive_section_traps">ROM-specific traps</string>
     <string name="keep_alive_section_why">Why this must be done by hand</string>
     <string name="keep_alive_why_body">Android only exposes one official exemption — "ignore battery optimization". Autostart, background-running and power-saving policies are vendor-private with no public API. A foreground service lowers the chance of being killed, but never to zero.\n\nIf the app is still frozen after all of the above, also set App details → Battery → Unrestricted, and lock the app in the recent-tasks screen.</string>
     <string name="keep_alive_doc_hint">Full details: docs/KEEP_ALIVE.md in the repository</string>
-    <string name="keep_alive_status_ok_battery">✓ Battery optimization ignored</string>
-    <string name="keep_alive_status_bad_battery">✗ Battery optimization not ignored: the system will freeze the app in standby</string>
-    <string name="keep_alive_status_ok_notifications">✓ Notifications allowed</string>
-    <string name="keep_alive_status_bad_notifications">✗ Notifications disabled: all server deliveries will fail</string>
-    <string name="keep_alive_status_ok_usage">✓ Usage access granted</string>
-    <string name="keep_alive_status_bad_usage">✗ Usage access not granted: the foreground app is unavailable, accuracy drops sharply</string>
     <string name="keep_alive_status_ok_service">✓ Collection service running</string>
-    <string name="keep_alive_status_bad_service">✗ Collection service not running: go back and tap "Start collection"</string>
+    <string name="keep_alive_status_bad_service">✗ Collection service not running: go back and turn on collection</string>
     <string name="keep_alive_summary">Battery %1$s · Notifications %2$s · Service %3$s</string>
     <string name="keep_alive_summary_ignored">ignored</string>
     <string name="keep_alive_summary_not_ignored">not ignored</string>
@@ -149,7 +176,7 @@
     <string name="keep_alive_summary_running">running</string>
     <string name="keep_alive_summary_stopped">stopped</string>
 
-    <!-- 通知通道（在系统设置里显示） -->
+    <!-- ========== 通知通道（在系统设置里显示） ========== -->
     <string name="channel_urgent_name">Urgent · agent waiting for approval</string>
     <string name="channel_urgent_desc">An agent is blocked waiting for your decision, or the service itself failed. Rings and vibrates.</string>
     <string name="channel_high_name">Important</string>
@@ -159,7 +186,7 @@
     <string name="channel_low_name">Low priority · silent</string>
     <string name="channel_low_desc">Can be read later. No sound.</string>
 
-    <!-- OEM keep-alive guidance -->
+    <!-- ========== OEM keep-alive guidance ========== -->
     <string name="oem_xiaomi">Xiaomi / Redmi / POCO (MIUI / HyperOS)</string>
     <string-array name="oem_xiaomi_steps">
         <item>Settings → Apps → Manage apps → Attention Gateway → Autostart: on</item>
@@ -219,7 +246,7 @@
 
     <string name="oem_generic">Generic (stock Android / other vendors)</string>
     <string-array name="oem_generic_steps">
-        <item>Set Attention Gateway to "Not optimized" under Battery optimization (button below)</item>
+        <item>Set Attention Gateway to "Not optimized" under Battery optimization</item>
         <item>If the system has an "Autostart" or "Background restriction" switch, allow this app</item>
         <item>Do not run in battery saver mode for long periods — it restricts background networking</item>
     </string-array>

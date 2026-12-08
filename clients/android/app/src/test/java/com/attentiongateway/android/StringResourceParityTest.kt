@@ -93,7 +93,11 @@ class StringResourceParityTest {
     fun `中文资源确实被翻译了而不是复制英文`() {
         // 只抽查几个核心文案：如果中文文件是英文的拷贝，说明漏翻了
         val zh = zhKeys()
-        val mustDiffer = listOf("action_start", "action_stop", "section_status", "screen_locked")
+        // 这些是主界面最核心的文案，改名/重排后仍要抽查它们确实翻译过
+        val mustDiffer = listOf(
+            "status_collecting", "group_collection", "collection_toggle_title",
+            "screen_locked", "keepalive_battery_title", "action_test_connection",
+        )
         val en = enKeys()
         for (key in mustDiffer) {
             assertTrue("$key 在中文里应该和英文不同", en[key] != zh[key])

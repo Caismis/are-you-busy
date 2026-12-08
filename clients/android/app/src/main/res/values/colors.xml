@@ -1,7 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  配色严格对齐 docs/DESIGN.md「配色」表。
+  浅色在 values/，深色在 values-night/；两份键名必须完全一致。
+  状态色只用在状态名和指示点上，不铺满卡片背景（DESIGN.md「状态色」）。
+-->
 <resources>
-    <color name="agw_background">#FF0F1115</color>
-    <color name="agw_accent">#FF4C9AFF</color>
-    <color name="agw_text">#FFE8EAED</color>
-    <color name="agw_text_muted">#FF9AA0A6</color>
+    <!-- 品牌/强调：蓝色（Windows 原生默认色系） -->
+    <color name="agw_accent">#0F6CBD</color>
+    <!-- 强调色的按下/叠加色，用于 Switch 轨道、按钮描边等 -->
+    <color name="agw_accent_subtle">#1A0F6CBD</color>
+
+    <!-- 语义色：成功 / 警告 / 危险 -->
+    <color name="agw_success">#15803D</color>
+    <color name="agw_warning">#B45309</color>
+    <color name="agw_danger">#B91C1C</color>
+
+    <!-- 三层视觉：背景 → 卡片 → 控件 -->
+    <color name="agw_background">#F5F5F5</color>
+    <color name="agw_card">#FFFFFF</color>
+    <color name="agw_control">#FFFFFF</color>
+    <color name="agw_stroke">#E0E0E0</color>
+
+    <!-- 文字 -->
+    <color name="agw_text">#1A1A1A</color>
+    <color name="agw_text_secondary">#666666</color>
+
+    <!-- 状态条背景：比卡片略深一档，常驻但不抢眼 -->
+    <color name="agw_status_bar">#EEEEEE</color>
 </resources>

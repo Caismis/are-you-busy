@@ -189,9 +189,21 @@ docs/            架构约定
 ## 已知缺口
 
 - **「合并摘要」第一版是空的。** `batch` 只做批量投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
-- **Android 保活未在真机验证。** 容器里编译通过、84 个单测全绿，但国产 ROM 的实际行为需要按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节的清单上机验收。
+- **国产 ROM 的自启动白名单无法自动化验证。** 前台服务、电池优化豁免、WorkManager 看门狗和覆盖安装恢复都在 API 34 模拟器上验证过；但小米/华为/OPPO/vivo 的自启动页面没有公开 API 探测状态，只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 在真机上确认。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
 - **MCP 层两个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤；未读总数最多统计 200 条。单用户自托管够用。
+- **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
+
+## 验证情况
+
+| 部分 | 怎么验的 |
+|---|---|
+| Server | 61 个单测（含 `-race`）、`mcp-audit` 53 项、`mcp-revoke-verify` 9 项 |
+| Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
+| Android 客户端 | 138 个单测 + API 34 模拟器：深浅色、200% 字号、48dp 触控、权限缺失时的 ACK 语义 |
+| WebUI | 6 个变体截图（浅/深 × 中/英 × 宽/窄）、9 项断言、无控制台报错 |
+
+CI 每次 push 和 PR 都跑一遍上面的单测、lint 和构建。
 
 ## 开发
 
@@ -199,9 +211,10 @@ docs/            架构约定
 cd server
 go test ./...          # 61 个测试
 go test -race ./...
+go test -race ./...
 go vet ./...
 
-# MCP 层改动后跑一遍端到端审计（48 项）
+# MCP 层改动后跑一遍端到端审计（53 项）
 go build -o /tmp/agw ./cmd/agw && go run ./cmd/mcp-audit /tmp/agw
 ```
 

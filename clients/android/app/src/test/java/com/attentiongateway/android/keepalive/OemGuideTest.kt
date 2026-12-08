@@ -69,6 +69,29 @@ class OemGuideTest {
     }
 
     @Test
+    fun `已知的分版包名入口都在候选表里`() {
+        val huawei = OemGuide.byKey("huawei").autostartComponents
+        assertTrue(
+            "荣耀独立后的 hihonor systemmanager 入口缺失",
+            huawei.any { it.packageName == "com.hihonor.systemmanager" },
+        )
+
+        val oppo = OemGuide.byKey("oppo").autostartComponents
+        assertTrue(
+            "ColorOS 12+ 的 oplus safe 入口缺失",
+            oppo.any { it.packageName == "com.oplus.safe" },
+        )
+        assertTrue(
+            "realme security 入口缺失",
+            oppo.any { it.packageName == "com.realme.security" },
+        )
+        assertTrue(
+            "旧 OxygenOS 的 oneplus security 入口缺失",
+            oppo.any { it.packageName == "com.oneplus.security" },
+        )
+    }
+
+    @Test
     fun `每套指引都指向非空的文案资源`() {
         for (profile in OemGuide.all) {
             assertNotEquals("${profile.key} 的厂商名为空资源", 0, profile.nameRes)

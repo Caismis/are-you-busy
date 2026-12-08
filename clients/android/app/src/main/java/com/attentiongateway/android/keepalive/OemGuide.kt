@@ -64,6 +64,9 @@ object OemGuide {
         key = "huawei",
         nameRes = R.string.oem_huawei,
         autostartComponents = listOf(
+            // 荣耀独立后的 MagicOS/Magic UI 把 systemmanager 包名换成了 hihonor；
+            // 共用同一套文字指引，但直接跳转必须先试这个包。
+            ComponentSpec("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
             ComponentSpec("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
             ComponentSpec("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"),
             ComponentSpec("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
@@ -79,7 +82,13 @@ object OemGuide {
             ComponentSpec("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
             ComponentSpec("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
             ComponentSpec("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+            // 公开适配列表里 ColorOS/realme 新版常见 oplus 包名；两个类名都出现过。
+            ComponentSpec("com.oplus.safe", "com.oplus.safe.permission.startup.StartupAppListActivity"),
+            ComponentSpec("com.oplus.safecenter", "com.oplus.safecenter.startupapp.view.StartupAppListActivity"),
             ComponentSpec("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentSpec("com.realme.security", "com.realme.security.permission.startup.StartupAppListActivity"),
+            // 旧 OxygenOS 的自启动页；新 OPlus/ColorOS 会由上面的 oplus 候选覆盖。
+            ComponentSpec("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
         ),
         stepRes = R.array.oem_oppo_steps,
         noteRes = R.array.oem_oppo_notes,

@@ -157,7 +157,7 @@ func (h *Host) SyncLanguage(l Lang) {
 	}
 }
 
-// createTray 创建托盘图标：左键、右键都打开设置窗口；右键菜单里也有「设置」。
+// createTray 创建托盘图标：左键打开设置窗口；右键由 MyGo 弹出菜单，菜单第一项也是「设置」。
 func (h *Host) createTray() {
 	if h.tray != nil {
 		return
@@ -179,9 +179,9 @@ func (h *Host) createTray() {
 		h.log.Warn("could not create the tray icon; start with -show-settings to open the window", "error", err)
 		return
 	}
-	// OnClick 在没有菜单时触发；有菜单时左键通常也弹菜单，所以两项都绑。
+	// 右键不要先 Show：MyGo 先回调 OnRightClick 再弹菜单，提前激活设置窗口
+	// 会把还没显示的菜单关掉。右键菜单第一项本身就是「设置」。
 	tray.OnClick(func() { h.Show() })
-	tray.OnRightClick(func() { h.Show() })
 	h.tray = tray
 }
 

@@ -20,6 +20,12 @@ GOOS=windows GOARCH=amd64 go build -trimpath \
 
 ARM 设备把 `GOARCH` 换成 `arm64`。
 
+
+amd64 与 arm64 都由 CI 交叉编译。当前用于真机验证的 x64 Windows 机器只能执行 amd64；
+arm64 产物已确认是合法的 AArch64 PE（`PE32+ executable ... Aarch64`，PE machine `0xaa64`），
+但不能在 x64 Windows 上运行。arm64 的最终行为仍需要 ARM64 Windows 设备按
+`scripts/windows-verify.ps1` 验收。
+
 ## 运行
 
 ```powershell
@@ -35,6 +41,22 @@ setx AGW_SERVER_URL "https://agw.example.com"
 ```powershell
 .\agw-agent.exe -probe
 ```
+
+
+## 控制台窗口取舍
+
+客户端目前故意保持 **console subsystem**。Windows PE 的 subsystem 在链接时固定，
+不能同一个 exe 根据启动方式自动切换：
+
+| 方案 | 从终端运行 | 双击运行 |
+|---|---|---|
+| `console`（当前） | `-h` / `-probe` / `-version` / 日志输出正常，终端会等待进程 | 资源管理器会分配一个黑色控制台窗口 |
+| `windowsgui` | 终端不会等待进程；`AttachConsole` 只能部分恢复交互式终端输出，且输出会与提示符交错，重定向/管道语义也不完整 | 双击不弹黑窗 |
+
+因此「有控制台时完整保留命令行语义，无控制台时双击不弹黑窗」无法用单个 exe 严格做到。
+当前选择保留命令行可排查性；部署时建议传 `-log-file`，并用任务计划程序或启动项运行。
+如果以后更重视双击体验，可以拆成两个入口（UI 用 `windowsgui`，CLI 单独一个 exe），
+代价是多一套产物与安装说明。
 
 开机自启用「任务计划程序」：触发器 = 登录时，操作 = 上面的 exe，
 勾选「不管用户是否登录都要运行」不需要（要抓的是用户活动，必须在该用户会话里）。
@@ -259,20 +281,33 @@ internal/reporter/    自适应心跳、断网重传
 internal/notify/      通知轮询、ack 状态机、托盘气泡实现
 ```
 
-## 真机验证清单（容器无法覆盖）
+## 真机验证（容器无法覆盖）
 
-界面逻辑已由 `ui.NewTester` 真实渲染验证；以下属于「只在真机上才会出现」的部分，
-必须在 Windows 上跑一次确认：
+界面逻辑已由 `ui.NewTester` 真实渲染验证；真机基础验收已收敛成
+[`scripts/windows-verify.ps1`](../../scripts/windows-verify.ps1)。它会自动执行并逐项输出 PASS/FAIL：
 
-- MyGo 的 Windows 后端与 Direct3D 渲染：窗口能否正常创建，中文与 emoji（👁）字形、
-  字体回退，深浅色是否跟随系统；
-- 托盘：图标是否出现在通知区，左右键点击是否打开窗口，右键菜单（含「立即检查待发通知」），
-  关闭窗口后进程是否继续运行，退出时图标是否清理；
-- MyGo 的事件循环与托盘气泡通知（Win32 `Shell_NotifyIcon`）共存是否正常，
-  通知点击回调是否还能把状态回报成 read；
+1. 启动 exe 并确认进程存活；
+2. 用 `-show-settings` 打开 MyGo 设置窗口；
+3. 通过 UI Automation 填 server/token/device 并点击「保存」；
+4. 校验 `%APPDATA%\attention-gateway\config.json` 写入预期值；
+5. 关闭设置窗口，确认进程继续存活；
+6. 检查通知区里的设置托盘图标；
+7. 右键托盘打开菜单，点击 Quit，确认进程退出且托盘图标清理。
+
+运行方式：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-verify.ps1 -ExePath path\to\agw-agent.exe
+```
+
+不传 `-ExePath` 时脚本优先使用 `clients\windows\dist\agw-agent-windows-amd64.exe`。
+脚本会先停止已运行的 `agw-agent*`，并临时备份/还原当前用户的 `config.json`；
+客户端日志会写到 `%TEMP%\agw-windows-verify-*.log`，失败时可直接查看。
+
+脚本没有覆盖、仍需人工确认的项：
+
+- MyGo 的 Direct3D 渲染观感：中文与 emoji（👁）字形、字体回退、深浅色跟随系统；
 - 高分屏 / 多显示器下的字号、缩放与清晰度，窗口跨屏拖动；
-- 键盘：Tab 顺序、`Ctrl+S`、Esc 关闭；密码框遮罩；屏幕阅读器（MyGo 的无障碍树）
-  读出的控件名称是否合理；
-- 保存后 `%APPDATA%\attention-gateway\config.json` 的实际内容与权限（0600），
-  以及保存后上报/轮询是否真的用了新值；
-- 首次启动（无配置文件）与坏配置文件的退回行为。
+- 键盘：Tab 顺序、`Ctrl+S`、Esc 关闭；屏幕阅读器读出的控件名称是否合理；
+- 连接真实 server 后的托盘气泡通知、通知点击 ack `read`；
+- arm64 exe 的实际执行（x64 机器只能验证它是合法 AArch64 PE）。

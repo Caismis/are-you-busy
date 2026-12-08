@@ -9,5 +9,6 @@
 //   - host.go：MyGo 窗口与托盘的宿主（只在真机上运行）。
 //
 // 测试：ui.NewTester 能在 Linux 上真实渲染面板并模拟点击、输入、切语言，
-// 见 panel_test.go。真机上仍需确认的部分见 clients/windows/README.md。
+// 见 panel_test.go。真机基础验收脚本见 scripts/windows-verify.ps1；
+// 仍需人工确认的渲染/DPI/通知项见 clients/windows/README.md。
 package settings

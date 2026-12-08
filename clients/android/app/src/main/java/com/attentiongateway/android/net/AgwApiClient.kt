@@ -71,10 +71,13 @@ class AgwApiClient(
     /**
      * 拉取本设备的待投递通知。
      * `GET /api/v1/notifications/pending?deviceId=` —— deviceId 是客户端首次安装时生成的稳定 id。
+     *
+     * [limit] 必须传给 server：server 会把本次返回的通知立即标为 delivered，
+     * 如果 server 返回得比客户端准备展示得多，超出的部分会在没有任何展示或回执的情况下丢失。
      */
-    suspend fun fetchPendingNotifications(): ApiResult<List<PendingNotification>> =
+    suspend fun fetchPendingNotifications(limit: Int? = null): ApiResult<List<PendingNotification>> =
         withContext(Dispatchers.IO) {
-            val request = newRequest(ApiPaths.pendingNotifications(settings.deviceId)).get().build()
+            val request = newRequest(ApiPaths.pendingNotifications(settings.deviceId, limit)).get().build()
             try {
                 client.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()

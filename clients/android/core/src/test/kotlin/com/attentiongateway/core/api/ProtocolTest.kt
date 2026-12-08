@@ -133,15 +133,23 @@ class ProtocolTest {
         )
         val json = ack.toJson()
         assertTrue(json.contains("\"notificationId\":\"n1\""))
-        assertTrue(json.contains("\"action\":\"delivered\""))
+        assertTrue(json.contains("\"state\":\"delivered\""))
         assertTrue(json.contains("\"deviceId\":\"dev-1\""))
         assertTrue("error 为 null 时不应出现", !json.contains("error"))
+    }
+
+    @Test
+    fun `旧版 action ack 仍能解码`() {
+        val legacy = """{"notificationId":"n1","deviceId":"dev-1","action":"dismissed","at":"2026-12-06T12:00:00Z"}"""
+        val decoded = AgwJson.decodeFromString(NotificationAck.serializer(), legacy)
+        assertEquals(AckAction.DISMISSED, decoded.action)
     }
 
     @Test
     fun `端点路径与架构文档一致`() {
         assertEquals("/api/v1/signals", ApiPaths.SIGNALS)
         assertEquals("/api/v1/notifications/pending?deviceId=dev-1", ApiPaths.pendingNotifications("dev-1"))
+        assertEquals("/api/v1/notifications/pending?deviceId=dev-1&limit=5", ApiPaths.pendingNotifications("dev-1", 5))
         assertEquals("/api/v1/notifications/n1/ack", ApiPaths.notificationAck("n1"))
     }
 }

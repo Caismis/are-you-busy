@@ -536,6 +536,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCollection() {
+        // 先持久化用户意图：如果系统暂时拒绝拉起前台服务，KeepAliveWorker 之后还能按这个开关重试。
+        container.settings.collectionEnabled = true
         val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -743,8 +745,8 @@ class MainActivity : AppCompatActivity() {
     private fun confirmResetHistory() {
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.action_reset_history))
-            .setMessage(getString(R.string.msg_reset_history_done))
-            .setPositiveButton(getString(R.string.action_save)) { _, _ ->
+            .setMessage(getString(R.string.msg_reset_history_confirm))
+            .setPositiveButton(getString(R.string.action_reset_history)) { _, _ ->
                 container.delivered.clear()
                 lastConnectionTestText = null
             }

@@ -17,8 +17,10 @@ object ApiPaths {
      */
     const val HEALTHZ = "/healthz"
 
-    fun pendingNotifications(deviceId: String): String =
-        "/api/v1/notifications/pending?deviceId=" + encodeQuery(deviceId)
+    fun pendingNotifications(deviceId: String, limit: Int? = null): String {
+        val base = "/api/v1/notifications/pending?deviceId=" + encodeQuery(deviceId)
+        return if (limit == null) base else "$base&limit=${limit.coerceIn(1, 100)}"
+    }
 
     fun notificationAck(notificationId: String): String =
         "/api/v1/notifications/" + encodePathSegment(notificationId) + "/ack"

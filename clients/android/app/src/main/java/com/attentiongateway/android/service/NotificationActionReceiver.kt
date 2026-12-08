@@ -36,8 +36,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
         container.dispatcher.cancel(notificationId)
 
-        // 服务在跑就顺带催一次上报；不在跑就等看门狗，队列里的 ack 不会丢
-        SignalService.start(context)
+        // 服务在跑就顺带催一次上报；不在跑且采集仍开着就拉起。
+        // 用户已经关掉采集时不能借一条旧通知的划掉动作把采集重新打开。
+        if (container.settings.collectionEnabled) {
+            if (SignalService.isRunning) SignalService.flushNow(context) else SignalService.start(context)
+        }
         Log.d(TAG, "已记录 dismissed: $notificationId")
     }
 

@@ -2,8 +2,10 @@ package com.attentiongateway.core.model
 
 import com.attentiongateway.core.json.AgwJson
 import com.attentiongateway.core.time.Rfc3339
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 /**
  * 通知优先级，语义见 ARCHITECTURE.md「优先级语义」：
@@ -94,15 +96,19 @@ enum class AckAction(val wire: String) {
 /**
  * `POST /api/v1/notifications/{id}/ack` 的请求体。
  *
- * **不确定点**：路径里已经有 {id}，报文里再带一份 notificationId 是冗余的。
- * 这里保留，是因为客户端 ack 走离线队列重传时需要一个稳定的关联键——
- * 如果后端要求 body 里不要这个字段，删掉即可，不影响队列（队列条目自己也有 key）。
- * 同理 `at` 与 `action` 的字段名也待后端定稿，改名只需改这个类。
+ * server 的契约字段是 `state`（delivered / read / dismissed / failed）。
+ * `notificationId` 与 `deviceId` 对 server 是冗余字段，会被忽略；保留它们是因为
+ * 客户端 ack 走离线队列重传时需要稳定的关联键。
+ *
+ * `@JsonNames("action")` 只用于解码升级前已经落在本地队列里的旧报文；新写出的报文一律是 `state`。
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class NotificationAck(
     val notificationId: String,
     val deviceId: String,
+    @SerialName("state")
+    @JsonNames("action")
     val action: AckAction,
     /** RFC3339 UTC，动作发生时刻 */
     val at: String,

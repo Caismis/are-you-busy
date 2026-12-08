@@ -65,7 +65,7 @@ class ConnectionTester(
      * 发一个 GET，返回状态码与耗时。
      *
      * @param token null 表示**不发送** Authorization 头（healthz 就是这样）。
-     *        传空串等同于不发送——这一点和 Windows 端一致：server 没开鉴权时不该带个空 bearer。
+     *        传空串等同于不发送——server 会明确返回 401，连接测试据此提示凭证问题。
      */
     private fun probe(target: String, token: String?): ProbeResult {
         val builder = Request.Builder()

@@ -111,6 +111,8 @@ data class DeliveryPlan(
  * 客户端再自作主张延迟投递，就会和 server 的调度打架。
  */
 object DeliveryPlanner {
+    /** 一轮最多弹几条。拉取 pending 时也必须用同一个上限，否则 server 会把未展示的通知标成 delivered。 */
+    const val DEFAULT_MAX_PER_CYCLE = 5
 
     /**
      * @param nowMillis 当前时间
@@ -122,7 +124,7 @@ object DeliveryPlanner {
         nowMillis: Long,
         pending: List<PendingNotification>,
         alreadyDelivered: Set<String>,
-        maxPerCycle: Int = 5,
+        maxPerCycle: Int = DEFAULT_MAX_PER_CYCLE,
     ): DeliveryPlan {
         if (pending.isEmpty()) return DeliveryPlan()
 

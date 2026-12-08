@@ -67,12 +67,13 @@ class SecretStore(
     fun readToken(allowLegacyMigration: Boolean = true): String = synchronized(lock) {
         when (val result = safeRead(backend, KEY_TOKEN)) {
             is SecretRead.Found -> {
+                // Found 证明加密后端这次确实可读；只有 Absent 不能复位，
+                // 因为损坏值被清掉后的空读并不代表用户已经知情或重写。
                 lastReadWasBroken = false
                 result.value
             }
 
             SecretRead.Absent -> {
-                lastReadWasBroken = false
                 if (!allowLegacyMigration) return@synchronized ""
                 migrateLegacyLocked()
             }
@@ -91,10 +92,12 @@ class SecretStore(
         val trimmed = value.trim()
         if (trimmed.isEmpty()) {
             safeClear(backend, KEY_TOKEN)
+            lastReadWasBroken = false
             return@synchronized true
         }
         val ok = safeWrite(backend, KEY_TOKEN, trimmed)
         if (ok) {
+            lastReadWasBroken = false
             // 写入成功后旧明文就没必要留着了
             legacyBackend?.let { safeClear(it, KEY_TOKEN) }
         }

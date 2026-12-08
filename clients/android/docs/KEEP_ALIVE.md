@@ -11,7 +11,7 @@
 | 1 | 前台服务 + 常驻通知（`foregroundServiceType="dataSync"`） | `service/SignalService.kt` | 把进程标成「用户可见的运行中应用」，大幅降低被回收概率 | 用户手动强杀 / 厂商冻结后台 |
 | 2 | 忽略电池优化（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`） | `keepalive/KeepAliveManager.kt` | 唯一有公开 API 的「别杀我」豁免，脱离 Doze 的深度限制 | 没有自启动白名单时，开机后仍不会被拉起 |
 | 3 | 厂商自启动白名单 + 后台运行许可 | `keepalive/OemGuide.kt` + `ui/KeepAliveActivity.kt` | 决定开机自启、划掉任务后能否复活、后台网络是否被掐 | 页面改名/被裁时只能靠文字步骤 |
-| 兜底 | WorkManager 15 分钟看门狗 | `keepalive/KeepAliveWorker.kt` | 服务被系统静默杀掉后尝试重新拉起 | 极致省电 / 深度睡眠下任务本身也不跑 |
+| 兜底 | JobScheduler 15 分钟看门狗 | `keepalive/KeepAliveJobService.kt` | 服务被系统静默杀掉后尝试重新拉起 | 极致省电 / 深度睡眠下任务本身也不跑 |
 
 三层都要开。只开前台服务：划掉任务后大概率死。只开白名单不开电池优化：待机几分钟后被冻结。
 
@@ -50,6 +50,9 @@
 4. realme / 一加：设置 → 电池 → 关闭「**睡眠待机优化**」
 
 坑：ColorOS 的「**应用速冻**」会直接冻住后台，务必在本应用的耗电管理里关掉速冻。
+另一个已知边界：公开 OnePlus/OPlus 真机报告里的 `com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity`
+虽然存在，但需要 `oplus.permission.OPLUS_COMPONENT_SAFE`，第三方应用直接跳转会 Permission Denial；
+因此应用内不把它当作可用入口，而是优先尝试 `com.oplus.safe` / `com.oplus.safecenter` / realme / 旧 OnePlus 的候选。
 
 ### vivo / iQOO（OriginOS / Funtouch OS）
 
@@ -72,14 +75,42 @@
 
 ## 3. 怎么验证保活真的生效
 
+### 3.1 API 34 模拟器已自动验证
+
+仓库根目录的 `scripts/android-verify.sh` 会在 stock Android API 34 上验证：
+
+| 项 | 脚本检查名 | 结论边界 |
+|---|---|---|
+| 前台服务 + 常驻通知 | `collection starts foreground service and persistent notification` | 证明服务确实 foreground，不是只看本地开关 |
+| 电池优化豁免可观察 | `battery/usage/notification states are adb-observable` | 证明 stock Android 状态可查、应用能读 |
+| 使用情况访问返回后刷新 | `keep-alive row refreshes after system settings return` | 证明 `onResume` 状态刷新 |
+| JobScheduler 看门狗排程与执行 | `JobScheduler watchdog is scheduled` | 证明 15 分钟周期任务存在，并用 `cmd jobscheduler run -f` 走生产 job 验证它能拉起已停止的服务；不等待自然 15 分钟 |
+| 覆盖安装恢复 | `MY_PACKAGE_REPLACED reinstall restores collection` | 证明 receiver 逻辑和广播链路在 stock 上可用 |
+| 进程被 SIGKILL 后恢复 | `SIGKILLed process recovers through watchdog path` | 脚本会临时关闭该包的 service-restart-backoff 避免重复测试造成假退避；先观察 START_STICKY，若系统不立即重建，强制执行已排程看门狗证明恢复链路。不证明 OEM 不冻结或 15 分钟一定准时 |
+
+完整矩阵在 `VERIFICATION.md`。
+
+### 3.2 模拟器不能证明的部分
+
+`dumpsys package` 可以看到 `BootReceiver` 注册和启用状态，但**看不到**小米/华为/OPPO/vivo 的自启动白名单。
+原因很简单：白名单是厂商私有设置/私有数据库，stock emulator 没有这些系统应用，也没有公开 API 查询。
+所以「receiver enabled」只能说明系统会按 Android 规则尝试发广播，不能说明国产 ROM 不拦截。
+
+### 3.3 真机手动验收
+
 按顺序做，任何一步失败都说明还没配好：
 
-1. **通知栏**：必须能看到「注意力网关运行中」这条常驻通知，且不能划掉
+1. **通知栏**：必须能看到「注意力网关运行中」这条常驻通知，且不能划掉。
 2. **锁屏放 15 分钟**再解锁，回主界面看「最近采样 / 最近上报」时间戳是否还在往前走
-   （锁屏是 5 分钟一次心跳，15 分钟不动就明显异常）
-3. **最近任务里划掉应用**，等 2–3 分钟，重新打开：服务状态是否仍显示「运行中」
-4. **重启手机**，不打开应用，等几分钟后打开：服务是否自动恢复运行（这一步考验自启动白名单）
-5. **插电 + 飞行模式 30 分钟**（模拟待机冻结），再看时间戳
+   （锁屏是 5 分钟一次心跳，15 分钟不动就明显异常）。
+3. **最近任务里划掉应用**再重新打开：先区分两种结果——
+   - 服务状态仍是「运行中」：说明划掉并没有杀死前台服务，这是最常见也最好的结果；
+   - 服务确实被系统回收：stock Android 通常由 `START_STICKY` 很快拉起，JobScheduler 看门狗只是兜底，
+     周期最短也是 **15 分钟**，不要把「2–3 分钟必复活」当成保证。
+4. **重启手机**，不打开应用，等几分钟后打开：服务是否自动恢复运行（这一步真正考验自启动白名单）。
+5. **插电 + 飞行模式 30 分钟**（模拟待机冻结），再看时间戳。
+6. 失败时记录厂商、ROM 版本、Android 版本、具体菜单路径、哪一步失败；
+   如果是应用内跳转失败，记录打不开的 ComponentName。只写「保活不行」无法修复。
 
 如果第 4 步失败：自启动白名单没配好（或该 ROM 直接禁止非系统应用自启）。
 如果第 5 步失败：省电策略没设成「无限制」，仍在被冻结。
@@ -95,12 +126,13 @@
 - **后台无限期运行**：Android 8+ 的后台执行限制是硬约束，前台服务也只是「允许」，不是「保证」。
 - **绕过厂商省电策略**：没有公开 API，任何声称能绕过的方案都是在赌某个私有接口，随时失效。
 - **厂商页面硬跳转长期有效**：`OemGuide` 里的 ComponentName 是尽力而为，改版即失效，文字步骤才是兜底。
+- **用 adb 查询厂商自启动白名单**：stock `dumpsys package` 只能查 receiver 是否启用，查不到厂商私有白名单；脚本只能把 receiver 状态作为必要条件报告。
 
 ## 5. 升级 targetSdk 时要重新评估的点
 
 - **Android 15（targetSdk 35）**：禁止从 `BOOT_COMPLETED` 启动 `dataSync` 类型前台服务。
-  届时需要改成「开机后先起一个 WorkManager 任务，由它在前台再拉起服务」的路径，
-  或者改用 `specialUse` 类型（需要审核说明）。当前 targetSdk 34 不受影响。
+  届时不能假设现在的 BOOT → 前台服务链路仍合法；需要重新评估 `specialUse` 类型、
+  系统豁免条件，或改成先回传/提醒用户手动恢复。当前 targetSdk 34 不受影响。
 - **Android 14（targetSdk 34）**：前台服务必须声明类型，已声明 `dataSync`；
   `FOREGROUND_SERVICE_DATA_SYNC` 权限也已声明。
 - **Google Play 上架**：`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 和 `PACKAGE_USAGE_STATS`

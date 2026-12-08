@@ -25,7 +25,7 @@ clients/android/
 │   └── src/main/java/com/attentiongateway/android/
 │       ├── collect/             ScreenState / UsageStats / 麦克风 / 交互时刻 / 采集编排
 │       ├── service/             前台服务、心跳循环、上报、通知投递、回执、看门狗广播
-│       ├── keepalive/           电池优化、厂商自启动引导（含各 ROM 路径）、WorkManager 看门狗
+│       ├── keepalive/           电池优化、厂商自启动引导（含各 ROM 路径）、JobScheduler 看门狗
 │       ├── data/                设置、队列落盘、已投递缓存、依赖容器
 │       ├── net/                 OkHttp 客户端
 │       └── ui/                  主诊断面板 + 保活引导页
@@ -35,7 +35,7 @@ clients/android/
 
 为什么要拆 `:core`：分类规则、心跳策略、队列语义这些东西**最容易写错，也最容易测**。
 把它们放在不依赖 Android 的模块里，`./gradlew :core:test` 在任意装了 JDK 17 的机器上就能跑，
-不需要 Android SDK——这是这个项目里唯一能被真正验证的部分。
+不需要 Android SDK；Android 运行时行为再由 `scripts/android-verify.sh` 在模拟器/真机上验证。
 
 ## 构建与测试
 
@@ -49,14 +49,15 @@ clients/android/
 
 环境要求：JDK 17、Android SDK Platform 34 + Build-Tools 34.0.0、Gradle wrapper 已自带（8.9）。
 
-当前状态（容器内实际执行过，没有真机/模拟器）：
+当前状态：
 
-- `:core`：**106 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
+- `:core`：**108 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
   连接测试判定、token 加密降级）。
-- `:app`：`assembleDebug` 编译通过、产出 debug APK；**32 个单测通过**（厂商识别、地址归一化、
+- `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
-- **采集 / 保活 / 通知 / 加密 / 语言切换的真实行为必须在真机上验证**，
-  清单见本文件末尾「必须真机验证」。
+- API 34 模拟器 + 真实 Go server 的端到端验收已收敛到
+  `docs/VERIFICATION.md` 和仓库根目录 `scripts/android-verify.sh`。
+  能自动验证的项由脚本输出 `PASS/FAIL`；国产 ROM 白名单、真实重启和长时间待机仍必须按文档手动验。
 
 ## 界面设计
 
@@ -121,7 +122,7 @@ healthz 失败就不再测 status——避免把「地址写错了」显示成�
 401/403 单独归类为「认证失败」，因为这是最常见的配置错误。
 
 测试在协程里跑，不阻塞 UI；超时 6 秒（比心跳客户端的 15 秒短——用户点了按钮在等）。
-用**待测试的**地址和 token，不读已保存的配置，方便先测再存。
+使用**已保存的**地址和 token；「修改」对话框保存后，主界面按钮测的就是当前生效配置。
 
 ## token 加密存储
 
@@ -181,22 +182,20 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 - 通知固定使用 4 个通道（`agw_urgent/high/default/low`），通道重要性在创建时确定、之后不可改，
   所以优先级语义在 `core/notify/NotificationChannels.kt` 里一次定准。
 
-## 协议不确定点（server 侧需要确认）
+## 协议状态
 
-按 `docs/ARCHITECTURE.md` 实现，但**文档没写死**的地方都在代码注释里标了出来，汇总如下：
+以下关键契约已经用真实 Go server 验证过：
 
-1. **`POST /api/v1/signals` 的批量形状**（`core/api/AgwProtocol.kt`）
-   文档只说「支持批量」。客户端当前：1 条发单个对象（= 文档示例），多条发 JSON 数组。
-   如果 server 只接受 `{"signals":[...]}` 包装，改 `SignalBatchShape.WRAPPED` 一个枚举即可。
-2. **`pending` 响应包装**（`core/api/AgwProtocol.kt`）
-   当前兼容裸数组、`notifications` / `items` / `data` / `results` 包装、单条对象。
-   服务端若固定为单一形状，可以把多余分支删掉（测试里每种都有用例）。
-3. **`ack` 请求体字段名**（`core/model/NotificationModels.kt`）
-   路径里已有 `{id}`，报文里仍保留 `notificationId`（队列重传时的关联键），
-   另有 `deviceId` / `action` / `at` / `error`。字段名若不同，只需改这一个 data class。
-4. **扩展信号字段**：见上一节的 `foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。
-5. **`GET /api/v1/status`**：客户端暂未使用（UI 展示的是本地采集状态）。
-   如果以后要在界面显示 server 融合结果，再补。
+1. `POST /api/v1/signals`：1 条发单个对象，多条发 JSON 数组，server 均接受。
+2. `GET /api/v1/notifications/pending`：server 返回 `notifications` 包装；客户端传 `limit` 防止一次领取超过展示计划容量。
+3. `POST /api/v1/notifications/{id}/ack`：wire 字段是 **`state`**，不是早期文档里的 `action`；
+   Android 端序列化用 `@SerialName("state")`，并兼容读取旧本地队列里的 `action`。
+4. server 在 `pending` 领取时会先把通知标记为 `delivered` 并增加 `attempts`；
+   Android 展示失败必须回 `failed`，server 才会重新入队。权限或通道不可用时，客户端不会再把未进通知栏的通知确认成 delivered。
+   如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队；
+   本地已展示过的重复投递不会再次弹通知，但会补确认 ACK，避免同一批通知无限重试。
+
+仍属客户端扩展、server 可选择利用的字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。
 
 ## 已知限制
 
@@ -207,49 +206,23 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 - 通知的「已读」由 MainActivity 在启动时补记（Android 10+ 禁止从广播启动界面）；
   「已划掉」由删通知广播记录。
 - 未做多设备合并、未做通知合并摘要（`batch` 策略由 server 决定，客户端只展示）。
-- 没有真机验证：所有 ROM 行为（尤其保活）以 `docs/KEEP_ALIVE.md` 的验证清单为准。
+- stock API 34 已覆盖的保活项见 `docs/VERIFICATION.md`；国产 ROM 白名单和真实重启仍以 `docs/KEEP_ALIVE.md` 的手动清单为准。
 
-## 必须真机验证
+## 验收与真机验证
 
-容器里跑不了模拟器，下面这些只能靠真机确认（按优先级排序）：
+不要再维护散落的人工清单：统一看 `docs/VERIFICATION.md`。
 
-**测试连接**
-1. 地址填错（例如 `192.168.1.99`）→ 应显示「连不上服务器」，且**不**提示 token 问题。
-2. server 没起 / 手机没连同一局域网 → 应在 6 秒内显示超时或连接失败，按钮恢复可点。
-3. token 填错 → `/healthz` 通过、`/api/v1/status` 返回 401 → 显示「认证失败（HTTP 401）」。
-4. token 留空但 server 开了鉴权 → 同样应显示 401，而不是笼统的网络错误。
-5. 正常配置 → 显示两段毫秒延迟，数值合理（局域网通常 < 100 ms）。
-6. 点击时界面不卡顿（协程在 IO 线程），连点不会重复发请求。
+```bash
+(cd clients/android && ./gradlew assembleDebug)
+./scripts/android-verify.sh --artifacts artifacts/android-verify
+```
 
-**界面（DESIGN.md 对齐）**
-- 浅色 / 深色两套主题切换后，卡片描边、状态点、按钮底色是否都跟着变（尤其 `values-night/`）。
-- 状态条在滚动时保持固定，长内容不会把它顶走。
-- 所有可点元素（开关、按钮、输入框）触控高度 ≥ 48dp；开关在行尾，单手可达。
-- 状态色之外都有文字：「采集中 / 已停止」「已豁免 / 未豁免」，色盲用户不丢信息。
-- 「显示/隐藏」切换凭证后，光标位置不跳到开头。
-- 保活四项从系统设置返回后，状态是否立即刷新（`onResume` 重建状态卡片）。
-- 大字体（系统字号调到最大）时，设置行说明不截断、按钮不被挤变形。
+脚本覆盖：安装/启动、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
+触控目标、前台服务、电池/用量/通知状态、JobScheduler 排程/强制执行、覆盖安装恢复、SIGKILL 恢复，
+以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态。
 
-**中英双语**
-7. 系统语言为中文时首次启动 → 全中文；英文系统 → 全英文。
-8. 在应用内切到 English → 界面、通知、系统设置里的应用名/通道名都变英文。
-9. 切换后回到桌面再进入 → 语言保持（`AppCompatDelegate` 持久化）。
-10. Android 12 及以下（per-app locale 走 AndroidX 兼容层）切换后是否立即生效、有无闪回。
-11. 中文下收到通知 → 标题/正文是 server 给的原文，但通道名、「暂停采集」按钮等是中文。
-12. 切语言后主界面状态条、分组标题、诊断项全部跟着变，不出现中英混排。
-
-**token 加密**
-13. 全新安装填 token → 杀掉进程重进，token 仍在。
-14. 从旧版本升级（明文 token）→ token 自动迁移，`/data/data/.../shared_prefs/agw_settings.xml`
-    里 **不再有** token 字段，`agw_secrets.xml` 里是密文。
-15. 用 adb 篡改/删除 `agw_secrets.xml` 后启动 → 不崩溃，提示「Token 无法解密，已清除，请重新填写」。
-16. 备份恢复 / 换机后启动 → 同上，不崩溃。
-17. 关闭锁屏密码后重新设置（Keystore 失效场景）→ 不崩溃，可重填。
-
-**保活**（详见 `docs/KEEP_ALIVE.md` 第 3 节）
-18. 锁屏 15 分钟，采样时间戳是否继续走。
-19. 重启手机后服务是否自启（考验厂商白名单）。
-20. 最近任务划掉后 2–3 分钟是否复活（考验 WorkManager 看门狗）。
+仍必须真机手动验的只有平台/硬件限制项：国产 ROM 白名单、真实重启、15 分钟锁屏/30 分钟待机 soak、
+Keystore 凭据变化。为什么不能自动化、在真机上按什么步骤验，都在 `docs/VERIFICATION.md`。
 
 ## 隐私
 

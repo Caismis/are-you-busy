@@ -16,7 +16,7 @@ import org.junit.Test
  * 但**判定逻辑**——哪一步失败该归因为哪种原因——是本功能最容易错、也最影响用户体验的部分，
  * 所以把它放在 core 的纯数据模型里（[ConnectionTestResult.summary]）并在这里覆盖。
  *
- * 真机/仪器测试清单见 README「必须真机验证」。
+ * 真机/模拟器验收矩阵见 `docs/VERIFICATION.md`。
  */
 class ConnectionResultTest {
 

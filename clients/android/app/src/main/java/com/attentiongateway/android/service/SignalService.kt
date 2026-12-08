@@ -93,8 +93,6 @@ class SignalService : Service() {
             ACTION_FLUSH -> scope.launch { runCatching { tick() } }
             else -> Unit
         }
-        // 能收到启动指令就说明用户希望采集继续
-        agwContainer.settings.collectionEnabled = true
         ensureLoop()
         return START_STICKY
     }
@@ -268,7 +266,7 @@ class SignalService : Service() {
         if (now - settings.lastNotificationPollAtMillis < interval) return
         settings.lastNotificationPollAtMillis = now
 
-        when (val result = container.api.fetchPendingNotifications()) {
+        when (val result = container.api.fetchPendingNotifications(DeliveryPlanner.DEFAULT_MAX_PER_CYCLE)) {
             is ApiResult.Ok -> {
                 val plan = DeliveryPlanner.plan(
                     nowMillis = now,

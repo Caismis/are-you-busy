@@ -43,7 +43,7 @@ class Settings(context: Context) {
         }
 
     /**
-     * bearer token，对应 server 的 `AGW_TOKEN`；留空表示 server 未开启鉴权。
+     * bearer token，对应 server 的 `AGW_TOKEN`；server 强制要求非空 token；留空会在连接测试和上报时得到 401。
      *
      * 读写都走加密存储。**写入失败会返回 false**（见 [saveToken]），
      * 因为静默失败会让用户以为存上了，实际一直在用旧 token。

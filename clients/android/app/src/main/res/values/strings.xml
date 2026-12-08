@@ -47,7 +47,7 @@
     <string name="connection_server_title">Gateway address</string>
     <string name="connection_server_desc">Where signals are sent and notifications come from, e.g. http://192.168.1.10:8787</string>
     <string name="connection_token_title">Access token</string>
-    <string name="connection_token_desc">Leave empty if the gateway has no authentication.</string>
+    <string name="connection_token_desc">Required — the gateway\'s AGW_TOKEN value.</string>
     <string name="connection_device_title">Device ID</string>
     <string name="connection_device_desc">Identifies this phone to the gateway. Fixed for the life of the install.</string>
     <string name="action_show_token">Show</string>
@@ -122,13 +122,13 @@
     <string name="label_server_url">Gateway address</string>
     <string name="hint_server_url">http://192.168.1.10:8787</string>
     <string name="label_token">Access token</string>
-    <string name="hint_token">Optional — leave empty if not required</string>
+    <string name="hint_token">Required — the gateway\'s AGW_TOKEN value</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
     <string name="msg_url_invalid">That address is not usable, it should look like http://192.168.1.10:8787</string>
     <string name="msg_token_save_failed">The token couldn\'t be stored securely. Please try again.</string>
     <string name="msg_token_reset">The saved token couldn\'t be decrypted and was cleared. Please enter it again.</string>
-    <string name="msg_reset_history_done">Delivered-notification history cleared. Notifications still pending on the gateway may be shown again.</string>
+    <string name="msg_reset_history_confirm">Clear the local delivered-notification history? Notifications still pending on the gateway may be shown again.</string>
 
     <!-- ========== 测试连接 ========== -->
     <string name="conn_not_run">Not tested yet</string>

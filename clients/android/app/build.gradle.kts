@@ -16,7 +16,7 @@ android {
         versionName = "0.1.0"
 
         // 默认服务器地址。真机连局域网里的 server 时在设置页改，不用重新打包。
-        buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://192.168.1.2:8080\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://192.168.1.2:8787\"")
     }
 
     buildTypes {

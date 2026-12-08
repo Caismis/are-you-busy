@@ -37,7 +37,7 @@
     <string name="connection_server_title">网关地址</string>
     <string name="connection_server_desc">信号发往这里，通知也从这里来，例如 http://192.168.1.10:8787</string>
     <string name="connection_token_title">访问凭证</string>
-    <string name="connection_token_desc">网关没开鉴权就留空。</string>
+    <string name="connection_token_desc">必填 —— 网关启动时配置的 AGW_TOKEN。</string>
     <string name="connection_device_title">设备标识</string>
     <string name="connection_device_desc">网关靠它认出这台手机，安装期间不会变。</string>
     <string name="action_show_token">显示</string>
@@ -111,13 +111,13 @@
     <string name="label_server_url">网关地址</string>
     <string name="hint_server_url">http://192.168.1.10:8787</string>
     <string name="label_token">访问凭证</string>
-    <string name="hint_token">可选 —— 网关没开鉴权就留空</string>
+    <string name="hint_token">必填 —— 网关启动时配置的 AGW_TOKEN</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
     <string name="msg_url_invalid">这个地址不能用，应形如 http://192.168.1.10:8787</string>
     <string name="msg_token_save_failed">凭证没能安全存下来，请重试。</string>
     <string name="msg_token_reset">已保存的凭证无法解密，已清除，请重新填写。</string>
-    <string name="msg_reset_history_done">已清除投递记录。网关那边还没确认的通知可能会再弹一次。</string>
+    <string name="msg_reset_history_confirm">清除本机保存的已投递记录吗？网关那边还没确认的通知可能会再弹一次。</string>
 
     <!-- ========== 测试连接 ========== -->
     <string name="conn_not_run">尚未测试</string>

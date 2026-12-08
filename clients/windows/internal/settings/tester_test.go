@@ -10,52 +10,72 @@ import (
 )
 
 func TestHTTPTesterSuccess(t *testing.T) {
-	var gotAuth string
+	var gotAuth, gotHealthAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/healthz":
-			if r.Header.Get("Authorization") != "" {
-				t.Errorf("healthz must not carry the token")
-			}
+			gotHealthAuth = r.Header.Get("Authorization")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"ok":true}`))
 		case "/api/v1/status":
 			gotAuth = r.Header.Get("Authorization")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"state":"idle"}`))
+			_, _ = w.Write([]byte(`{"deviceCount":3}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
 
-	res := NewHTTPTester(2*time.Second).Test(context.Background(), server.URL+"/", "tok")
+	res := NewHTTPTester(2*time.Second).Test(context.Background(), server.URL+"/", " tok ")
 	if !res.OK() {
 		t.Fatalf("result = %+v", res)
 	}
+	if res.Kind() != ResultOK {
+		t.Errorf("kind = %v, want OK", res.Kind())
+	}
+	if gotHealthAuth != "" {
+		t.Errorf("healthz must not carry the token, got %q", gotHealthAuth)
+	}
 	if gotAuth != "Bearer tok" {
-		t.Errorf("Authorization = %q", gotAuth)
+		t.Errorf("status Authorization = %q (token should be trimmed)", gotAuth)
+	}
+	if res.ToastType() != "" {
+		t.Errorf("toast type = %q, want normal", res.ToastType())
 	}
 	msg := res.Message(LangZH)
 	if !strings.Contains(msg, "连接成功") || !strings.Contains(msg, "ms") {
-		t.Errorf("message = %q", msg)
+		t.Errorf("zh message = %q", msg)
 	}
 	if en := res.Message(LangEN); !strings.Contains(en, "Connected") {
-		t.Errorf("english message = %q", en)
+		t.Errorf("en message = %q", en)
 	}
 }
 
-func TestHTTPTesterHealthFailure(t *testing.T) {
+// healthz 失败时必须不再测 status：否则地址写错会被误报成 token 错。
+func TestHTTPTesterHealthFailureSkipsStatus(t *testing.T) {
+	statusHits := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/status" {
+			statusHits++
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 
 	res := NewHTTPTester(2*time.Second).Test(context.Background(), server.URL, "")
-	if res.OK() {
-		t.Fatal("OK() = true for 500")
+	if res.OK() || res.Kind() != ResultUnreachable {
+		t.Fatalf("kind = %v, want unreachable", res.Kind())
 	}
-	if msg := res.Message(LangEN); !strings.Contains(msg, "/healthz returned 500") {
+	if res.StatusStatus != 0 || res.StatusErr != nil {
+		t.Errorf("status should not be probed: %+v", res)
+	}
+	if statusHits != 0 {
+		t.Errorf("/api/v1/status was called %d times after healthz failed", statusHits)
+	}
+	if res.ToastType() != "error" {
+		t.Errorf("toast type = %q, want error", res.ToastType())
+	}
+	if msg := res.Message(LangEN); !strings.Contains(msg, "Cannot reach the gateway (HTTP 500)") {
 		t.Errorf("message = %q", msg)
 	}
 }
@@ -71,13 +91,10 @@ func TestHTTPTesterAuthFailure(t *testing.T) {
 	defer server.Close()
 
 	res := NewHTTPTester(2*time.Second).Test(context.Background(), server.URL, "wrong")
-	if res.OK() {
-		t.Fatal("OK() = true for 401")
+	if res.Kind() != ResultAuthFailed {
+		t.Fatalf("kind = %v, want auth failed", res.Kind())
 	}
-	if res.StatusStatus != http.StatusUnauthorized {
-		t.Errorf("status = %d", res.StatusStatus)
-	}
-	if msg := res.Message(LangEN); !strings.Contains(msg, "Authentication failed") {
+	if msg := res.Message(LangEN); !strings.Contains(msg, "rejected the token (HTTP 401)") {
 		t.Errorf("message = %q", msg)
 	}
 }
@@ -85,22 +102,22 @@ func TestHTTPTesterAuthFailure(t *testing.T) {
 func TestHTTPTesterNetworkAndInputErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := server.URL
-	server.Close() // 立即关闭，连接失败
+	server.Close()
 
 	res := NewHTTPTester(500*time.Millisecond).Test(context.Background(), url, "")
-	if res.HealthErr == nil {
-		t.Fatalf("HealthErr = nil, result = %+v", res)
+	if res.Kind() != ResultUnreachable {
+		t.Fatalf("kind = %v, want unreachable", res.Kind())
 	}
-	if msg := res.Message(LangZH); !strings.Contains(msg, "连接失败") {
+	if msg := res.Message(LangZH); !strings.Contains(msg, "连不上网关") {
 		t.Errorf("message = %q", msg)
 	}
 
 	for _, bad := range []string{"", "agw.example.com", "ftp://x", "http://"} {
 		res := NewHTTPTester(time.Second).Test(context.Background(), bad, "")
-		if res.InputErr == nil {
-			t.Errorf("input %q: InputErr = nil", bad)
+		if res.Kind() != ResultBadInput {
+			t.Errorf("input %q: kind = %v, want bad input", bad, res.Kind())
 		}
-		if msg := res.Message(LangEN); !strings.Contains(msg, "Cannot test") {
+		if msg := res.Message(LangEN); !strings.Contains(msg, "Invalid gateway URL") {
 			t.Errorf("input %q message = %q", bad, msg)
 		}
 	}

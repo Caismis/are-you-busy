@@ -1,28 +1,42 @@
-// WebUI 双语文案：中文（默认）与英文。
+// WebUI 双语文案：中文与英文。
 //
 // 语言选择顺序：localStorage 里用户手动选的 > 浏览器语言 > 中文。
-// 切换语言后立即重渲染，不需要重新拉数据（数据由 app.js 的 render* 负责，
-// 它们都会调用 t() 取文案）。
+// 切换语言后立即重渲染，不需要重新拉数据（app.js 的 render* 都调用 t()）。
 'use strict';
 
 const I18N = {
   zh: {
     // 静态标签
     refresh: '刷新',
+    testConnection: '测试连接',
     currentState: '当前状态',
+    stateExplain: '网关把你的设备信号融合成这一个结论，Agent 据此决定要不要打扰你。',
     interruptibility: '可打扰程度',
+    meterLow: '别打扰',
+    meterHigh: '随时可以',
+    reasons: '判断依据',
+    reasonsExplain: '网关给出这些理由，你据此判断它猜得对不对。',
     confidence: '置信度',
     pending: '待投递通知',
     devices: '在线设备',
-    reasons: '判断依据',
     explicitAndFocus: '主动状态 / 专注计时器',
+    focusExplain: '手动告诉网关你在忙什么，它会覆盖信号推断的结果。',
+    focusNone: '没有进行中的专注时段。',
     focus25: '专注 25 分钟',
     focus60: '60 分钟',
     clearState: '清除状态',
     queue: '通知队列',
+    queueExplain: 'Agent 提交的通知在这里排队，等你空闲时投递。',
+    deviceAndAgents: '设备与 Agent',
+    deviceExplain: '谁在上报信号，谁在调用网关。',
     deviceList: '设备',
     agentList: '已注册 Agent',
     sendTest: '发起测试通知',
+    sendExplain: '发一条看投递时机对不对。',
+    fieldTitle: '标题',
+    fieldBody: '正文（可选）',
+    fieldPriority: '优先级',
+    fieldPolicy: '投递策略',
     submit: '提交',
 
     // 筛选项
@@ -35,15 +49,15 @@ const I18N = {
     f_cancelled: '已取消',
 
     // 占位符
-    phTitle: '标题，例如：构建已完成',
-    phBody: '正文（可选）',
+    phTitle: '例如：构建已完成',
+    phBody: '可以不填',
     defaultTitle: '测试通知',
     defaultBody: '验证 breakpoint 择时投递',
 
     // 连接状态
     connecting: '连接中…',
     connected: '已连接',
-    needToken: '未配置 token',
+    needToken: '未配置凭证',
     authFailed: '认证失败',
 
     // 用户状态
@@ -54,26 +68,36 @@ const I18N = {
     s_meeting: '会议中',
     s_sleeping: '睡眠中',
 
-    // 来源
+    // 状态说明（一句人话）
+    note_deep_focus: '你现在专心做一件事，通知会等到你停下来。',
+    note_working: '你在工作，普通通知可以等自然间歇。',
+    note_idle: '你现在有空，通知可以直接投给你。',
+    note_away: '你不在设备前，通知会先攒着。',
+    note_meeting: '你在通话中，只有紧急通知会打断你。',
+    note_sleeping: '你在休息，通知会等到你起床。',
+    note_unknown: '网关还不了解你的状态。',
+
+    // 状态条
     sourceExplicit: '主动设置',
     sourceInferred: '信号推断',
-    sourceLine: '来源 {src} · 更新于 {ago}',
+    statusDetail: '{devices} 台设备 · 最近上报 {ago} · 来源{src}',
     updatedAgo: '{n} 秒前',
     updatedAgoMin: '{n} 分钟前',
     updatedAgoHour: '{n} 小时前',
-    inFuture: '未来 {t}',
+    inFuture: '{t} 之后',
+    neverReported: '从未上报',
 
     // 预计恢复
-    freeAt: '预计恢复 {t}',
-    freeAtNone: '预计恢复 —',
+    freeAt: '预计 {t} 空闲',
+    freeAtNone: '空闲时间未知',
 
     // 窗口
     windowOpen: '窗口已开 {q}',
-    windowClosed: '窗口关闭',
-    windowNone: '窗口 —',
+    windowClosed: '等自然间歇',
+    windowNone: '—',
 
     // 有效期限
-    validUntil: '本判断有效至 {t}（过期后 Agent 应重新查询）',
+    validUntil: '本判断有效至 {t}，之后 Agent 应重新查询。',
 
     // 主动状态 / 专注
     explicitTag: '主动状态：{s}',
@@ -88,8 +112,8 @@ const I18N = {
     durMin: '{m} 分 {s} 秒',
 
     // 通知
-    noNotes: '没有通知。可以用下方表单发一条测试。',
-    noteSource: '来源 {v}',
+    noNotes: '队列是空的。可以用下面的表单发一条测试。',
+    noteSource: '来自 {v}',
     notePolicy: '策略 {v}',
     noteCreated: '创建 {t}',
     noteDelivered: '投递 {t}',
@@ -99,56 +123,79 @@ const I18N = {
     cancel: '取消',
 
     // 设备
-    noDevices: '还没有设备上报信号',
+    noDevices: '还没有设备上报信号。',
     devForeground: '前台 {v}',
     devLocked: '锁屏',
     devUnlocked: '亮屏',
     devFullscreen: '全屏',
-    devMedia: '会议设备占用',
+    devMedia: '麦克风或摄像头占用',
     devNoDetail: '无明细',
     devLastReport: '最后上报 {ago}',
 
     // Agent
-    noAgents: '还没有 Agent 注册',
+    noAgents: '还没有 Agent 注册。',
     agentLastSeen: '最后活跃 {ago}',
+
+    // 测试连接
+    testing: '正在测试…',
+    testOk: '连接正常 · 网关延迟 {ms} 毫秒',
+    testFailed: '连接失败：{reason}',
+    testBadUrl: '网关地址无效，应形如 http://192.168.1.10:8787',
+    testAuthFailed: '凭证无效，请检查 token 是否与网关的 AGW_TOKEN 一致',
+    testUnreachable: '无法连到网关，请检查地址和端口',
+    testTimeout: '连接超时',
 
     // 操作反馈
     toastFocusStarted: '已开始专注 {n} 分钟',
     toastCleared: '已清除',
     toastSubmitted: '已提交',
     toastCancelled: '已取消',
-    toastNeedToken: '需要 token',
+    toastNeedToken: '需要凭证',
     toastTitleEmpty: '标题不能为空',
     toastFailed: '操作失败',
     lastSubmit: '上次提交：{t}',
 
     // token 提示框
-    tokenPrompt: '请输入 AGW_TOKEN（server 启动时设置的那个 bearer token）：',
-    tokenInvalid: 'token 无效或已过期',
+    tokenPrompt: '请输入 AGW_TOKEN（网关启动时设置的那个 bearer token）：',
+    tokenInvalid: '凭证无效或已过期',
 
     // 其他
-    noReasons: '无依据',
-    loading: '加载中…',
+    noReasons: '网关没有给出理由。',
     dash: '—',
     langToggle: 'EN',
   },
 
   en: {
     refresh: 'Refresh',
+    testConnection: 'Test connection',
     currentState: 'Current state',
+    stateExplain: 'The gateway fuses your device signals into this one conclusion, and agents use it to decide whether to interrupt you.',
     interruptibility: 'Interruptibility',
+    meterLow: 'Do not disturb',
+    meterHigh: 'Anytime',
+    reasons: 'Why',
+    reasonsExplain: 'The gateway gives these reasons so you can judge whether it read you right.',
     confidence: 'Confidence',
     pending: 'Pending notifications',
     devices: 'Devices online',
-    reasons: 'Why',
     explicitAndFocus: 'Explicit state / focus timer',
+    focusExplain: 'Tell the gateway what you are doing; it overrides what the signals suggest.',
+    focusNone: 'No focus session running.',
     focus25: 'Focus 25 min',
     focus60: '60 min',
     clearState: 'Clear state',
     queue: 'Notification queue',
+    queueExplain: 'Notifications from agents wait here until you are free.',
+    deviceAndAgents: 'Devices and agents',
+    deviceExplain: 'Who reports signals, and who calls the gateway.',
     deviceList: 'Devices',
     agentList: 'Registered agents',
     sendTest: 'Send a test notification',
+    sendExplain: 'Send one to see whether the timing feels right.',
+    fieldTitle: 'Title',
+    fieldBody: 'Body (optional)',
+    fieldPriority: 'Priority',
+    fieldPolicy: 'Delivery policy',
     submit: 'Submit',
 
     f_all: 'All',
@@ -159,14 +206,14 @@ const I18N = {
     f_expired: 'Expired',
     f_cancelled: 'Cancelled',
 
-    phTitle: 'Title, e.g. build finished',
-    phBody: 'Body (optional)',
+    phTitle: 'e.g. build finished',
+    phBody: 'optional',
     defaultTitle: 'Test notification',
     defaultBody: 'Verify breakpoint-timed delivery',
 
     connecting: 'Connecting…',
     connected: 'Connected',
-    needToken: 'No token',
+    needToken: 'No credential',
     authFailed: 'Auth failed',
 
     s_deep_focus: 'Deep focus',
@@ -176,22 +223,31 @@ const I18N = {
     s_meeting: 'In a meeting',
     s_sleeping: 'Sleeping',
 
+    note_deep_focus: 'You are concentrating on one thing, so notifications wait until you pause.',
+    note_working: 'You are working, so ordinary notifications can wait for a natural pause.',
+    note_idle: 'You are free, so notifications can come straight to you.',
+    note_away: 'You are away from your devices, so notifications are held.',
+    note_meeting: 'You are on a call, so only urgent notifications interrupt.',
+    note_sleeping: 'You are resting, so notifications wait until you wake up.',
+    note_unknown: 'The gateway does not know your state yet.',
+
     sourceExplicit: 'set explicitly',
     sourceInferred: 'inferred from signals',
-    sourceLine: 'Source: {src} · updated {ago}',
+    statusDetail: '{devices} devices · last report {ago} · source: {src}',
     updatedAgo: '{n}s ago',
     updatedAgoMin: '{n}min ago',
     updatedAgoHour: '{n}h ago',
-    inFuture: 'in the future at {t}',
+    inFuture: 'in {t}',
+    neverReported: 'never',
 
-    freeAt: 'Free around {t}',
-    freeAtNone: 'Free around —',
+    freeAt: 'free around {t}',
+    freeAtNone: 'free time unknown',
 
-    windowOpen: 'Window open {q}',
-    windowClosed: 'Window closed',
-    windowNone: 'Window —',
+    windowOpen: 'window open {q}',
+    windowClosed: 'waiting for a pause',
+    windowNone: '—',
 
-    validUntil: 'Valid until {t} (agents should re-query after that)',
+    validUntil: 'Valid until {t}; agents should query again after that.',
 
     explicitTag: 'Explicit: {s}',
     interruptible: 'interruptible {p}',
@@ -203,7 +259,7 @@ const I18N = {
     durHour: '{h}h {m}m',
     durMin: '{m}m {s}s',
 
-    noNotes: 'No notifications. Use the form below to send one.',
+    noNotes: 'The queue is empty. Use the form below to send a test.',
     noteSource: 'from {v}',
     notePolicy: 'policy {v}',
     noteCreated: 'created {t}',
@@ -213,32 +269,39 @@ const I18N = {
     noteError: 'error {e}',
     cancel: 'Cancel',
 
-    noDevices: 'No device has reported yet',
+    noDevices: 'No device has reported yet.',
     devForeground: 'foreground {v}',
     devLocked: 'locked',
     devUnlocked: 'screen on',
     devFullscreen: 'fullscreen',
-    devMedia: 'mic/camera in use',
+    devMedia: 'mic or camera in use',
     devNoDetail: 'no detail',
     devLastReport: 'last report {ago}',
 
-    noAgents: 'No agent registered yet',
+    noAgents: 'No agent registered yet.',
     agentLastSeen: 'last seen {ago}',
+
+    testing: 'Testing…',
+    testOk: 'Connection fine · gateway latency {ms}ms',
+    testFailed: 'Connection failed: {reason}',
+    testBadUrl: 'Gateway address is invalid; it should look like http://192.168.1.10:8787',
+    testAuthFailed: 'Credential rejected; check that the token matches the gateway AGW_TOKEN',
+    testUnreachable: 'Cannot reach the gateway; check the address and port',
+    testTimeout: 'Connection timed out',
 
     toastFocusStarted: 'Focus started for {n} min',
     toastCleared: 'Cleared',
     toastSubmitted: 'Submitted',
     toastCancelled: 'Cancelled',
-    toastNeedToken: 'Token required',
+    toastNeedToken: 'Credential required',
     toastTitleEmpty: 'Title cannot be empty',
     toastFailed: 'Action failed',
     lastSubmit: 'Last submit: {t}',
 
-    tokenPrompt: 'Enter AGW_TOKEN (the bearer token the server was started with):',
-    tokenInvalid: 'Token is invalid or expired',
+    tokenPrompt: 'Enter AGW_TOKEN (the bearer token the gateway was started with):',
+    tokenInvalid: 'Credential is invalid or expired',
 
-    noReasons: 'No reasons',
-    loading: 'Loading…',
+    noReasons: 'The gateway gave no reasons.',
     dash: '—',
     langToggle: '中文',
   },
@@ -257,8 +320,7 @@ function detectLang() {
 
 let currentLang = detectLang();
 
-// t() 取文案并做 {key} 插值。
-// 缺失 key 时返回 key 本身，方便在界面上直接发现漏翻。
+// t() 取文案并做 {key} 插值。缺失 key 时返回 key 本身，方便在界面上直接发现漏翻。
 function t(key, vars) {
   const dict = I18N[currentLang] || I18N.zh;
   let s = dict[key];

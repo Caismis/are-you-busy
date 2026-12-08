@@ -23,8 +23,11 @@ type Store struct {
 	file      Config // 磁盘上的配置（叠加默认值后）
 	fixed     Config // 启动时生效配置；只用于取 env/flag 固定字段的值
 	overrides Overrides
-	current   Config
-	subs      []chan Config
+	// envKeys / flagKeys 区分固定来源，供设置窗口显示「由环境变量 X 设置」。
+	envKeys  map[string]bool
+	flagKeys map[string]bool
+	current  Config
+	subs     []chan Config
 }
 
 // NewStore 构造 Store。
@@ -32,15 +35,32 @@ type Store struct {
 // file 是磁盘配置（LoadResult.File），effective 是合并后的生效配置，
 // overrides 标记被 env/flag 固定的键。
 func NewStore(path string, file, effective Config, overrides Overrides) *Store {
+	s := NewStoreWithSources(path, file, effective, overrides, Overrides{}, overrides)
+	return s
+}
+
+// NewStoreWithSources 是 NewStore 的完整版：分别给出被环境变量与被命令行固定的键，
+// 设置窗口据此显示「由环境变量 AGW_TOKEN 设置」或「由启动参数 -token 设置」。
+func NewStoreWithSources(path string, file, effective Config, overrides, envOnly, flagOverrides Overrides) *Store {
 	ov := make(Overrides, len(overrides))
 	for k, v := range overrides {
 		ov[k] = v
+	}
+	envKeys := make(map[string]bool, len(envOnly))
+	for k, v := range envOnly {
+		envKeys[k] = v
+	}
+	flagKeys := make(map[string]bool, len(flagOverrides))
+	for k, v := range flagOverrides {
+		flagKeys[k] = v
 	}
 	return &Store{
 		path:      path,
 		file:      file,
 		fixed:     effective,
 		overrides: ov,
+		envKeys:   envKeys,
+		flagKeys:  flagKeys,
 		current:   effective,
 	}
 }
@@ -66,6 +86,24 @@ func (s *Store) Path() string { return s.path }
 //
 // 返回的 map 在 Store 生命周期内只读；调用方不要修改。
 func (s *Store) Overrides() Overrides { return s.overrides }
+
+// Lock 说明某个字段是被环境变量、命令行，还是两者固定。
+type Lock struct {
+	Env  bool
+	Flag bool
+}
+
+// Locks 返回每个被固定字段的来源。
+//
+// 设置窗口据此显示「由环境变量 AGW_TOKEN 设置」这类只读说明，
+// 而不是一个改了也不生效的输入框。
+func (s *Store) Locks() map[string]Lock {
+	out := make(map[string]Lock, len(s.overrides))
+	for key := range s.overrides {
+		out[key] = Lock{Env: s.envKeys[key], Flag: s.flagKeys[key]}
+	}
+	return out
+}
 
 // Save 把设置窗口提交的配置写进配置文件，并原子地更新生效配置。
 //

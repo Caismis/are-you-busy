@@ -85,6 +85,10 @@ type Worker struct {
 	mu      sync.Mutex
 	seen    map[string]time.Time
 	unacked map[string]protocol.AckRequest
+
+	// 托盘菜单用：立即拉取的并发保护，以及提示 Server 是否还有排队的通知。
+	polling bool
+	backlog int
 }
 
 // NewWorker 构造 Worker。
@@ -213,6 +217,52 @@ func (w *Worker) HandleActivation(id string) {
 		return
 	}
 	w.logger.Debug("notification marked read", "id", id)
+}
+
+// PollNow 立即拉取一次待投递通知并弹窗，给托盘菜单的「投递待发通知」用。
+//
+// 与 Run 的轮询互斥（同一时刻只跑一次 Poll），避免同一条通知被并发处理；
+// 返回本轮新弹出的条数。server 返回的 nextPollAfterSeconds 不影响循环的常规节奏。
+func (w *Worker) PollNow(ctx context.Context) (int, error) {
+	w.mu.Lock()
+	if w.polling {
+		w.mu.Unlock()
+		return 0, nil
+	}
+	w.polling = true
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		w.polling = false
+		w.mu.Unlock()
+	}()
+
+	shown, _, err := w.Poll(ctx)
+	return shown, err
+}
+
+// PendingHint 让托盘菜单显示「Server 还有 N 条待投递」。
+//
+// server 以 nextPollAfterSeconds 推迟投递时通知不在本轮响应里，
+// 这里只记录 server 是否提醒过还有后续，供菜单项文案使用。
+func (w *Worker) PendingHint(has bool) {
+	w.mu.Lock()
+	if has {
+		w.backlog++
+	} else {
+		w.backlog = 0
+	}
+	w.mu.Unlock()
+}
+
+// Backlog 返回是否还有 Server 暂缓投递的通知（0 或 1，用于菜单文案）。
+func (w *Worker) Backlog() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.backlog > 0 {
+		return 1
+	}
+	return 0
 }
 
 // Close 释放平台 notifier。

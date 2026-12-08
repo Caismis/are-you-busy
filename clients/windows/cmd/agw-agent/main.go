@@ -23,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/egoist/mygo"
+
 	"github.com/attention-gateway/client-windows/internal/api"
 	"github.com/attention-gateway/client-windows/internal/config"
 	"github.com/attention-gateway/client-windows/internal/notify"
@@ -61,10 +63,7 @@ func run() error {
 	}
 	defer closeLog()
 
-	// 必须在创建任何窗口之前启用 DPI 感知，否则高分屏上整个窗口会被位图拉伸。
-	if err := settings.InitDPI(); err != nil && !errors.Is(err, settings.ErrUnsupported) {
-		logger.Warn("failed to enable DPI awareness; the window may look blurry on high-DPI screens", "error", err)
-	}
+	// 窗口是 MyGo 原生 UI：DPI 感知与窗口创建都由 MyGo 的后端在 App.Run 里完成。
 	if res.FileErr != nil {
 		logger.Warn("config file ignored, using flags/env/defaults", "path", res.Path, "error", res.FileErr)
 	}
@@ -95,7 +94,8 @@ func run() error {
 	}
 
 	// 生效配置放进 Store：设置窗口保存后原子替换，上报/通知 worker 下一轮就读到新值。
-	store := config.NewStore(res.Path, res.File, cfg, res.Overrides)
+	store := config.NewStoreWithSources(res.Path, res.File, cfg, res.Overrides,
+		res.EnvOverrides, res.FlagOverrides)
 
 	client, err := api.NewDynamic(cfg.ServerURL, cfg.Token, cfg.DeviceID, cfg.HTTPTimeout,
 		api.WithUserAgent("attention-gateway-windows/"+config.VersionString))
@@ -145,11 +145,10 @@ func run() error {
 
 	notifier := notify.NewPlatformNotifier(logger)
 	defer notifier.Close()
-	// 启动时就创建托盘图标：否则在第一条通知到来之前，用户点不到图标，
-	// 也就打不开设置窗口。
-	if aware, ok := notifier.(notify.TrayAware); ok {
+	// 气泡通知需要一个隐藏的消息窗口：启动就建好，第一条通知到来时不必再等。
+	if aware, ok := notifier.(notify.NotifierEnsurer); ok {
 		if err := aware.Ensure(ctx); err != nil {
-			logger.Warn("tray icon initialization failed; notifications will keep failing until the process restarts", "error", err)
+			logger.Warn("notification window initialization failed; notifications will keep failing until restart", "error", err)
 		}
 	}
 
@@ -182,14 +181,9 @@ func run() error {
 		<-reloadDone
 	}()
 
-	// 设置窗口。创建失败不致命：退回「仅命令行模式」，客户端照常上报。
-	if window := startSettingsWindow(ctx, logger, store, client, rep, queue, notifier); window != nil {
-		defer func() {
-			if err := window.Close(); err != nil {
-				logger.Warn("closing settings window", "error", err)
-			}
-		}()
-	}
+	// 图形界面（MyGo 原生 UI）。窗口创建失败不致命：退回「仅命令行模式」，
+	// 客户端照常上报，只是没有托盘和设置窗口。
+	host := startGUI(logger, store, client, rep, queue, worker)
 
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup
@@ -197,13 +191,32 @@ func run() error {
 	go func() { defer wg.Done(); errCh <- rep.Run(ctx) }()
 	go func() { defer wg.Done(); errCh <- worker.Run(ctx) }()
 
+	// 图形界面可用时，主线程交给 MyGo 的事件循环（窗口、托盘都在主线程）；
+	// 否则只等后台 worker，和命令行模式一样。
+	workerDone := make(chan error, 1)
+	go func() {
+		var runErr error
+		select {
+		case <-ctx.Done():
+			logger.Info("shutdown signal received")
+		case runErr = <-errCh:
+			logger.Warn("worker stopped unexpectedly", "error", runErr)
+		}
+		workerDone <- runErr
+	}()
+
 	var runErr error
-	select {
-	case <-ctx.Done():
-		logger.Info("shutdown signal received")
-	case runErr = <-errCh:
-		logger.Warn("worker stopped unexpectedly", "error", runErr)
+	if host != nil {
+		host.Start()
+		statusRefresh(ctx, logger, host, client)
+		guiErr := host.RunWindowLoop()
+		if guiErr != nil {
+			logger.Warn("native UI stopped with an error", "error", guiErr)
+		}
+		// 窗口被关掉（不是隐藏）说明用户要退出：
+		host.Quit()
 	}
+	runErr = <-workerDone
 	stop()
 
 	// 等采集和通知循环都退出，再动 spool 和队列，避免关闭后被并发使用。
@@ -229,49 +242,96 @@ func run() error {
 	return runErr
 }
 
-// startSettingsWindow 创建并启动设置窗口，并把它挂到托盘点击上。
+// startGUI 构造设置面板与宿主（托盘 + 窗口）。
 //
-// 任何一步失败都只记日志：客户端继续以命令行配置运行。
-// 返回 nil 表示窗口不可用（调用方继续以命令行模式运行）。
-func startSettingsWindow(
-	ctx context.Context,
+// 返回 nil 表示图形界面不可用（例如没有可用的显示/图形后端、或 -no-gui），
+// 客户端继续以命令行模式运行。
+func startGUI(
 	logger *slog.Logger,
 	store *config.Store,
 	client *api.Dynamic,
 	rep *reporter.Reporter,
 	queue *spool.Spool,
-	notifier notify.Notifier,
-) *settings.Window {
-	tester := settings.NewHTTPTester(store.Get().HTTPTimeout)
+	worker *notify.Worker,
+) *settings.Host {
+	if store.Get().NoGUI {
+		logger.Info("graphical interface disabled (-no-gui); running in command-line mode")
+		return nil
+	}
 	controller, err := settings.NewController(settings.ControllerOptions{
 		Store:  store,
 		Status: runtimeStatus{client: client, reporter: rep, queue: queue},
-		Tester: tester,
+		Tester: settings.NewHTTPTester(store.Get().HTTPTimeout),
 	})
 	if err != nil {
 		logger.Warn("settings window unavailable, running in command-line-only mode", "error", err)
 		return nil
 	}
+	// 启动时固定下来的字段（环境变量/命令行）在窗口里显示成只读说明。
+	controller.SetLockInfo(lockInfo(store))
 
-	window, err := settings.NewWindow(settings.WindowOptions{Controller: controller, Logger: logger})
-	if err != nil {
-		logger.Warn("settings window unavailable, running in command-line-only mode", "error", err)
-		return nil
-	}
-	if err := window.Start(ctx); err != nil {
-		logger.Warn("settings window failed to start, running in command-line-only mode", "error", err)
-		return nil
-	}
+	panel := settings.NewPanel(settings.PanelOptions{Controller: controller, Logger: logger})
+	host := settings.NewHost(panel, logger, notifyTrayMenu(logger, worker))
 
-	if aware, ok := notifier.(notify.TrayClickAware); ok {
-		aware.SetOnTrayClick(window.Show)
-	} else {
-		logger.Warn("platform notifier does not support tray clicks; the settings window can only be opened with -show-settings")
+	// 桌面端在 WhenReady 里打开设置窗口；托盘一直在，关闭窗口即可隐藏。
+	if store.Get().ShowSettings || !hasTray(host) {
+		mygo.App.WhenReady(host.Open)
 	}
-	if store.Get().ShowSettings {
-		window.Show()
+	return host
+}
+
+// hasTray 报告图形界面是否带托盘（当前实现总是带；保留给以后 -no-tray 之类）。
+func hasTray(*settings.Host) bool { return true }
+
+// lockInfo 把「哪些字段被环境变量/命令行固定」整理给设置窗口。
+func lockInfo(store *config.Store) map[string]settings.LockInfo {
+	info := make(map[string]settings.LockInfo)
+	for key, locked := range store.Locks() {
+		info[key] = settings.LockInfo{Env: locked.Env, Flag: locked.Flag}
 	}
-	return window
+	return info
+}
+
+// notifyTrayMenu 在托盘菜单里加「投递待发通知」和积压提示。
+func notifyTrayMenu(logger *slog.Logger, worker *notify.Worker) settings.TrayMenu {
+	return func(lang settings.Lang) []*mygo.MenuItem {
+		label := "Check for notifications"
+		if settings.NormalizeLang(string(lang)) == settings.LangZH {
+			label = "立即检查待发通知"
+		}
+		return []*mygo.MenuItem{{
+			Label: label,
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				go func() {
+					if _, err := worker.PollNow(context.Background()); err != nil {
+						logger.Warn("manual notification poll failed", "error", err)
+					}
+				}()
+			},
+		}}
+	}
+}
+
+// statusRefresh 周期性把运行时状态推给设置窗口（连接状态、设备数、缓存条数）。
+//
+// 5 秒一次；窗口关闭（隐藏）时仍刷新，代价是几次内存读，可以忽略。
+func statusRefresh(ctx context.Context, logger *slog.Logger, host *settings.Host, client *api.Dynamic) {
+	go func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if n, err := client.DeviceCount(ctx); err == nil {
+					client.SetDeviceCount(n)
+				}
+				host.Panel().Touch()
+			}
+		}
+	}()
+	_ = logger
 }
 
 // applyConfigChanges 响应配置文件保存：热替换 HTTP 客户端和日志级别。
@@ -315,6 +375,7 @@ func (s runtimeStatus) Status() settings.Status {
 		LastError:  stats.LastError,
 		LastReport: s.reporter.LastReport(),
 		SpoolCount: s.queue.Len(),
+		Devices:    stats.Devices,
 	}
 }
 

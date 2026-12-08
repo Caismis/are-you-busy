@@ -120,3 +120,30 @@ func TestProbeAndVersionFlags(t *testing.T) {
 		t.Errorf("flags not parsed: %+v", cfg)
 	}
 }
+
+func TestOverrideSourcesAreTracked(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv(EnvToken, "env-token")
+	res, err := LoadAll([]string{"-server=https://flag.example.com"}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if !res.EnvOverrides.Has(KeyToken) || res.FlagOverrides.Has(KeyToken) {
+		t.Errorf("token should be env-only: env=%v flag=%v", res.EnvOverrides, res.FlagOverrides)
+	}
+	if !res.FlagOverrides.Has(KeyServerURL) || res.EnvOverrides.Has(KeyServerURL) {
+		t.Errorf("server should be flag-only: env=%v flag=%v", res.EnvOverrides, res.FlagOverrides)
+	}
+
+	store := NewStoreWithSources(res.Path, res.File, res.Config, res.Overrides, res.EnvOverrides, res.FlagOverrides)
+	locks := store.Locks()
+	if l := locks[KeyToken]; !l.Env || l.Flag {
+		t.Errorf("token lock = %+v", l)
+	}
+	if l := locks[KeyServerURL]; l.Env || !l.Flag {
+		t.Errorf("server lock = %+v", l)
+	}
+	if _, ok := locks[KeyDeviceID]; ok {
+		t.Errorf("device id should not be locked: %v", locks)
+	}
+}

@@ -115,3 +115,35 @@ func TestDynamicConcurrentApply(t *testing.T) {
 	}
 	<-done
 }
+
+func TestDynamicDeviceCount(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/status" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer t" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"deviceCount":4,"pendingNotifications":0}`))
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := d.DeviceCount(context.Background())
+	if err != nil || n != 4 {
+		t.Fatalf("DeviceCount = %d, %v", n, err)
+	}
+	d.SetDeviceCount(n)
+	if got := d.Stats().Devices; got != 4 {
+		t.Errorf("stats devices = %d", got)
+	}
+	// 探测失败不能把「已连接」翻成「未连接」：Stats 只记录上报/拉取的通信。
+	if d.Stats().Connected() {
+		t.Error("probe should not count as a successful contact by itself")
+	}
+}

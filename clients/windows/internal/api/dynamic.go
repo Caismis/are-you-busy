@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -13,6 +16,8 @@ type Stats struct {
 	LastSuccess time.Time
 	LastErrorAt time.Time
 	LastError   string
+	// Devices 是网关上报过的设备数（来自 /api/v1/status，探测失败时保留上一次）。
+	Devices int
 }
 
 // Connected 表示最近一次通信是否成功。
@@ -69,6 +74,33 @@ func (d *Dynamic) Stats() Stats {
 // DeviceID 返回当前 client 的设备标识。
 func (d *Dynamic) DeviceID() string {
 	return d.current().DeviceID()
+}
+
+// DeviceCount 请求 /api/v1/status，返回网关上报过的设备数。
+//
+// 设置窗口状态条用它显示「N 台设备」；失败时保持上一次的值不动，
+// 状态条仍然以最近一次通信结果为准（不因这一次探测失败就翻成未连接）。
+func (d *Dynamic) DeviceCount(ctx context.Context) (int, error) {
+	c := d.current()
+	data, err := c.do(ctx, http.MethodGet, "/api/v1/status", nil, nil,
+		http.StatusOK)
+	if err != nil {
+		return 0, err
+	}
+	var body struct {
+		DeviceCount int `json:"deviceCount"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return 0, fmt.Errorf("api: decode status: %w", err)
+	}
+	return body.DeviceCount, nil
+}
+
+// SetDeviceCount 记录网关上报过的设备数（设置窗口的状态条用）。
+func (d *Dynamic) SetDeviceCount(n int) {
+	d.mu.Lock()
+	d.stats.Devices = n
+	d.mu.Unlock()
 }
 
 // PostSignal 上报一条原始信号。

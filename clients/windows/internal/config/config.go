@@ -92,6 +92,8 @@ type Config struct {
 	Version bool
 	// ShowSettings 启动时直接打开设置窗口（不持久化）。
 	ShowSettings bool
+	// NoGUI 不启动图形界面（托盘和设置窗口），仅按命令行/环境变量/配置文件运行。
+	NoGUI bool
 }
 
 // Default 返回默认配置。
@@ -119,12 +121,16 @@ func Default() Config {
 // File 是磁盘上的配置（叠加默认值），Config 是按优先级合并后的生效配置，
 // Overrides 记录哪些键被环境变量或命令行固定（设置窗口据此提示用户）。
 type LoadResult struct {
-	Config      Config
-	File        Config
-	Path        string
-	Overrides   Overrides
-	FileErr     error
-	FileMissing bool
+	Config    Config
+	File      Config
+	Path      string
+	Overrides Overrides
+	// EnvOverrides / FlagOverrides 把 Overrides 按来源拆开，设置窗口用来显示
+	// 「由环境变量 AGW_TOKEN 设置」或「由启动参数 -token 设置」。
+	EnvOverrides  Overrides
+	FlagOverrides Overrides
+	FileErr       error
+	FileMissing   bool
 }
 
 // Load 从配置文件、环境变量和命令行参数加载配置。
@@ -141,7 +147,8 @@ func Load(args []string, out io.Writer) (Config, error) {
 
 // LoadAll 与 Load 相同，但额外返回配置文件来源、覆盖项等元数据。
 func LoadAll(args []string, out io.Writer) (LoadResult, error) {
-	res := LoadResult{Config: Default(), File: Default(), Overrides: Overrides{}}
+	res := LoadResult{Config: Default(), File: Default(), Overrides: Overrides{},
+		EnvOverrides: Overrides{}, FlagOverrides: Overrides{}}
 
 	path, pathErr := Path()
 	res.Path = path
@@ -166,7 +173,7 @@ func LoadAll(args []string, out io.Writer) (LoadResult, error) {
 	// 先套文件值，再套环境变量，最后解析 flag；flag 的默认值就是当前合并结果，
 	// 因此三者天然满足 flag > env > file > default。
 	cfg := res.File
-	applyEnv(&cfg, res.Overrides)
+	applyEnv(&cfg, res.Overrides, res.EnvOverrides)
 
 	fs := flag.NewFlagSet("agw-agent", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -190,7 +197,8 @@ func LoadAll(args []string, out io.Writer) (LoadResult, error) {
 	fs.StringVar(&cfg.LogFile, "log-file", cfg.LogFile, "日志文件路径（默认写 stderr）")
 	fs.BoolVar(&cfg.Probe, "probe", false, "只采样一次并打印结果")
 	fs.BoolVar(&cfg.Version, "version", false, "打印版本后退出")
-	fs.BoolVar(&cfg.ShowSettings, "show-settings", false, "启动时打开设置窗口")
+	fs.BoolVar(&cfg.ShowSettings, "show-settings", false, "启动时打开设置窗口（停止托盘图标）")
+	fs.BoolVar(&cfg.NoGUI, "no-gui", false, "不启动图形界面（托盘和设置窗口），仅按命令行运行")
 
 	if err := fs.Parse(args); err != nil {
 		return LoadResult{}, err
@@ -201,6 +209,7 @@ func LoadAll(args []string, out io.Writer) (LoadResult, error) {
 	fs.Visit(func(f *flag.Flag) {
 		if key, ok := flagKeys[f.Name]; ok {
 			res.Overrides[key] = true
+			res.FlagOverrides[key] = true
 		}
 	})
 	normalize(&cfg)
@@ -217,6 +226,16 @@ type Overrides map[string]bool
 // Has 报告某个键是否被环境变量/命令固定。
 func (o Overrides) Has(key string) bool { return o[key] }
 
+// HasAny 报告列表中是否有任一键被环境变量/命令行固定（字段级判断用）。
+func (o Overrides) HasAny(keys ...string) bool {
+	for _, k := range keys {
+		if o[k] {
+			return true
+		}
+	}
+	return false
+}
+
 // NormalizeLanguage 把任意语言标识规范成 zh / en，未知值按中文处理。
 func NormalizeLanguage(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -227,22 +246,27 @@ func NormalizeLanguage(s string) string {
 	}
 }
 
-func applyEnv(cfg *Config, overrides Overrides) {
-	if v := os.Getenv(EnvServerURL); v != "" {
+func applyEnv(cfg *Config, overrides, envOnly Overrides) {
+	set := func(key, env string) bool {
+		v := os.Getenv(env)
+		if v == "" {
+			return false
+		}
+		overrides[key] = true
+		envOnly[key] = true
+		return true
+	}
+	if v := os.Getenv(EnvServerURL); v != "" && set(KeyServerURL, EnvServerURL) {
 		cfg.ServerURL = v
-		overrides[KeyServerURL] = true
 	}
-	if v := os.Getenv(EnvToken); v != "" {
+	if v := os.Getenv(EnvToken); v != "" && set(KeyToken, EnvToken) {
 		cfg.Token = v
-		overrides[KeyToken] = true
 	}
-	if v := os.Getenv(EnvDeviceID); v != "" {
+	if v := os.Getenv(EnvDeviceID); v != "" && set(KeyDeviceID, EnvDeviceID) {
 		cfg.DeviceID = v
-		overrides[KeyDeviceID] = true
 	}
-	if v := os.Getenv(EnvSpoolPath); v != "" {
+	if v := os.Getenv(EnvSpoolPath); v != "" && set(KeySpoolPath, EnvSpoolPath) {
 		cfg.SpoolPath = v
-		overrides[KeySpoolPath] = true
 	}
 }
 

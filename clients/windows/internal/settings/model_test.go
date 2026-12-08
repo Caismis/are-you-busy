@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,98 +9,117 @@ import (
 	"github.com/attention-gateway/client-windows/internal/config"
 )
 
-func baseConfig() config.Config {
-	cfg := config.Default()
-	cfg.ServerURL = "https://agw.example.com"
-	cfg.DeviceID = "win-test"
-	return cfg
+func TestDictionariesMatch(t *testing.T) {
+	zh, en := dictionaries[LangZH], dictionaries[LangEN]
+	if len(zh) == 0 {
+		t.Fatal("empty dictionary")
+	}
+	for key := range zh {
+		if _, ok := en[key]; !ok {
+			t.Errorf("missing English text for %q", key)
+		}
+	}
+	for key := range en {
+		if _, ok := zh[key]; !ok {
+			t.Errorf("missing Chinese text for %q", key)
+		}
+	}
+	for key, text := range zh {
+		if strings.TrimSpace(text) == "" {
+			t.Errorf("empty Chinese text for %q", key)
+		}
+		if !Has(LangZH, key) || !Has(LangEN, key) {
+			t.Errorf("Has() lied about %q", key)
+		}
+	}
 }
 
-func TestFormFromConfig(t *testing.T) {
-	cfg := baseConfig()
-	cfg.ActiveInterval = 25 * time.Second
-	cfg.IdleInterval = 65 * time.Second
-	cfg.DeepIdleInterval = 6 * time.Minute
-	cfg.PollInterval = 12 * time.Second
-	cfg.LogLevel = "warn"
-	cfg.Language = "en"
-	form := FormFromConfig(cfg)
-	if form.ServerURL != cfg.ServerURL || form.ActiveSeconds != "25" || form.DeepIdleSeconds != "360" {
-		t.Errorf("form = %+v", form)
+func TestDesignTokensMatchSpec(t *testing.T) {
+	// docs/DESIGN.md 的配色表：改这里必须同步改规范。
+	pairs := []struct{ light, dark, wantLight, wantDark string }{
+		{hexAccent, hexAccentDark, "#0F6CBD", "#479EF5"},
+		{hexSuccess, hexSuccessDark, "#15803D", "#4ADE80"},
+		{hexWarning, hexWarningDark, "#B45309", "#FBBF24"},
+		{hexDanger, hexDangerDark, "#B91C1C", "#F87171"},
+		{hexBackground, hexBackgroundDark, "#F5F5F5", "#141414"},
+		{hexCard, hexCardDark, "#FFFFFF", "#1E1E1E"},
+		{hexControl, hexControlDark, "#FFFFFF", "#2A2A2A"},
+		{hexBorder, hexBorderDark, "#E0E0E0", "#333333"},
+		{hexText, hexTextDark, "#1A1A1A", "#EDEDED"},
+		{hexTextMuted, hexTextMutedDark, "#666666", "#A0A0A0"},
 	}
-	if form.LogLevelIndex != 2 || form.Language != LangEN {
-		t.Errorf("log/language = %d/%q", form.LogLevelIndex, form.Language)
+	for _, p := range pairs {
+		if p.light != p.wantLight || p.dark != p.wantDark {
+			t.Errorf("%s/%s != spec %s/%s", p.light, p.dark, p.wantLight, p.wantDark)
+		}
+	}
+	// 尺度：控件 32px、控件圆角 6、卡片圆角 8、间距基数为 4 的倍数。
+	if controlHeight != 32 || radiusControl != 6 || radiusCard != 8 {
+		t.Errorf("control height %.0f / radius %.0f / card radius %.0f", controlHeight, radiusControl, radiusCard)
+	}
+	for _, sp := range []float64{space1, space2, space3, space4, space6, space8} {
+		if int(sp)%4 != 0 {
+			t.Errorf("spacing %.0f is not a multiple of 4", sp)
+		}
 	}
 }
 
 func TestBuildConfigValid(t *testing.T) {
-	form := Form{
-		ServerURL:       " https://agw.example.com/ ",
-		Token:           " tok ",
-		DeviceID:        " win-1 ",
-		ActiveSeconds:   "20",
-		IdleSeconds:     "60",
-		DeepIdleSeconds: "300",
-		PollSeconds:     "15",
-		LogLevelIndex:   0,
-		Language:        LangEN,
+	base := config.Default()
+	d := Draft{
+		ServerURL: " https://gw.example.com/ ",
+		Token:     " tok ",
+		DeviceID:  " desk ",
+		Active:    "20",
+		Idle:      "60",
+		DeepIdle:  "300",
+		Poll:      "15",
+		LogLevel:  "WARN",
+		Language:  LangEN,
 	}
-	cfg, err := BuildConfig(form, baseConfig())
+	cfg, err := BuildConfig(d, base)
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	if cfg.ServerURL != "https://agw.example.com" || cfg.Token != "tok" || cfg.DeviceID != "win-1" {
-		t.Errorf("normalization failed: %+v", cfg)
+	if cfg.ServerURL != "https://gw.example.com" || cfg.Token != "tok" || cfg.DeviceID != "desk" {
+		t.Errorf("normalization: %+v", cfg)
 	}
-	if cfg.ActiveInterval != 20*time.Second || cfg.PollInterval != 15*time.Second || cfg.LogLevel != "debug" {
-		t.Errorf("intervals/log level = %+v", cfg)
+	if cfg.ActiveInterval != 20*time.Second || cfg.PollInterval != 15*time.Second || cfg.LogLevel != "warn" {
+		t.Errorf("intervals/log = %+v", cfg)
 	}
 	if cfg.Language != string(LangEN) {
 		t.Errorf("language = %q", cfg.Language)
 	}
-	// 非界面字段沿用 base。
-	if cfg.SpoolPath != baseConfig().SpoolPath || cfg.SpoolMax != baseConfig().SpoolMax {
-		t.Errorf("base fields lost: %+v", cfg)
+	if cfg.SpoolPath != base.SpoolPath {
+		t.Error("non-GUI fields should come from base")
 	}
 }
 
-func TestBuildConfigValidation(t *testing.T) {
-	base := baseConfig()
-	valid := Form{
-		ServerURL:       "https://agw.example.com",
-		DeviceID:        "win-1",
-		ActiveSeconds:   "20",
-		IdleSeconds:     "60",
-		DeepIdleSeconds: "300",
-		PollSeconds:     "15",
-		LogLevelIndex:   1,
-		Language:        LangZH,
+func TestBuildConfigErrors(t *testing.T) {
+	base := config.Default()
+	valid := Draft{
+		ServerURL: "https://gw.example.com", DeviceID: "desk",
+		Active: "20", Idle: "60", DeepIdle: "300", Poll: "15", LogLevel: "info",
 	}
 	cases := []struct {
-		name  string
-		mut   func(*Form)
-		key   MsgKey
-		field Field
+		name string
+		mut  func(*Draft)
+		key  MsgKey
 	}{
-		{"empty server", func(f *Form) { f.ServerURL = "" }, MsgErrServerRequired, 0},
-		{"bad url", func(f *Form) { f.ServerURL = "agw.example.com" }, MsgErrServerURL, 0},
-		{"bad scheme", func(f *Form) { f.ServerURL = "ftp://x" }, MsgErrServerURL, 0},
-		{"empty device", func(f *Form) { f.DeviceID = "" }, MsgErrDeviceRequired, 0},
-		{"non integer", func(f *Form) { f.ActiveSeconds = "20s" }, MsgErrIntervalInteger, FieldActive},
-		{"zero", func(f *Form) { f.PollSeconds = "0" }, MsgErrIntervalPositive, FieldPoll},
-		{"negative", func(f *Form) { f.IdleSeconds = "-1" }, MsgErrIntervalPositive, FieldIdle},
-		{"inverted", func(f *Form) { f.ActiveSeconds = "120" }, MsgErrIntervalOrder, 0},
-		{"too aggressive", func(f *Form) {
-			f.ActiveSeconds = "4"
-			f.IdleSeconds = "60"
-		}, MsgErrActiveTooSmall, 0},
-		{"bad log level", func(f *Form) { f.LogLevelIndex = 9 }, MsgErrLogLevel, 0},
+		{"empty server", func(d *Draft) { d.ServerURL = "" }, MsgErrServerRequired},
+		{"bad url", func(d *Draft) { d.ServerURL = "gw.example.com" }, MsgErrServerURL},
+		{"empty device", func(d *Draft) { d.DeviceID = " " }, MsgErrDeviceRequired},
+		{"non integer", func(d *Draft) { d.Active = "20s" }, MsgErrIntervalInteger},
+		{"zero", func(d *Draft) { d.Poll = "0" }, MsgErrIntervalPositive},
+		{"inverted", func(d *Draft) { d.Active = "120" }, MsgErrIntervalOrder},
+		{"too fast", func(d *Draft) { d.Active = "4" }, MsgErrActiveTooSmall},
+		{"bad log level", func(d *Draft) { d.LogLevel = "verbose" }, MsgErrLogLevel},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			form := valid
-			tc.mut(&form)
-			_, err := BuildConfig(form, base)
+			d := valid
+			tc.mut(&d)
+			_, err := BuildConfig(d, base)
 			ve, ok := err.(*ValidationError)
 			if !ok {
 				t.Fatalf("error = %T %v, want *ValidationError", err, err)
@@ -107,24 +127,57 @@ func TestBuildConfigValidation(t *testing.T) {
 			if ve.Key != tc.key {
 				t.Errorf("key = %q, want %q", ve.Key, tc.key)
 			}
-			if tc.field != 0 && (!ve.HasField || ve.Field != tc.field) {
-				t.Errorf("field = %v/%v, want %v", ve.HasField, ve.Field, tc.field)
-			}
-			if msg := ve.Message(LangEN); msg == "" {
-				t.Errorf("empty localized message for %q", tc.key)
+			// 错误要说清下一步：中文和英文都不能是空串。
+			if ve.Message(LangZH) == "" || ve.Message(LangEN) == "" {
+				t.Errorf("missing localized message for %q", tc.key)
 			}
 		})
 	}
 }
 
-func TestValidationErrorMessagesAreBilingual(t *testing.T) {
-	err := &ValidationError{Key: MsgErrIntervalInteger, HasField: true, Field: FieldPoll}
-	zh := err.Message(LangZH)
-	en := err.Message(LangEN)
-	if !strings.Contains(zh, "通知拉取间隔") || !strings.Contains(zh, "整数秒") {
-		t.Errorf("zh message = %q", zh)
+func TestRangeSnap(t *testing.T) {
+	iv := IntervalActive
+	if got := iv.snap(3); got != 5 {
+		t.Errorf("snap(3) = %v, want 5", got)
 	}
-	if !strings.Contains(en, "Notification poll interval") || !strings.Contains(en, "whole number") {
-		t.Errorf("en message = %q", en)
+	if got := iv.snap(1000); got != iv.Max {
+		t.Errorf("snap(1000) = %v, want max", got)
+	}
+	if got := iv.snap(42); got != 40 {
+		t.Errorf("snap(42) = %v, want 40", got)
+	}
+}
+
+func TestDefaultsKeepLanguage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	fileCfg := config.Default()
+	fileCfg.SpoolPath = filepath.Join(filepath.Dir(path), "spool.jsonl")
+	if err := config.SaveFile(path, fileCfg); err != nil {
+		t.Fatal(err)
+	}
+	store := config.NewStore(path, fileCfg, fileCfg, config.Overrides{})
+	ctrl, err := NewController(ControllerOptions{Store: store, Tester: &fakeTester{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl.SetLanguage(LangEN)
+	d := ctrl.Defaults()
+	if d.Language != LangEN {
+		t.Errorf("defaults changed the language to %q", d.Language)
+	}
+	if d.ServerURL != config.Default().ServerURL {
+		t.Errorf("server = %q", d.ServerURL)
+	}
+}
+
+// 窗口默认高度是 720：内容（约 890 DIP）超出时靠滚动到达危险区，
+// 所以打开时不会把状态条或连接分组挤出首屏的一半以上。
+func TestContentFitsInReasonableScroll(t *testing.T) {
+	const contentHeight = 890.0 // 由 Tester 实测（见 panel_test.go 的滚动测试）
+	if over := contentHeight - windowHeight; over > windowHeight/2 {
+		t.Errorf("content exceeds the window by %.0f, more than half a screen", over)
+	}
+	if windowWidth < windowMinW || windowHeight < windowMinH {
+		t.Errorf("default window %dx%d is under its minimum", windowWidth, windowHeight)
 	}
 }

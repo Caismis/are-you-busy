@@ -10,18 +10,19 @@ import (
 // Lang 是设置窗口的界面语言。
 //
 // 字典做法与 server 端 WebUI 的 assets/i18n.js 一致：文案按 key 存在 map 里，
-// 切换语言只重渲染，不需要重启进程；当前语言随配置文件持久化。
+// 切换语言只让窗口重渲染，不需要重启进程；当前语言随配置文件持久化。
 type Lang string
 
+// 支持的语言。
 const (
 	LangZH Lang = "zh"
 	LangEN Lang = "en"
 )
 
-// Languages 是语言下拉框的顺序。
+// Languages 是语言切换控件里的顺序。
 var Languages = []Lang{LangZH, LangEN}
 
-// LanguageLabel 返回语言下拉框里显示的文本（用各自语言的自称，不翻译）。
+// LanguageLabel 返回语言按钮上的文本（用各自语言的自称，不翻译）。
 func LanguageLabel(l Lang) string {
 	if NormalizeLang(string(l)) == LangEN {
 		return "English"
@@ -46,171 +47,283 @@ type MsgKey string
 const (
 	MsgTitle MsgKey = "title"
 
-	MsgLabelServer   MsgKey = "label.server"
-	MsgLabelToken    MsgKey = "label.token"
-	MsgLabelDevice   MsgKey = "label.device"
-	MsgLabelActive   MsgKey = "label.active"
-	MsgLabelIdle     MsgKey = "label.idle"
-	MsgLabelDeepIdle MsgKey = "label.deepIdle"
-	MsgLabelPoll     MsgKey = "label.poll"
-	MsgLabelLogLevel MsgKey = "label.logLevel"
-	MsgLabelLanguage MsgKey = "label.language"
-
-	MsgButtonTest     MsgKey = "button.test"
-	MsgButtonSave     MsgKey = "button.save"
-	MsgButtonDefaults MsgKey = "button.defaults"
-	MsgButtonCancel   MsgKey = "button.cancel"
-
-	MsgNoteToken MsgKey = "note.token"
-	MsgNoteHint  MsgKey = "note.hint"
-
-	MsgTestRunning      MsgKey = "test.running"
-	MsgTestOK           MsgKey = "test.ok"
-	MsgTestHealthStatus MsgKey = "test.healthStatus"
-	MsgTestHealthError  MsgKey = "test.healthError"
-	MsgTestAuth         MsgKey = "test.auth"
-	MsgTestStatusStatus MsgKey = "test.statusStatus"
-	MsgTestStatusError  MsgKey = "test.statusError"
-	MsgTestBadInput     MsgKey = "test.badInput"
-
-	MsgSaveOK         MsgKey = "save.ok"
-	MsgSaveFailed     MsgKey = "save.failed"
-	MsgDefaultsFilled MsgKey = "defaults.filled"
-
+	// 状态条。
 	MsgStatusConnected    MsgKey = "status.connected"
 	MsgStatusDisconnected MsgKey = "status.disconnected"
 	MsgStatusWaiting      MsgKey = "status.waiting"
+	MsgStatusDetail       MsgKey = "status.detail"
+	MsgStatusDetailNoDev  MsgKey = "status.detailNoDevices"
+	MsgStatusDevices      MsgKey = "status.devices"
+	MsgStatusDevicesMany  MsgKey = "status.devicesMany"
 	MsgStatusLastReport   MsgKey = "status.lastReport"
-	MsgStatusSpool        MsgKey = "status.spool"
+	MsgStatusLastReportS  MsgKey = "status.lastReportSeconds"
+	MsgStatusLastReportM  MsgKey = "status.lastReportMinutes"
+	MsgStatusLastReportH  MsgKey = "status.lastReportHours"
 	MsgStatusNever        MsgKey = "status.never"
-	MsgStatusConfigPath   MsgKey = "status.configPath"
-	MsgStatusOverrides    MsgKey = "status.overrides"
+	MsgStatusSpool        MsgKey = "status.spool"
+	MsgStatusSpoolEmpty   MsgKey = "status.spoolEmpty"
+	MsgStatusConnecting   MsgKey = "status.connecting"
 
-	MsgErrServerRequired   MsgKey = "error.serverRequired"
-	MsgErrServerURL        MsgKey = "error.serverURL"
-	MsgErrDeviceRequired   MsgKey = "error.deviceRequired"
-	MsgErrIntervalInteger  MsgKey = "error.intervalInteger"
-	MsgErrIntervalPositive MsgKey = "error.intervalPositive"
-	MsgErrIntervalOrder    MsgKey = "error.intervalOrder"
-	MsgErrActiveTooSmall   MsgKey = "error.activeTooSmall"
-	MsgErrLogLevel         MsgKey = "error.logLevel"
-	MsgErrConfigInvalid    MsgKey = "error.configInvalid"
-	MsgErrSaveFile         MsgKey = "error.saveFile"
-	MsgErrReadForm         MsgKey = "error.readForm"
+	// 分组标题与说明。
+	MsgGroupConnection    MsgKey = "group.connection"
+	MsgGroupConnectionDsc MsgKey = "group.connectionDesc"
+	MsgGroupCadence       MsgKey = "group.cadence"
+	MsgGroupCadenceDsc    MsgKey = "group.cadenceDesc"
+	MsgGroupDanger        MsgKey = "group.danger"
+	MsgGroupDangerDsc     MsgKey = "group.dangerDesc"
+
+	// 连接：网关地址、访问凭证、设备标识。
+	MsgServer      MsgKey = "server.label"
+	MsgServerDesc  MsgKey = "server.desc"
+	MsgServerPh    MsgKey = "server.placeholder"
+	MsgToken       MsgKey = "token.label"
+	MsgTokenDesc   MsgKey = "token.desc"
+	MsgTokenPlain  MsgKey = "token.plain"
+	MsgTokenReveal MsgKey = "token.reveal"
+	MsgTokenHide   MsgKey = "token.hide"
+	MsgTokenLocked MsgKey = "token.lockedValue"
+	MsgDevice      MsgKey = "device.label"
+	MsgDeviceDesc  MsgKey = "device.desc"
+
+	// 采集节奏：三个间隔卡片 + 拉取间隔 + 日志级别。
+	MsgActive       MsgKey = "active.label"
+	MsgActiveDesc   MsgKey = "active.desc"
+	MsgIdle         MsgKey = "idle.label"
+	MsgIdleDesc     MsgKey = "idle.desc"
+	MsgDeepIdle     MsgKey = "deepIdle.label"
+	MsgDeepIdleDesc MsgKey = "deepIdle.desc"
+	MsgPoll         MsgKey = "poll.label"
+	MsgPollDesc     MsgKey = "poll.desc"
+	MsgPollReadout  MsgKey = "poll.readout"
+	MsgLogLevel     MsgKey = "logLevel.label"
+	MsgLogLevelDesc MsgKey = "logLevel.desc"
+	MsgUnitSeconds  MsgKey = "unit.seconds"
+	MsgUnitMinute   MsgKey = "unit.minute"
+
+	// 危险区。
+	MsgResetDefaults     MsgKey = "danger.reset"
+	MsgResetDefaultsDesc MsgKey = "danger.resetDesc"
+	MsgResetConfirm      MsgKey = "danger.resetConfirm"
+	MsgResetAction       MsgKey = "danger.resetAction"
+
+	// 固定字段。
+	MsgLockedByEnv  MsgKey = "locked.env"
+	MsgLockedByFlag MsgKey = "locked.flag"
+	MsgLockedByBoth MsgKey = "locked.both"
+
+	// 操作与结果。
+	MsgTest          MsgKey = "action.test"
+	MsgTestShort     MsgKey = "action.testShort"
+	MsgTesting       MsgKey = "action.testing"
+	MsgSave          MsgKey = "action.save"
+	MsgLanguage      MsgKey = "action.language"
+	MsgTestOK        MsgKey = "toast.testOK"
+	MsgTestOKStatus  MsgKey = "toast.testOKStatus"
+	MsgTestHealth    MsgKey = "toast.testHealth"
+	MsgTestHealthErr MsgKey = "toast.testHealthErr"
+	MsgTestAuth      MsgKey = "toast.testAuth"
+	MsgTestStatusErr MsgKey = "toast.testStatusErr"
+	MsgTestBadInput  MsgKey = "toast.testBadInput"
+	MsgSaveOK        MsgKey = "toast.saveOK"
+	MsgSaveFailed    MsgKey = "toast.saveFailed"
+	MsgResetDone     MsgKey = "toast.resetDone"
+	MsgReadFormErr   MsgKey = "toast.readForm"
+
+	// 校验错误：说清下一步。
+	MsgErrServerRequired   MsgKey = "err.serverRequired"
+	MsgErrServerURL        MsgKey = "err.serverURL"
+	MsgErrDeviceRequired   MsgKey = "err.deviceRequired"
+	MsgErrIntervalInteger  MsgKey = "err.intervalInteger"
+	MsgErrIntervalPositive MsgKey = "err.intervalPositive"
+	MsgErrIntervalOrder    MsgKey = "err.intervalOrder"
+	MsgErrActiveTooSmall   MsgKey = "err.activeTooSmall"
+	MsgErrLogLevel         MsgKey = "err.logLevel"
+	MsgErrConfigInvalid    MsgKey = "err.configInvalid"
+	MsgErrSaveFile         MsgKey = "err.saveFile"
 )
 
-// dictionaries 是全部文案。key 缺失时回退到中文，再缺失就显示 key 本身，
-// 方便开发阶段发现漏翻。
+// dictionaries 是全部文案。
+//
+// 两份字典的键集合必须完全一致（TestDictionariesMatch 检查）：
+// 漏翻时回退中文，避免窗口上出现空文本。
 var dictionaries = map[Lang]map[MsgKey]string{
 	LangZH: {
-		MsgTitle: "注意力网关 · 设置",
+		MsgTitle: "注意力网关设置",
 
-		MsgLabelServer:   "服务器地址",
-		MsgLabelToken:    "Token（Bearer）",
-		MsgLabelDevice:   "设备 ID",
-		MsgLabelActive:   "活动上报间隔（秒）",
-		MsgLabelIdle:     "空闲上报间隔（秒）",
-		MsgLabelDeepIdle: "深度空闲上报间隔（秒）",
-		MsgLabelPoll:     "通知拉取间隔（秒）",
-		MsgLabelLogLevel: "日志级别",
-		MsgLabelLanguage: "界面语言",
-
-		MsgButtonTest:     "测试连接",
-		MsgButtonSave:     "保存",
-		MsgButtonDefaults: "恢复默认",
-		MsgButtonCancel:   "取消",
-
-		MsgNoteToken: "Token 以明文保存在配置文件里（权限 0600），请确保此 Windows 账户本身可信。",
-		MsgNoteHint:  "保存后立即生效；命令行参数和环境变量优先。",
-
-		MsgTestRunning:      "正在测试连接…",
-		MsgTestOK:           "连接成功 · /healthz %d ms · /api/v1/status %d ms",
-		MsgTestHealthStatus: "连接失败：/healthz 返回 %d",
-		MsgTestHealthError:  "连接失败：%s",
-		MsgTestAuth:         "认证失败：/api/v1/status 返回 %d，请检查 Token",
-		MsgTestStatusStatus: "已连上 server，但 /api/v1/status 返回 %d",
-		MsgTestStatusError:  "已连上 server，但 /api/v1/status 请求失败：%s",
-		MsgTestBadInput:     "无法测试：%s",
-
-		MsgSaveOK:         "已保存，配置已热更新（无需重启）。",
-		MsgSaveFailed:     "保存失败：%s",
-		MsgDefaultsFilled: "已填入默认值；点击「保存」后生效。",
-
-		MsgStatusConnected:    "连接状态：已连接",
-		MsgStatusDisconnected: "连接状态：未连接（%s）",
-		MsgStatusWaiting:      "连接状态：等待首次通信…",
-		MsgStatusLastReport:   "最近上报：%s",
-		MsgStatusSpool:        "本地缓存：%d 条",
+		MsgStatusConnected:    "已连接",
+		MsgStatusDisconnected: "未连接",
+		MsgStatusWaiting:      "等待首次通信",
+		MsgStatusDetail:       "%s · 最近上报 %s",
+		MsgStatusDetailNoDev:  "尚未收到信号 · 最近上报 %s",
+		MsgStatusDevices:      "%d 台设备",
+		MsgStatusDevicesMany:  "%d 台设备",
+		MsgStatusLastReport:   "%s",
+		MsgStatusLastReportS:  "%s 秒前",
+		MsgStatusLastReportM:  "%s 分钟前",
+		MsgStatusLastReportH:  "%s 小时前",
 		MsgStatusNever:        "从未",
-		MsgStatusConfigPath:   "配置文件：%s",
-		MsgStatusOverrides:    "以下字段由环境变量/命令行固定，在此修改不会生效：%s",
+		MsgStatusSpool:        "本地缓存 %d 条",
+		MsgStatusSpoolEmpty:   "缓存为空",
+		MsgStatusConnecting:   "测试中…",
 
-		MsgErrServerRequired:   "服务器地址不能为空",
-		MsgErrServerURL:        "服务器地址必须是合法的 http:// 或 https:// URL",
-		MsgErrDeviceRequired:   "设备 ID 不能为空",
-		MsgErrIntervalInteger:  "%s 必须是整数秒",
+		MsgGroupConnection:    "连接",
+		MsgGroupConnectionDsc: "客户端把这些信号发到哪个网关，用什么凭证，以什么身份出现。",
+		MsgGroupCadence:       "采集节奏",
+		MsgGroupCadenceDsc:    "多久上报一次、多久拉一次通知。越慢越省电，但网关对你的状态判断越滞后。",
+		MsgGroupDanger:        "危险区",
+		MsgGroupDangerDsc:     "这里的操作会覆盖你当前的设置，且不能撤销。",
+
+		MsgServer:      "网关地址",
+		MsgServerDesc:  "客户端的信号发到这里。自建时通常是 http://127.0.0.1:8787。",
+		MsgServerPh:    "http://192.168.1.10:8787",
+		MsgToken:       "访问凭证",
+		MsgTokenDesc:   "网关用来识别你的 bearer token，在网关的配置里设置。",
+		MsgTokenPlain:  "凭证以明文保存在本机配置文件中，请确保这台电脑的账户可信。",
+		MsgTokenReveal: "显示凭证",
+		MsgTokenHide:   "隐藏凭证",
+		MsgTokenLocked: "（已设置）",
+		MsgDevice:      "设备标识",
+		MsgDeviceDesc:  "网关按这个名字区分你的多台电脑。换名字会被当成一台新设备。",
+
+		MsgActive:       "活动时",
+		MsgActiveDesc:   "你在用电脑时多久上报一次。放大到 5 秒以内会明显增加耗电。",
+		MsgIdle:         "空闲时",
+		MsgIdleDesc:     "一段时间没动键鼠后放慢上报，省电。",
+		MsgDeepIdle:     "离开后",
+		MsgDeepIdleDesc: "长时间没动静（比如下班、睡觉）时最慢的上报节奏。",
+		MsgPoll:         "通知拉取间隔",
+		MsgPollDesc:     "多久问一次网关有没有要投递的通知。越短越及时，也越费流量。",
+		MsgPollReadout:  "%s 秒",
+		MsgLogLevel:     "日志级别",
+		MsgLogLevelDesc: "排查问题时用 debug，平时用 info 就够。",
+		MsgUnitSeconds:  "秒",
+		MsgUnitMinute:   "分钟",
+
+		MsgResetDefaults:     "恢复默认设置",
+		MsgResetDefaultsDesc: "把上面所有设置换回出厂默认：网关地址变回本机 8787，三个上报间隔和拉取间隔也回到默认值。令牌和设备标识会保留。点按钮后再点「保存」才生效。",
+		MsgResetConfirm:      "确定恢复默认设置吗？点「保存」后生效。",
+		MsgResetAction:       "恢复默认",
+
+		MsgLockedByEnv:  "由环境变量 %s 设置",
+		MsgLockedByFlag: "由启动参数 %s 设置",
+		MsgLockedByBoth: "由环境变量 %s 和启动参数 %s 设置",
+
+		MsgTest:          "测试连接",
+		MsgTestShort:     "测试",
+		MsgTesting:       "测试中…",
+		MsgSave:          "保存",
+		MsgLanguage:      "界面语言",
+		MsgTestOK:        "连接成功 · 网关 %d ms · 状态 %d ms",
+		MsgTestOKStatus:  "连接成功，但状态接口返回 %d",
+		MsgTestHealth:    "连不上网关（HTTP %d），请检查地址",
+		MsgTestHealthErr: "连不上网关，请检查地址和网络",
+		MsgTestAuth:      "网关连上了，但凭证不被接受（HTTP %d）",
+		MsgTestStatusErr: "网关连上了，但状态接口没有响应",
+		MsgTestBadInput:  "网关地址无效，应形如 http://192.168.1.10:8787",
+		MsgSaveOK:        "已保存并生效，无需重启",
+		MsgSaveFailed:    "保存失败：%s",
+		MsgResetDone:     "已填入默认值，点保存后生效",
+		MsgReadFormErr:   "读取输入失败：%s",
+
+		MsgErrServerRequired:   "请填写网关地址",
+		MsgErrServerURL:        "网关地址无效，应形如 http://192.168.1.10:8787",
+		MsgErrDeviceRequired:   "请填写设备标识",
+		MsgErrIntervalInteger:  "%s 请填整数秒",
 		MsgErrIntervalPositive: "%s 必须大于 0",
-		MsgErrIntervalOrder:    "上报间隔必须满足 活动 ≤ 空闲 ≤ 深度空闲",
-		MsgErrActiveTooSmall:   "活动上报间隔不能小于 5 秒",
-		MsgErrLogLevel:         "日志级别无效",
-		MsgErrConfigInvalid:    "配置校验失败：%s",
+		MsgErrIntervalOrder:    "上报节奏要由快到慢：活动 ≤ 空闲 ≤ 离开后",
+		MsgErrActiveTooSmall:   "活动上报间隔不能小于 5 秒，否则太耗电",
+		MsgErrLogLevel:         "日志级别无效，请选 debug / info / warn / error",
+		MsgErrConfigInvalid:    "设置不完整：%s",
 		MsgErrSaveFile:         "写入配置文件失败：%s",
-		MsgErrReadForm:         "读取界面输入失败：%s",
 	},
 	LangEN: {
-		MsgTitle: "Attention Gateway · Settings",
+		MsgTitle: "Attention Gateway Settings",
 
-		MsgLabelServer:   "Server URL",
-		MsgLabelToken:    "Token (Bearer)",
-		MsgLabelDevice:   "Device ID",
-		MsgLabelActive:   "Active report interval (s)",
-		MsgLabelIdle:     "Idle report interval (s)",
-		MsgLabelDeepIdle: "Deep idle report interval (s)",
-		MsgLabelPoll:     "Notification poll interval (s)",
-		MsgLabelLogLevel: "Log level",
-		MsgLabelLanguage: "Language",
-
-		MsgButtonTest:     "Test connection",
-		MsgButtonSave:     "Save",
-		MsgButtonDefaults: "Restore defaults",
-		MsgButtonCancel:   "Cancel",
-
-		MsgNoteToken: "The token is stored in plain text in the config file (mode 0600). Make sure this Windows account itself is trusted.",
-		MsgNoteHint:  "Applies immediately after saving; CLI flags and environment variables take priority.",
-
-		MsgTestRunning:      "Testing connection…",
-		MsgTestOK:           "Connected · /healthz %d ms · /api/v1/status %d ms",
-		MsgTestHealthStatus: "Connection failed: /healthz returned %d",
-		MsgTestHealthError:  "Connection failed: %s",
-		MsgTestAuth:         "Authentication failed: /api/v1/status returned %d — check the token",
-		MsgTestStatusStatus: "Reached the server, but /api/v1/status returned %d",
-		MsgTestStatusError:  "Reached the server, but /api/v1/status failed: %s",
-		MsgTestBadInput:     "Cannot test: %s",
-
-		MsgSaveOK:         "Saved. Settings applied without restarting.",
-		MsgSaveFailed:     "Save failed: %s",
-		MsgDefaultsFilled: "Defaults filled in; click Save to apply.",
-
-		MsgStatusConnected:    "Connection: connected",
-		MsgStatusDisconnected: "Connection: disconnected (%s)",
-		MsgStatusWaiting:      "Connection: waiting for first contact…",
-		MsgStatusLastReport:   "Last report: %s",
-		MsgStatusSpool:        "Buffered locally: %d items",
+		MsgStatusConnected:    "Connected",
+		MsgStatusDisconnected: "Disconnected",
+		MsgStatusWaiting:      "Waiting for first contact",
+		MsgStatusDetail:       "%s · last report %s",
+		MsgStatusDetailNoDev:  "No signals yet · last report %s",
+		MsgStatusDevices:      "%d device",
+		MsgStatusDevicesMany:  "%d devices",
+		MsgStatusLastReport:   "%s",
+		MsgStatusLastReportS:  "%s s ago",
+		MsgStatusLastReportM:  "%s min ago",
+		MsgStatusLastReportH:  "%s h ago",
 		MsgStatusNever:        "never",
-		MsgStatusConfigPath:   "Config file: %s",
-		MsgStatusOverrides:    "These fields are fixed by environment variables/command line and cannot be changed here: %s",
+		MsgStatusSpool:        "%d queued locally",
+		MsgStatusSpoolEmpty:   "nothing queued",
+		MsgStatusConnecting:   "Testing…",
 
-		MsgErrServerRequired:   "Server URL is required",
-		MsgErrServerURL:        "Server URL must be a valid http:// or https:// URL",
-		MsgErrDeviceRequired:   "Device ID is required",
+		MsgGroupConnection:    "Connection",
+		MsgGroupConnectionDsc: "Where signals go, with which credential, and as which device.",
+		MsgGroupCadence:       "Cadence",
+		MsgGroupCadenceDsc:    "How often to report and to poll. Slower saves battery but makes the gateway lag behind you.",
+		MsgGroupDanger:        "Danger zone",
+		MsgGroupDangerDsc:     "These actions replace your current settings and cannot be undone.",
+
+		MsgServer:      "Gateway URL",
+		MsgServerDesc:  "Where this client sends signals. Self-hosted, it is usually http://127.0.0.1:8787.",
+		MsgServerPh:    "http://192.168.1.10:8787",
+		MsgToken:       "Access token",
+		MsgTokenDesc:   "The bearer token the gateway uses to recognise you, set in its config.",
+		MsgTokenPlain:  "The token is stored in plain text in this machine's config file. Make sure this Windows account is trusted.",
+		MsgTokenReveal: "Show token",
+		MsgTokenHide:   "Hide token",
+		MsgTokenLocked: "(set)",
+		MsgDevice:      "Device ID",
+		MsgDeviceDesc:  "The gateway tells your computers apart by this name. Renaming it appears as a new device.",
+
+		MsgActive:       "Active",
+		MsgActiveDesc:   "How often to report while you are using the computer. Below 5 s drains the battery.",
+		MsgIdle:         "Idle",
+		MsgIdleDesc:     "Slow down after a while without keyboard or mouse, to save power.",
+		MsgDeepIdle:     "Away",
+		MsgDeepIdleDesc: "The slowest pace after a long silence, like leaving the desk for the night.",
+		MsgPoll:         "Notification poll interval",
+		MsgPollDesc:     "How often to ask the gateway for notifications. Shorter is more timely, and uses more data.",
+		MsgPollReadout:  "%s s",
+		MsgLogLevel:     "Log level",
+		MsgLogLevelDesc: "Use debug while troubleshooting; info is enough day to day.",
+		MsgUnitSeconds:  "s",
+		MsgUnitMinute:   "min",
+
+		MsgResetDefaults:     "Restore defaults",
+		MsgResetDefaultsDesc: "Puts every setting above back to the factory value: the gateway URL returns to localhost 8787, and the report and poll intervals to their defaults. The token and device ID stay. Click Save afterwards to apply.",
+		MsgResetConfirm:      "Restore all defaults? They apply once you click Save.",
+		MsgResetAction:       "Restore defaults",
+
+		MsgLockedByEnv:  "Set by the %s environment variable",
+		MsgLockedByFlag: "Set by the %s command-line flag",
+		MsgLockedByBoth: "Set by the %s environment variable and the %s flag",
+
+		MsgTest:          "Test connection",
+		MsgTestShort:     "Test",
+		MsgTesting:       "Testing…",
+		MsgSave:          "Save",
+		MsgLanguage:      "Language",
+		MsgTestOK:        "Connected · gateway %d ms · status %d ms",
+		MsgTestOKStatus:  "Connected, but the status endpoint returned %d",
+		MsgTestHealth:    "Cannot reach the gateway (HTTP %d). Check the URL.",
+		MsgTestHealthErr: "Cannot reach the gateway. Check the URL and your network.",
+		MsgTestAuth:      "Reached the gateway, but it rejected the token (HTTP %d)",
+		MsgTestStatusErr: "Reached the gateway, but the status endpoint did not answer",
+		MsgTestBadInput:  "Invalid gateway URL. It should look like http://192.168.1.10:8787",
+		MsgSaveOK:        "Saved and applied, no restart needed",
+		MsgSaveFailed:    "Could not save: %s",
+		MsgResetDone:     "Defaults filled in; click Save to apply",
+		MsgReadFormErr:   "Could not read the form: %s",
+
+		MsgErrServerRequired:   "Enter the gateway URL",
+		MsgErrServerURL:        "Invalid gateway URL. It should look like http://192.168.1.10:8787",
+		MsgErrDeviceRequired:   "Enter a device ID",
 		MsgErrIntervalInteger:  "%s must be a whole number of seconds",
 		MsgErrIntervalPositive: "%s must be greater than 0",
-		MsgErrIntervalOrder:    "Intervals must satisfy active ≤ idle ≤ deep idle",
-		MsgErrActiveTooSmall:   "Active interval cannot be less than 5 seconds",
-		MsgErrLogLevel:         "Invalid log level",
-		MsgErrConfigInvalid:    "Configuration validation failed: %s",
-		MsgErrSaveFile:         "Failed to write the config file: %s",
-		MsgErrReadForm:         "Failed to read the form: %s",
+		MsgErrIntervalOrder:    "Intervals must go from fast to slow: active ≤ idle ≤ away",
+		MsgErrActiveTooSmall:   "The active interval cannot be under 5 seconds, it drains the battery",
+		MsgErrLogLevel:         "Invalid log level; choose debug / info / warn / error",
+		MsgErrConfigInvalid:    "Incomplete settings: %s",
+		MsgErrSaveFile:         "Could not write the config file: %s",
 	},
 }
 
@@ -227,6 +340,20 @@ func T(lang Lang, key MsgKey, args ...any) string {
 		return text
 	}
 	return fmt.Sprintf(text, args...)
+}
+
+// Has 报告当前语言是否有该 key 的翻译。
+func Has(lang Lang, key MsgKey) bool {
+	_, ok := dictionaries[NormalizeLang(string(lang))][key]
+	return ok
+}
+
+// NoPlural 让英文的设备数在 1 台时用单数。
+func deviceCountText(lang Lang, n int) string {
+	if NormalizeLang(string(lang)) == LangEN && n == 1 {
+		return T(lang, MsgStatusDevices, n)
+	}
+	return T(lang, MsgStatusDevicesMany, n)
 }
 
 // joinList 用中文顿号或英文逗号连接列表。

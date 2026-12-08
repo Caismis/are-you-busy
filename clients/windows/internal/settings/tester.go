@@ -34,23 +34,68 @@ func (r ConnResult) OK() bool {
 		r.StatusErr == nil && r.StatusStatus == http.StatusOK
 }
 
-// Message 把结果渲染成当前语言的单段文本。
-func (r ConnResult) Message(lang Lang) string {
+// Kind 是测试结果的分类，用来决定 toast 的强调色。
+type ResultKind int
+
+// 测试结果分类。
+const (
+	ResultOK          ResultKind = iota // 两步都通过
+	ResultAuthFailed                    // 网关活着，但凭证不被接受
+	ResultUnreachable                   // 连不上网关（地址/网络问题）
+	ResultPartial                       // 网关活着，但状态接口不正常
+	ResultBadInput                      // 地址本身不合法
+)
+
+// Kind 返回结果分类。
+func (r ConnResult) Kind() ResultKind {
 	switch {
 	case r.InputErr != nil:
-		return T(lang, MsgTestBadInput, r.InputErr.Error())
-	case r.HealthErr != nil:
-		return T(lang, MsgTestHealthError, r.HealthErr.Error())
-	case r.HealthStatus != http.StatusOK:
-		return T(lang, MsgTestHealthStatus, r.HealthStatus)
+		return ResultBadInput
+	case r.HealthErr != nil || r.HealthStatus != http.StatusOK:
+		return ResultUnreachable
 	case r.StatusErr != nil:
-		return T(lang, MsgTestStatusError, r.StatusErr.Error())
+		return ResultPartial
 	case r.StatusStatus == http.StatusUnauthorized || r.StatusStatus == http.StatusForbidden:
-		return T(lang, MsgTestAuth, r.StatusStatus)
+		return ResultAuthFailed
 	case r.StatusStatus != http.StatusOK:
-		return T(lang, MsgTestStatusStatus, r.StatusStatus)
+		return ResultPartial
+	default:
+		return ResultOK
+	}
+}
+
+// Message 把结果渲染成当前语言的单段文本（toast 正文）。
+//
+// 只报告下一步能做什么：连不上就说检查地址，凭证错就说换凭证。
+// 注意：healthz 失败后不再测 status，所以「地址错」不会被报成「凭证错」。
+func (r ConnResult) Message(lang Lang) string {
+	switch r.Kind() {
+	case ResultBadInput:
+		return T(lang, MsgTestBadInput)
+	case ResultUnreachable:
+		if r.HealthErr == nil && r.HealthStatus != 0 {
+			return T(lang, MsgTestHealth, r.HealthStatus)
+		}
+		return T(lang, MsgTestHealthErr)
+	case ResultAuthFailed:
+		return T(lang, MsgTestAuth, r.StatusStatus)
+	case ResultPartial:
+		if r.StatusErr != nil {
+			return T(lang, MsgTestStatusErr)
+		}
+		return T(lang, MsgTestOKStatus, r.StatusStatus)
 	default:
 		return T(lang, MsgTestOK, r.HealthLatency.Milliseconds(), r.StatusLatency.Milliseconds())
+	}
+}
+
+// ToastType 把结果映射成 toast 的类型（"error" 显示为危险色，空串为普通）。
+func (r ConnResult) ToastType() string {
+	switch r.Kind() {
+	case ResultOK, ResultPartial:
+		return ""
+	default:
+		return "error"
 	}
 }
 

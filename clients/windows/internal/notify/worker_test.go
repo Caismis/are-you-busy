@@ -438,3 +438,25 @@ func TestDynamicPollPeriodAndDevice(t *testing.T) {
 		t.Errorf("invalid dynamic period = %v, want fallback", got)
 	}
 }
+
+func TestPollNowAndBacklog(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{{notif("n1", "high")}}}
+	w, _, _, notifier := newTestWorker(t, Options{Source: src, Acker: &fakeAcker{}, Notifier: &fakeNotifier{}})
+
+	shown, err := w.PollNow(context.Background())
+	if err != nil || shown != 1 {
+		t.Fatalf("PollNow = %d, %v", shown, err)
+	}
+	if len(notifier.shown) != 1 || notifier.shown[0] != "n1" {
+		t.Errorf("shown = %v", notifier.shown)
+	}
+
+	w.PendingHint(true)
+	if w.Backlog() != 1 {
+		t.Errorf("Backlog = %d, want 1", w.Backlog())
+	}
+	w.PendingHint(false)
+	if w.Backlog() != 0 {
+		t.Errorf("Backlog = %d, want 0", w.Backlog())
+	}
+}

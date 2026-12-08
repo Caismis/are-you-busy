@@ -119,8 +119,8 @@ func typeInto(t *testing.T, tt *ui.Tester, label, value string) {
 
 // clickIn 先把目标滚动到可见再点击。
 //
-// 窗口默认高度下危险区在首屏之外，和真实用户一样需要滚动；内容放不下时，
-// 顶部状态条会随内容一起滚走，所以先点击「先滚回顶部、再滚到底部」的两步。
+// 窗口默认高度下危险区在首屏之外，和真实用户一样需要滚动；状态条固定在
+// 滚动区外，所以这里只在滚动区里先回顶部、再到底部寻找目标。
 func clickIn(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
 	center := ui.Point{X: windowWidth / 2, Y: windowHeight / 2}
@@ -220,6 +220,33 @@ func TestStatusBarContents(t *testing.T) {
 	tt.Advance(0)
 	if !tt.HasText(T(LangZH, MsgStatusSpoolEmpty)) {
 		t.Errorf("empty spool text missing: %q", tt.Texts())
+	}
+}
+
+func TestStatusBarStaysFixedWhileScrolled(t *testing.T) {
+	f := newFixture(t, config.Overrides{})
+	tt := f.render(t)
+
+	center := ui.Point{X: windowWidth / 2, Y: windowHeight / 2}
+	tt.Scroll(center, 0, 4000)
+	if err := tt.Click(T(LangZH, MsgSave)); err != nil {
+		t.Fatalf("fixed save button not clickable after scrolling: %v", err)
+	}
+}
+
+func TestStatusRefreshKeepsInputFocus(t *testing.T) {
+	f := newFixture(t, config.Overrides{})
+	tt := f.render(t)
+
+	label := T(LangZH, MsgServer)
+	typeInto(t, tt, label, "https://typing.example.com")
+	f.panel.Touch()
+	tt.Advance(0)
+	if !tt.Focused(label) {
+		t.Fatalf("status refresh moved focus away from %q", label)
+	}
+	if got := f.panel.Draft().ServerURL; got != "https://typing.example.com" {
+		t.Fatalf("status refresh lost typed value: %q", got)
 	}
 }
 

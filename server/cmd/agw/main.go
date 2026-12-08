@@ -32,6 +32,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/attention-gateway/server/internal/api"
 	"github.com/attention-gateway/server/internal/breakpoint"

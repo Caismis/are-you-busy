@@ -81,13 +81,14 @@ func (h *Host) Open() {
 	}
 
 	win = mygo.NewWindow(mygo.WindowOptions{
-		Title:           T(h.panel.Language(), MsgTitle),
-		Width:           windowWidth,
-		Height:          windowHeight,
-		MinWidth:        windowMinW,
-		MinHeight:       windowMinH,
-		Content:         ui.View(h.panel.View),
-		StateKey:        "settings",
+		Title:     T(h.panel.Language(), MsgTitle),
+		Width:     windowWidth,
+		Height:    windowHeight,
+		MinWidth:  windowMinW,
+		MinHeight: windowMinH,
+		Content:   ui.View(h.panel.View),
+		// 不用 StateKey 恢复位置：MyGo beta 在 Windows 上跨 DPI 恢复像素坐标，
+		// 会把窗口放到工作区外。设置窗口每次居中打开比记住位置更重要。
 		BackgroundColor: "light-dark(" + hexBackground + ", " + hexBackgroundDark + ")",
 	})
 	if win == nil {
@@ -128,9 +129,19 @@ func (h *Host) Hide() {
 // Quit 真正退出程序。
 func (h *Host) Quit() {
 	h.mu.Lock()
+	if h.quitting {
+		h.mu.Unlock()
+		return
+	}
 	h.quitting = true
 	win := h.window
+	tray := h.tray
 	h.mu.Unlock()
+	// MyGo 不会在 App.Quit 时自动删除通知区图标；不主动 Destroy 的话，
+	// Windows 会把它留成一个 hover 后才消失的 stale icon。
+	if tray != nil {
+		tray.Destroy()
+	}
 	if win != nil {
 		win.Destroy()
 	}

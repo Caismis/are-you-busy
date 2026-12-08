@@ -11,15 +11,13 @@ import (
 // 相对时间用它驱动，窗口能自己走，不需要外部定时器。
 type ticker struct {
 	sig *ui.Signal[time.Time]
-	// onTick 在每次推进后调用（面板用它刷新 live 快照）。
-	onTick func()
 }
 
 // newClock 构造一个每秒推进的时钟。
 //
 // 用 ui.Context.After 排定时器（测试里是 Tester 的虚拟时钟），因此测试里
 // 不需要 sleep：tt.Advance 就会推进它。
-func newClock(now func() time.Time, onTick func()) *ticker {
+func newClock(now func() time.Time) *ticker {
 	sig := ui.NewSignal(now())
 	var mu sync.Mutex
 	stopped := false
@@ -33,9 +31,6 @@ func newClock(now func() time.Time, onTick func()) *ticker {
 				return
 			}
 			sig.Set(now())
-			if onTick != nil {
-				onTick()
-			}
 			tick()
 		})
 	}
@@ -45,7 +40,7 @@ func newClock(now func() time.Time, onTick func()) *ticker {
 		stopped = true
 		mu.Unlock()
 	})
-	return &ticker{sig: sig, onTick: onTick}
+	return &ticker{sig: sig}
 }
 
 // Get 返回当前时间（绑定用）。

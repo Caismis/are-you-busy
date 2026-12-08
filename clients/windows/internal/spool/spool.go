@@ -189,6 +189,26 @@ func (s *Spool) Pending() []protocol.Signal {
 	return out
 }
 
+// truncateAndReopen 清空缓存文件并重新打开追加句柄。
+//
+// Windows 以 O_APPEND 打开的文件句柄没有 FILE_WRITE_DATA 权限，
+// 不能用它直接 Truncate；清空时必须先关闭，再用 O_TRUNC 单独打开一次。
+func (s *Spool) truncateAndReopen() error {
+	if s.file != nil {
+		_ = s.file.Close()
+		s.file = nil
+	}
+	f, truncErr := os.OpenFile(s.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if truncErr == nil {
+		truncErr = f.Close()
+	}
+	reopenErr := s.reopen()
+	if truncErr != nil {
+		return fmt.Errorf("spool: truncate: %w", truncErr)
+	}
+	return reopenErr
+}
+
 // Drop 删除最旧的 n 条信号。
 func (s *Spool) Drop(n int) error {
 	s.mu.Lock()
@@ -203,12 +223,7 @@ func (s *Spool) Drop(n int) error {
 		// 常见路径：在线时每轮 flush 后清空。直接截断文件，省一次临时文件重写。
 		s.items = nil
 		if s.file != nil {
-			if err := s.file.Truncate(0); err != nil {
-				return fmt.Errorf("spool: truncate: %w", err)
-			}
-			if _, err := s.file.Seek(0, 0); err != nil {
-				return fmt.Errorf("spool: seek: %w", err)
-			}
+			return s.truncateAndReopen()
 		}
 		return nil
 	}

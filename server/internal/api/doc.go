@@ -10,7 +10,7 @@
 //	GET  /api/v1/notifications/pending      拉取待投递通知（?deviceId=&limit=）
 //	POST /api/v1/notifications/{id}/ack     上报投递结果（state=delivered/read/dismissed/failed）
 //
-// # 内部端点（供 MCP 层 / 调试使用）
+// # 内部端点（供 WebUI / 调试使用）
 //
 //	POST   /api/v1/notifications             创建通知
 //	GET    /api/v1/notifications             查询通知列表

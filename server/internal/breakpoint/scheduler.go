@@ -84,6 +84,21 @@ func (s *Scheduler) Evaluate(ctx context.Context, now time.Time) (Snapshot, erro
 	return Snapshot{At: now, Status: status, Window: window, Observations: obs}, nil
 }
 
+// Preview 评估当前投递窗口与建议轮询间隔，但不领取通知。
+// 供 WebUI 这类观察者使用；只有真实设备才能调用 Pull 改变通知状态。
+func (s *Scheduler) Preview(ctx context.Context, now time.Time) (PullResult, error) {
+	now = now.UTC()
+	snap, err := s.Evaluate(ctx, now)
+	if err != nil {
+		return PullResult{}, err
+	}
+	return PullResult{
+		Status:        snap.Status,
+		Window:        snap.Window,
+		NextPollAfter: s.nextPoll(snap.Window, now),
+	}, nil
+}
+
 // Pull 用当前时间拉取该设备可投递的通知，并按状态机标记为 delivered。
 func (s *Scheduler) Pull(ctx context.Context, deviceID string, limit int) (PullResult, error) {
 	return s.PullAt(ctx, deviceID, limit, s.now())

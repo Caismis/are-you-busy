@@ -150,6 +150,22 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleBreakpoint 返回当前投递窗口，供 WebUI 观察；不会领取或改动通知。
+func (s *Server) handleBreakpoint(w http.ResponseWriter, r *http.Request) {
+	now := s.deps.Store.Now()
+	res, err := s.deps.Scheduler.Preview(r.Context(), now)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":               res.Status,
+		"window":               res.Window,
+		"nextPollAfterSeconds": int(res.NextPollAfter.Seconds()),
+		"serverTime":           now,
+	})
+}
+
 // handleDevices 列出已上报过信号的设备。
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	devices, err := s.deps.Store.ListDevices(r.Context())

@@ -278,6 +278,27 @@ func TestUpdateNotification(t *testing.T) {
 	}
 }
 
+func TestUpdateNotificationCanMoveScheduleAndExpiryTogether(t *testing.T) {
+	_, _, cs := newTestEnv(t, testConfig())
+	sent := decode[Notification](t, callTool(t, cs, "send_notification", map[string]any{
+		"title":        "reschedule me",
+		"deliverAfter": fixedNow.Add(time.Hour).Format(time.RFC3339),
+		"expiresAt":    fixedNow.Add(2 * time.Hour).Format(time.RFC3339),
+	}))
+
+	updated := decode[Notification](t, callTool(t, cs, "update_notification", map[string]any{
+		"id":           sent.ID,
+		"deliverAfter": fixedNow.Add(150 * time.Minute).Format(time.RFC3339),
+		"expiresAt":    fixedNow.Add(3 * time.Hour).Format(time.RFC3339),
+	}))
+	if updated.DeliverAfter == nil || !updated.DeliverAfter.Equal(fixedNow.Add(150*time.Minute)) {
+		t.Fatalf("deliverAfter = %v", updated.DeliverAfter)
+	}
+	if updated.ExpiresAt == nil || !updated.ExpiresAt.Equal(fixedNow.Add(3*time.Hour)) {
+		t.Fatalf("expiresAt = %v", updated.ExpiresAt)
+	}
+}
+
 func TestUpdateNotificationValidation(t *testing.T) {
 	_, backend, cs := newTestEnv(t, testConfig())
 	sent := decode[Notification](t, callTool(t, cs, "send_notification", map[string]any{

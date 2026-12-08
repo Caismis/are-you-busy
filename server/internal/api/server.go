@@ -69,6 +69,7 @@ func New(d Deps) (*Server, error) {
 
 	mux.Handle("POST /api/v1/signals", s.auth(s.handleSignals))
 	mux.Handle("GET /api/v1/status", s.auth(s.handleStatus))
+	mux.Handle("GET /api/v1/breakpoint", s.auth(s.handleBreakpoint))
 	mux.Handle("GET /api/v1/notifications/pending", s.auth(s.handlePending))
 	mux.Handle("POST /api/v1/notifications/{id}/ack", s.auth(s.handleAck))
 

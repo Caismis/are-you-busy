@@ -234,9 +234,13 @@ func (s *Server) updateNotification(ctx context.Context, _ *sdkmcp.CallToolReque
 	if in.DeliverAfter != nil {
 		deliverAfter = in.DeliverAfter
 	}
-	if in.DeliverAfter != nil && existing.ExpiresAt != nil && !existing.ExpiresAt.After(*in.DeliverAfter) {
-		return nil, Notification{}, fmt.Errorf("deliverAfter (%s) must be before the existing expiresAt (%s)",
-			in.DeliverAfter.Format(time.RFC3339), existing.ExpiresAt.Format(time.RFC3339))
+	effectiveExpiresAt := existing.ExpiresAt
+	if in.ExpiresAt != nil {
+		effectiveExpiresAt = in.ExpiresAt
+	}
+	if in.DeliverAfter != nil && effectiveExpiresAt != nil && !effectiveExpiresAt.After(*in.DeliverAfter) {
+		return nil, Notification{}, fmt.Errorf("deliverAfter (%s) must be before expiresAt (%s)",
+			in.DeliverAfter.Format(time.RFC3339), effectiveExpiresAt.Format(time.RFC3339))
 	}
 	if in.ExpiresAt != nil && deliverAfter != nil && !in.ExpiresAt.After(*deliverAfter) {
 		return nil, Notification{}, fmt.Errorf("expiresAt (%s) must be after deliverAfter (%s)",

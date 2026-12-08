@@ -83,8 +83,8 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (store.Notificatio
 		return store.Notification{}, fmt.Errorf("%w: expiresAt must be in the future", ErrInvalid)
 	}
 	deliverAfter := normalizeTimePtr(in.DeliverAfter)
-	if deliverAfter != nil && expires != nil && deliverAfter.After(*expires) {
-		return store.Notification{}, fmt.Errorf("%w: deliverAfter must be before expiresAt", ErrInvalid)
+	if deliverAfter != nil && expires != nil && !expires.After(*deliverAfter) {
+		return store.Notification{}, fmt.Errorf("%w: expiresAt must be after deliverAfter", ErrInvalid)
 	}
 	var metadata []byte
 	if len(in.Metadata) > 0 {
@@ -189,8 +189,8 @@ func (s *Service) validateUpdated(n *store.Notification) error {
 	if n.ExpiresAt != nil && !n.ExpiresAt.After(now) {
 		return fmt.Errorf("%w: expiresAt must be in the future", ErrInvalid)
 	}
-	if n.DeliverAfter != nil && n.ExpiresAt != nil && n.DeliverAfter.After(*n.ExpiresAt) {
-		return fmt.Errorf("%w: deliverAfter must be before expiresAt", ErrInvalid)
+	if n.DeliverAfter != nil && n.ExpiresAt != nil && !n.ExpiresAt.After(*n.DeliverAfter) {
+		return fmt.Errorf("%w: expiresAt must be after deliverAfter", ErrInvalid)
 	}
 	n.SourceAgent = strings.TrimSpace(n.SourceAgent)
 	n.TargetDevice = strings.TrimSpace(n.TargetDevice)

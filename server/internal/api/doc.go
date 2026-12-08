@@ -30,6 +30,7 @@
 //	POST   /api/v1/messages                  发送 Mailbox 消息
 //	GET    /api/v1/messages                  查询收件箱（?agentId=&unread=true）
 //	POST   /api/v1/messages/{id}/ack         标记消息已读
+//	GET    /api/v1/breakpoint                查询当前投递窗口（只读，不领取通知）
 //	GET    /api/v1/devices                   列出设备
 //
 // # 错误格式

@@ -280,6 +280,34 @@ func TestSignalValidation(t *testing.T) {
 	}
 }
 
+func TestBreakpointPreviewDoesNotClaimNotifications(t *testing.T) {
+	h := newAPIHarness(t)
+
+	code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+		"sourceAgent": "grok", "title": "不要偷跑", "priority": "normal",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, body)
+	}
+	id := obj(body, "notification")["id"].(string)
+
+	code, body = h.call(http.MethodGet, "/api/v1/breakpoint", nil)
+	if code != http.StatusOK {
+		t.Fatalf("breakpoint = %d %v", code, body)
+	}
+	if obj(body, "window") == nil || obj(body, "status") == nil {
+		t.Fatalf("breakpoint missing window/status: %v", body)
+	}
+
+	code, body = h.call(http.MethodGet, "/api/v1/notifications/"+id, nil)
+	if code != http.StatusOK {
+		t.Fatalf("get = %d %v", code, body)
+	}
+	if got := obj(body, "notification")["state"]; got != "queued" {
+		t.Errorf("state after preview = %v, want queued", got)
+	}
+}
+
 func TestPendingDeliversAtBreakpoint(t *testing.T) {
 	h := newAPIHarness(t)
 	h.recordSignals(map[string]any{
@@ -345,6 +373,10 @@ func TestPendingDeliversAtBreakpoint(t *testing.T) {
 	if code != http.StatusBadRequest {
 		t.Errorf("bad ack = %d %v", code, body)
 	}
+	code, body = h.call(http.MethodPost, "/api/v1/notifications/"+id+"/ack", map[string]any{})
+	if code != http.StatusBadRequest {
+		t.Errorf("missing ack state = %d %v, want 400", code, body)
+	}
 }
 
 func TestUrgentInterruptsFocus(t *testing.T) {
@@ -387,6 +419,16 @@ func TestNotificationLifecycle(t *testing.T) {
 	}
 	if got := obj(body, "notification")["title"]; got != "新标题" {
 		t.Errorf("title = %v", got)
+	}
+
+	// metadata 的线契约是 JSON 对象；数组/字符串不能落库。
+	code, body = h.call(http.MethodPatch, "/api/v1/notifications/"+id, []byte(`{"metadata":["not","an","object"]}`))
+	if code != http.StatusBadRequest {
+		t.Errorf("array metadata patch = %d %v, want 400", code, body)
+	}
+	code, body = h.call(http.MethodPatch, "/api/v1/notifications/"+id, map[string]any{"metadata": map[string]any{"revision": 2}})
+	if code != http.StatusOK {
+		t.Fatalf("object metadata patch = %d %v", code, body)
 	}
 
 	code, body = h.call(http.MethodGet, "/api/v1/notifications?state=queued&priority=high", nil)

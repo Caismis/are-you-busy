@@ -216,8 +216,10 @@ func run() error {
 		// 窗口被关掉（不是隐藏）说明用户要退出：
 		host.Quit()
 	}
-	runErr = <-workerDone
+	// Quit 只会让 MyGo 事件循环返回；后台 worker 还在等 ctx。
+	// 必须先取消 ctx，再收 workerDone，否则进程会在这里永久等待。
 	stop()
+	runErr = <-workerDone
 
 	// 等采集和通知循环都退出，再动 spool 和队列，避免关闭后被并发使用。
 	waitCh := make(chan struct{})
@@ -327,7 +329,11 @@ func statusRefresh(ctx context.Context, logger *slog.Logger, host *settings.Host
 				if n, err := client.DeviceCount(ctx); err == nil {
 					client.SetDeviceCount(n)
 				}
-				host.Panel().Touch()
+				// MyGo 的 reactive graph 不是线程安全的；状态刷新 goroutine
+				// 不能直接 Set 信号，必须投递到窗口线程。直接在后台 Touch
+				// 会和 UI 帧并发改 graph，真机上表现为间歇性 Context 栈 panic。
+				panel := host.Panel()
+				panel.Post(panel.Touch)
 			}
 		}
 	}()

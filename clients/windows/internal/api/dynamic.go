@@ -18,18 +18,15 @@ type Stats struct {
 	LastError   string
 	// Devices 是网关上报过的设备数（来自 /api/v1/status，探测失败时保留上一次）。
 	Devices int
+
+	connected bool
 }
 
 // Connected 表示最近一次通信是否成功。
 //
-// 一次成功就能盖过之前的失败（网络恢复后立即显示已连接）；
-// 还没有任何通信时返回 false，由界面显示「等待首次通信」。
-func (s Stats) Connected() bool {
-	if s.LastSuccess.IsZero() {
-		return false
-	}
-	return !s.LastErrorAt.After(s.LastSuccess)
-}
+// 不能用 LastSuccess/LastErrorAt 的先后判断：Windows 的系统时钟粒度较粗，
+// 同一次测试里两次通信可能拿到相同时间戳。record 在事件发生时直接记录结果。
+func (s Stats) Connected() bool { return s.connected }
 
 // Dynamic 是可在运行期热替换 server/token/device 的 HTTP 客户端。
 //
@@ -144,8 +141,10 @@ func (d *Dynamic) record(err error) {
 	if err == nil {
 		d.stats.LastSuccess = now
 		d.stats.LastError = ""
+		d.stats.connected = true
 		return
 	}
 	d.stats.LastErrorAt = now
 	d.stats.LastError = err.Error()
+	d.stats.connected = false
 }

@@ -36,13 +36,9 @@ import (
 // modPrimary 是保存的快捷键：Windows/Linux 上 Ctrl，macOS 上 Cmd。
 var modPrimary = ui.Cmd
 
-// Live 是窗口的重渲染触发点：视图里绑定的所有「当前值」（语言、连接状态、
-// 被固定的字段、相对时间的档位）都经由它渲染。
-//
-// 它的值是一个时间快照（秒级）。状态刷新每秒都会调用 Touch，但只有
-// 「最近上报 12 秒前」这类显示真的变了，快照才会变，整块重建也就只在
-// 需要时发生（DynamicOn 用 == 比较快照）。
-type Live = ui.Signal[string]
+// Live 是窗口的运行时事件信号：连接状态、缓存条数、测试状态变化时递增。
+// 状态条里的文本和颜色绑定它，因此状态刷新只更新状态条，不重建整个表单。
+type Live = ui.Signal[int]
 
 // Panel 是新版设置窗口。
 type Panel struct {
@@ -50,6 +46,9 @@ type Panel struct {
 	logger *slog.Logger
 	now    func() time.Time
 	live   *Live
+	// structure 只承载需要重建表单结构的值（语言、启动时固定字段）。
+	// 运行状态变化不重建表单，避免定时刷新打断用户正在输入的焦点。
+	structure *ui.Signal[string]
 
 	// onClose 关闭窗口（回到托盘），由宿主（mygo 窗口）提供。
 	onClose func()
@@ -60,6 +59,7 @@ type Panel struct {
 	b          *binder
 	ctx        *ui.Context
 	lastResult *ConnResult
+	liveSeq    int
 }
 
 // setCtx 记录窗口的 Context（每次视图运行都会调用）。
@@ -104,14 +104,19 @@ func NewPanel(opts PanelOptions) *Panel {
 	if now == nil {
 		now = time.Now
 	}
-	return &Panel{
-		ctrl:    opts.Controller,
-		logger:  logger.With("component", "settings-panel"),
-		now:     now,
-		live:    ui.NewSignal(""),
-		onClose: opts.OnClose,
-		onSaved: opts.OnSaved,
+	p := &Panel{
+		ctrl:      opts.Controller,
+		logger:    logger.With("component", "settings-panel"),
+		now:       now,
+		live:      ui.NewSignal(0),
+		structure: ui.NewSignal(""),
+		onClose:   opts.OnClose,
+		onSaved:   opts.OnSaved,
 	}
+	// DynamicOn 的第一次比较基线必须是当前结构；否则第一次后台状态刷新
+	// 会把 "" 变成真实快照，无谓地重建表单并打断正在输入的焦点。
+	p.structure.Set(p.snapshot())
+	return p
 }
 
 // Live 返回窗口的事件信号。
@@ -119,24 +124,26 @@ func (p *Panel) Live() *Live { return p.live }
 
 // Touch 通知窗口「当前值可能变了」。
 //
-// 它把语言、固定字段、状态条结论与细节、缓存条数、时钟档位算成一个快照；
-// 快照没变（例如只是多了一次定时刷新）时界面不会重建。
-func (p *Panel) Touch() { p.live.Set(p.snapshot()) }
+// live 每次都递增，让状态条绑定刷新；structure 只有语言或固定字段说明
+// 变化时才变，DynamicOn 因此只在需要重排表单结构时重建。
+func (p *Panel) Touch() {
+	p.mu.Lock()
+	p.liveSeq++
+	seq := p.liveSeq
+	p.mu.Unlock()
+	p.live.Set(seq)
+	p.structure.Set(p.snapshot())
+}
 
-// snapshot 是界面所有「当前值」的可比较表示。
+// snapshot 是表单结构的可比较表示；运行状态不在里面。
 func (p *Panel) snapshot() string {
 	lang := p.lang()
-	st := p.ctrl.Status()
-	verdict, detail := StatusLine(lang, st, p.now())
 	var locks []string
 	for _, f := range []Field{FieldServer, FieldToken, FieldDevice, FieldActive, FieldIdle, FieldDeepIdle, FieldPoll, FieldLogLevel} {
 		locks = append(locks, p.ctrl.LockedBy(f, lang))
 	}
 	return strings.Join([]string{
 		string(lang),
-		verdict,
-		detail,
-		SpoolText(lang, st.SpoolCount),
 		strings.Join(locks, "|"),
 	}, "\x00")
 }
@@ -154,6 +161,9 @@ type binder struct {
 	showToken, testing              *ui.Signal[bool]
 	// time 让状态条跟着窗口时钟刷新（测试里是 Tester 的虚拟时钟）。
 	time *ticker
+	// scroll 持有滚动位置：语言切换触发结构重建时 ScrollView 本身也会重建，
+	// 但用户的滚动位置不能丢。
+	scroll *ui.ScrollState
 }
 
 // View 是窗口的视图函数：只运行一次，之后由信号驱动更新。
@@ -163,7 +173,7 @@ func (p *Panel) View() {
 	p.setCtx(ui.Current())
 	draft := p.ctrl.Draft()
 	b := &binder{
-		time:        newClock(p.now, p.Touch),
+		time:        newClock(p.now),
 		server:      ui.NewSignal(draft.ServerURL),
 		token:       ui.NewSignal(draft.Token),
 		device:      ui.NewSignal(draft.DeviceID),
@@ -179,6 +189,7 @@ func (p *Panel) View() {
 		langIdx:     ui.NewSignal(LanguageIndex(draft.Language)),
 		showToken:   ui.NewSignal(false),
 		testing:     ui.NewSignal(false),
+		scroll:      ui.NewScrollState(),
 	}
 	p.mu.Lock()
 	p.b = b
@@ -200,16 +211,19 @@ func (p *Panel) View() {
 	ui.Shortcut(modPrimary, ui.KeyS, func() { _ = p.Save() })
 	ui.Shortcut(0, ui.KeyEscape, func() { p.Close() })
 
-	ui.ScrollView().Style(stPage).Children(func() {
-		ui.Column().Style(s.Padding(space6), s.Gap(space4), s.Width(s.Fill)).Children(func() {
-			// Dynamic 跟着 live 信号重建：切换语言、连接状态变化、固定字段
-			// 刷新之后，所有文案与只读说明都重新渲染。
-			ui.DynamicOn(p.live.Get, func(string) {
-				p.live.Peek()
-				p.statusBar(b)
-				p.connectionCard(b)
-				p.cadenceCard(b)
-				p.dangerCard()
+	ui.Column().Style(stPage, s.Padding(space6), s.Gap(space4)).Children(func() {
+		// 只有结构信号驱动重建；运行状态走局部绑定。保持单个 Dynamic 重建区，
+		// 避开真机在高频重建时见到的 MyGo beta Context 栈 panic。
+		ui.DynamicOn(p.structure.Get, func(string) {
+			// 状态条固定在滚动区外：它承载连接结论与保存入口，
+			// 内容再高也不能随表单一起滚走。
+			p.statusBar(b)
+			ui.ScrollView().TrackScroll(b.scroll).Style(s.Grow(1), s.Width(s.Fill)).Children(func() {
+				ui.Column().Style(s.Gap(space4), s.Width(s.Fill)).Children(func() {
+					p.connectionCard(b)
+					p.cadenceCard(b)
+					p.dangerCard()
+				})
 			})
 		})
 	})
@@ -234,18 +248,21 @@ func bindInterval(text *ui.Signal[string], num *ui.Signal[float64]) {
 // statusBar 是常驻状态条：第一行结论 + 细节，第二行是操作。
 func (p *Panel) statusBar(b *binder) {
 	lang := p.lang()
-	st := p.ctrl.Status()
-	// 时钟每一秒变一次，「最近上报 12 秒前」这类相对时间跟着走。
-	verdict := statusVerdict(lang, st)
-	color := statusDotColor(st.Color())
 
 	ui.Column().Style(stCard, s.Gap(space2)).Children(func() {
 		// 第一行：● 结论 · 细节（状态色只用在圆点和结论文字上）。
 		ui.Row().Style(s.Gap(space2), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(stStatusDot(color))
-			ui.Text(verdict).Style(s.Of(stPlain, s.FontWeight(s.Semibold), s.TextColor(statusTextColor(st.Color()))))
-			// 文本标签按字符串绑定：live 触发的重建只在读数变化时才改文字，
-			// 每 5 秒的状态刷新不会造成无谓的重排。
+			ui.Box().Style(s.Dynamic(func() s.Attr {
+				p.live.Get()
+				return stStatusDot(statusDotColor(p.ctrl.Status().Color()))
+			}))
+			ui.Text(func() string {
+				p.live.Get()
+				return statusVerdict(p.lang(), p.ctrl.Status())
+			}).Style(s.Dynamic(func() s.Attr {
+				p.live.Get()
+				return s.Of(stPlain, s.FontWeight(s.Semibold), s.TextColor(statusTextColor(p.ctrl.Status().Color())))
+			}))
 			ui.Text(func() string {
 				// 依赖时钟 + live：相对时间每秒走，状态变化时立即更新。
 				p.live.Get()

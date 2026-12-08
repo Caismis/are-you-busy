@@ -11,6 +11,7 @@
     <string name="fg_text_waiting">正在启动…</string>
     <string name="fg_text_locked">已锁屏 · 降低频率省电</string>
     <string name="fg_text_screen_off">已熄屏 · 降低频率省电</string>
+    <string name="fg_text_unknown_app">前台应用未知</string>
     <string name="fg_text_active">正在使用 · %1$s</string>
     <string name="fg_action_stop">暂停</string>
 

@@ -19,6 +19,7 @@
     <string name="fg_text_waiting">Starting…</string>
     <string name="fg_text_locked">Screen locked · checking less often to save battery</string>
     <string name="fg_text_screen_off">Screen off · checking less often to save battery</string>
+    <string name="fg_text_unknown_app">Foreground app unknown</string>
     <string name="fg_text_active">In use · %1$s</string>
     <string name="fg_action_stop">Pause</string>
 

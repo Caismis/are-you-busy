@@ -143,8 +143,10 @@ internal fun Context.settingRow(
     description: String? = null,
     trailing: View? = null,
 ): LinearLayout = LinearLayout(this).apply {
-    orientation = LinearLayout.HORIZONTAL
-    gravity = Gravity.CENTER_VERTICAL
+    // 大字体下右侧控件可能占掉整行，把标题挤到不可读；改为上下堆叠，先保证文字完整。
+    val stackForLargeText = resources.configuration.fontScale > 1f
+    orientation = if (stackForLargeText) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    gravity = if (stackForLargeText) Gravity.START else Gravity.CENTER_VERTICAL
     minimumHeight = dimenPx(R.dimen.agw_touch_target)
     setPadding(0, dimenPx(R.dimen.agw_space_s), 0, dimenPx(R.dimen.agw_space_s))
 
@@ -153,12 +155,26 @@ internal fun Context.settingRow(
         addView(itemTitle(title))
         if (description != null) addView(itemDescription(description))
     }
-    addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    if (stackForLargeText) {
+        addView(labels, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ))
+    } else {
+        addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+    }
     if (trailing != null) {
         addView(trailing, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT,
-        ).apply { marginStart = dimenPx(R.dimen.agw_space_m) })
+        ).apply {
+            if (stackForLargeText) {
+                topMargin = dimenPx(R.dimen.agw_space_s)
+                gravity = Gravity.END
+            } else {
+                marginStart = dimenPx(R.dimen.agw_space_m)
+            }
+        })
     }
 }
 
@@ -216,11 +232,19 @@ internal fun Context.secondaryButton(
 internal fun Context.toggleSwitch(checked: Boolean, onChange: (Boolean) -> Unit): SwitchCompat =
     SwitchCompat(this).apply {
         isChecked = checked
-        // 轨道/滑块跟随主题强调色（深色模式下自动切到 #479EF5）
+        // 轨道/滑块跟随主题强调色；未选中时回退到中性色，不能看起来像已开启。
         runCatching {
-            setThumbTintList(android.content.res.ColorStateList.valueOf(themeColor(android.R.attr.colorControlActivated)))
-            setTrackTintList(android.content.res.ColorStateList.valueOf(color(R.color.agw_accent_subtle)))
+            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+            setThumbTintList(android.content.res.ColorStateList(
+                states,
+                intArrayOf(themeColor(android.R.attr.colorControlActivated), color(R.color.agw_text_secondary)),
+            ))
+            setTrackTintList(android.content.res.ColorStateList(
+                states,
+                intArrayOf(color(R.color.agw_accent_subtle), color(R.color.agw_stroke)),
+            ))
         }
+        minWidth = dimenPx(R.dimen.agw_touch_target)
         minHeight = dimenPx(R.dimen.agw_touch_target)
         setOnCheckedChangeListener { _, isChecked -> onChange(isChecked) }
     }

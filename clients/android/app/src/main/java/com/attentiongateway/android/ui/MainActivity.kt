@@ -97,16 +97,22 @@ class MainActivity : AppCompatActivity() {
 
     private var connectionTestInFlight = false
     private var tokenResetWarningShown = false
+    private var startCollectionAfterNotificationPermission = false
 
     /** 保存配置时用：只有地址变了才写盘，避免每次点「保存」都触发一次写。 */
     private var lastConnectionTestText: String? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val shouldStartCollection = startCollectionAfterNotificationPermission
+            startCollectionAfterNotificationPermission = false
             if (granted) {
-                // 授权后立刻打开采集，用户刚才就是为了这个点的
-                switchCollect.isChecked = true
-                SignalService.start(this)
+                if (shouldStartCollection) {
+                    switchCollect.isChecked = true
+                    SignalService.start(this)
+                }
+                // 服务已在跑时立刻重发前台通知；权限申请也可能来自保活设置行。
+                SignalService.refreshForegroundNow(this)
             }
             refreshKeepAlive()
         }
@@ -438,6 +444,7 @@ class MainActivity : AppCompatActivity() {
         val tone = if (snapshot.running) StatusTone.SUCCESS else StatusTone.NEUTRAL
         statusDotHost.removeAllViews()
         statusDotHost.addView(statusDot(tone))
+        statusDotHost.addView(tvStatusTitle)
         tvStatusTitle.text = getString(if (snapshot.running) R.string.status_collecting else R.string.status_stopped)
         tvStatusTitle.setTextColor(ContextCompat.getColor(this, tone.colorRes()))
 
@@ -541,6 +548,7 @@ class MainActivity : AppCompatActivity() {
         val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
+        startCollectionAfterNotificationPermission = needsPermission
         if (needsPermission) {
             // 通知权限不影响采集，但影响投递；先采集起来，同时把权限要了
             SignalService.start(this)
@@ -552,6 +560,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openNotificationSettings() {
+        startCollectionAfterNotificationPermission = false
         val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -572,6 +581,7 @@ class MainActivity : AppCompatActivity() {
             setText(container.settings.serverUrl)
             hint = getString(R.string.hint_server_url)
             setSingleLine(true)
+            minHeight = dimenPx(R.dimen.agw_touch_target)
             setTextColor(ContextCompat.getColor(context, R.color.agw_text))
             setHintTextColor(ContextCompat.getColor(context, R.color.agw_text_secondary))
             background = ContextCompat.getDrawable(context, R.drawable.agw_control_bg)
@@ -581,6 +591,7 @@ class MainActivity : AppCompatActivity() {
             setText(container.settings.token)
             hint = getString(R.string.hint_token)
             setSingleLine(true)
+            minHeight = dimenPx(R.dimen.agw_touch_target)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(ContextCompat.getColor(context, R.color.agw_text))
             setHintTextColor(ContextCompat.getColor(context, R.color.agw_text_secondary))

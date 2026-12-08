@@ -17,6 +17,10 @@ const (
 	maxBodyRunes  = 20000
 	maxMetadata   = 64 * 1024
 	maxAttempts   = 5
+
+	// 客户端拉取/展示/回执通常在同一次网络可达窗口内完成。两分钟已经覆盖
+	// 亮屏轮询周期和短暂抖动；更久还没有任何 ACK 就按「领取后丢失」重试。
+	deliveryConfirmationTimeout = 2 * time.Minute
 )
 
 // Service 是通知队列的服务入口。
@@ -240,7 +244,13 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 	switch target {
 	case StateDelivered:
 		if n.State == StateDelivered {
-			return n, nil
+			// Claim 已经提前把状态写成 delivered，所以重复 delivered ACK 也必须显式写入
+			// delivery_confirmed_at；否则后台恢复任务无法区分「客户端确认过」和「领取后死亡」。
+			// 这里用条件更新，避免与恢复任务并发时把已重新入队的状态覆盖回去。
+			if _, err := s.st.ConfirmDelivered(ctx, id, now); err != nil {
+				return store.Notification{}, err
+			}
+			return s.Get(ctx, id)
 		}
 		if !CanTransition(n.State, StateDelivered) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
@@ -248,6 +258,9 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		n.State = StateDelivered
 		if n.DeliveredAt == nil {
 			n.DeliveredAt = &now
+		}
+		if n.DeliveryConfirmedAt == nil {
+			n.DeliveryConfirmedAt = &now
 		}
 
 	case StateRead:
@@ -262,6 +275,9 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.DeliveredAt == nil {
 			n.DeliveredAt = &now
 		}
+		if n.DeliveryConfirmedAt == nil {
+			n.DeliveryConfirmedAt = &now
+		}
 
 	case StateDismissed:
 		if n.State == StateDismissed {
@@ -274,6 +290,9 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		n.DismissedAt = &now
 		if n.ReadAt == nil {
 			n.ReadAt = &now
+		}
+		if n.DeliveryConfirmedAt == nil {
+			n.DeliveryConfirmedAt = &now
 		}
 
 	case "failed":
@@ -292,6 +311,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		n.State = StateQueued
 		n.LastError = strings.TrimSpace(in.Error)
 		n.DeliveredAt = nil
+		n.DeliveryConfirmedAt = nil
 		n.ScheduledFor = nil
 		n.UpdatedAt = now
 		if err := s.st.UpdateNotification(ctx, n); err != nil {
@@ -348,6 +368,12 @@ func (s *Service) Schedule(ctx context.Context, ids []string, at time.Time) (int
 		changed++
 	}
 	return changed, nil
+}
+
+// RecoverUnconfirmedDeliveries 把「领取后超时没有任何 ACK」的通知重新入队。
+// 返回重新入队或转为 expired 的总条数。
+func (s *Service) RecoverUnconfirmedDeliveries(ctx context.Context, now time.Time) (int64, error) {
+	return s.st.RecoverUnconfirmedDeliveries(ctx, now, now.Add(-deliveryConfirmationTimeout), maxAttempts)
 }
 
 // ExpireDue 把已过期且未投递的通知标记为 expired，返回条数。

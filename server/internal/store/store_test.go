@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -48,6 +49,46 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 	if version != len(migrations) {
 		t.Fatalf("version after reopen = %d", version)
+	}
+}
+
+func TestMigrationV3AddsDeliveryConfirmationToExistingDB(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agw.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			db.Close()
+			t.Fatalf("apply fixture migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open v2 fixture with current migrations: %v", err)
+	}
+	defer st.Close()
+	var version int
+	if err := st.DB().QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != len(migrations) {
+		t.Fatalf("version = %d, want %d", version, len(migrations))
+	}
+	var column string
+	err = st.DB().QueryRow(`
+		SELECT name FROM pragma_table_info('notifications') WHERE name = 'delivery_confirmed_at'`).Scan(&column)
+	if err != nil || column != "delivery_confirmed_at" {
+		t.Fatalf("delivery_confirmed_at column = %q, %v", column, err)
 	}
 }
 
@@ -282,6 +323,7 @@ func TestNotificationCRUD(t *testing.T) {
 	}
 
 	got.State = NotificationRead
+	got.DeliveryConfirmedAt = ptrTime(baseTime.Add(30 * time.Second))
 	got.ReadAt = ptrTime(baseTime.Add(time.Minute))
 	got.UpdatedAt = baseTime.Add(time.Minute)
 	if err := st.UpdateNotification(ctx, *got); err != nil {
@@ -291,7 +333,7 @@ func TestNotificationCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.State != NotificationRead || again.ReadAt == nil {
+	if again.State != NotificationRead || again.ReadAt == nil || again.DeliveryConfirmedAt == nil {
 		t.Errorf("updated = %+v", again)
 	}
 

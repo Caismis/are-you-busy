@@ -37,43 +37,45 @@ const (
 
 // Notification 是一条待投递给用户的 Agent 通知。
 type Notification struct {
-	ID             string
-	SourceAgent    string
-	Title          string
-	Body           string
-	Priority       string
-	DeliveryPolicy string
-	Category       string // 可选：approval / task / alert / info，用于表达语义（MCP 层可不填）
-	State          string
-	TargetDevice   string // 空表示任意设备
-	DeliverAfter   *time.Time
-	ExpiresAt      *time.Time
-	ScheduledFor   *time.Time
-	DeliveredAt    *time.Time
-	ReadAt         *time.Time
-	DismissedAt    *time.Time
-	Attempts       int
-	LastError      string
-	Metadata       []byte
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                  string
+	SourceAgent         string
+	Title               string
+	Body                string
+	Priority            string
+	DeliveryPolicy      string
+	Category            string // 可选：approval / task / alert / info，用于表达语义（MCP 层可不填）
+	State               string
+	TargetDevice        string // 空表示任意设备
+	DeliverAfter        *time.Time
+	ExpiresAt           *time.Time
+	ScheduledFor        *time.Time
+	DeliveredAt         *time.Time
+	DeliveryConfirmedAt *time.Time
+	ReadAt              *time.Time
+	DismissedAt         *time.Time
+	Attempts            int
+	LastError           string
+	Metadata            []byte
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 const notificationColumns = `id, source_agent, title, body, priority, delivery_policy, category, state,
-	target_device, deliver_after, expires_at, scheduled_for, delivered_at, read_at, dismissed_at,
-	attempts, last_error, metadata, created_at, updated_at`
+	target_device, deliver_after, expires_at, scheduled_for, delivered_at, delivery_confirmed_at,
+	read_at, dismissed_at, attempts, last_error, metadata, created_at, updated_at`
 
 func scanNotification(sc interface{ Scan(...any) error }) (Notification, error) {
 	var (
 		n                                     Notification
 		deliverAfter, expiresAt, scheduledFor sql.NullString
-		deliveredAt, readAt, dismissedAt      sql.NullString
+		deliveredAt, deliveryConfirmedAt      sql.NullString
+		readAt, dismissedAt                   sql.NullString
 		metadata                              jsonText
 		createdAt, updatedAt                  string
 	)
 	err := sc.Scan(&n.ID, &n.SourceAgent, &n.Title, &n.Body, &n.Priority, &n.DeliveryPolicy,
 		&n.Category, &n.State, &n.TargetDevice, &deliverAfter, &expiresAt, &scheduledFor,
-		&deliveredAt, &readAt, &dismissedAt, &n.Attempts, &n.LastError, &metadata,
+		&deliveredAt, &deliveryConfirmedAt, &readAt, &dismissedAt, &n.Attempts, &n.LastError, &metadata,
 		&createdAt, &updatedAt)
 	if err != nil {
 		return Notification{}, err
@@ -88,6 +90,9 @@ func scanNotification(sc interface{ Scan(...any) error }) (Notification, error) 
 		return Notification{}, err
 	}
 	if n.DeliveredAt, err = scanTimePtr(deliveredAt); err != nil {
+		return Notification{}, err
+	}
+	if n.DeliveryConfirmedAt, err = scanTimePtr(deliveryConfirmedAt); err != nil {
 		return Notification{}, err
 	}
 	if n.ReadAt, err = scanTimePtr(readAt); err != nil {
@@ -127,11 +132,11 @@ func (s *Store) CreateNotification(ctx context.Context, n Notification) (Notific
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO notifications (`+notificationColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		n.ID, n.SourceAgent, n.Title, n.Body, n.Priority, n.DeliveryPolicy, n.Category, n.State,
 		n.TargetDevice, formatTimePtr(n.DeliverAfter), formatTimePtr(n.ExpiresAt),
-		formatTimePtr(n.ScheduledFor), formatTimePtr(n.DeliveredAt), formatTimePtr(n.ReadAt),
-		formatTimePtr(n.DismissedAt), n.Attempts, n.LastError, metadata,
+		formatTimePtr(n.ScheduledFor), formatTimePtr(n.DeliveredAt), formatTimePtr(n.DeliveryConfirmedAt),
+		formatTimePtr(n.ReadAt), formatTimePtr(n.DismissedAt), n.Attempts, n.LastError, metadata,
 		FormatTime(n.CreatedAt), FormatTime(n.UpdatedAt))
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -236,13 +241,13 @@ func (s *Store) UpdateNotification(ctx context.Context, n Notification) error {
 		UPDATE notifications SET
 		  source_agent = ?, title = ?, body = ?, priority = ?, delivery_policy = ?, category = ?,
 		  state = ?, target_device = ?, deliver_after = ?, expires_at = ?, scheduled_for = ?,
-		  delivered_at = ?, read_at = ?, dismissed_at = ?, attempts = ?, last_error = ?,
+		  delivered_at = ?, delivery_confirmed_at = ?, read_at = ?, dismissed_at = ?, attempts = ?, last_error = ?,
 		  metadata = ?, created_at = ?, updated_at = ?
 		WHERE id = ?`,
 		n.SourceAgent, n.Title, n.Body, n.Priority, n.DeliveryPolicy, n.Category, n.State,
 		n.TargetDevice, formatTimePtr(n.DeliverAfter), formatTimePtr(n.ExpiresAt),
-		formatTimePtr(n.ScheduledFor), formatTimePtr(n.DeliveredAt), formatTimePtr(n.ReadAt),
-		formatTimePtr(n.DismissedAt), n.Attempts, n.LastError, metadata,
+		formatTimePtr(n.ScheduledFor), formatTimePtr(n.DeliveredAt), formatTimePtr(n.DeliveryConfirmedAt),
+		formatTimePtr(n.ReadAt), formatTimePtr(n.DismissedAt), n.Attempts, n.LastError, metadata,
 		FormatTime(n.CreatedAt), FormatTime(n.UpdatedAt), n.ID)
 	if err != nil {
 		return fmt.Errorf("store: update notification: %w", err)
@@ -251,6 +256,19 @@ func (s *Store) UpdateNotification(ctx context.Context, n Notification) error {
 		return fmt.Errorf("%w: notification %q", ErrNotFound, n.ID)
 	}
 	return nil
+}
+
+// ConfirmDelivered 只记录 delivered 通知的客户端确认，不改写其它字段。
+// 返回 false 表示并发恢复任务已经把它重新入队/过期，调用方不应覆盖那个较新的状态。
+func (s *Store) ConfirmDelivered(ctx context.Context, id string, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE notifications SET delivery_confirmed_at = ?, updated_at = ?
+		WHERE id = ? AND state = 'delivered'`, FormatTime(now), FormatTime(now), id)
+	if err != nil {
+		return false, fmt.Errorf("store: confirm delivered notification %q: %w", id, err)
+	}
+	affected, _ := res.RowsAffected()
+	return affected > 0, nil
 }
 
 // DeleteNotification 物理删除一条通知（一般用取消状态代替）。
@@ -276,6 +294,73 @@ func (s *Store) ExpireNotifications(ctx context.Context, now time.Time) (int64, 
 	}
 	n, _ := res.RowsAffected()
 	return n, nil
+}
+
+// RecoverUnconfirmedDeliveries 把长时间停留在「已领取但没有任何 ACK」状态的通知重新入队。
+//
+// Claim 只写 delivered_at；客户端随后回 delivered/read/dismissed 时才写 delivery_confirmed_at。
+// 因此 delivered_at 超过 cutoff 仍没有确认，说明设备很可能在领取后、展示/回执前死亡。
+// 它返回处理条数；attempts 用尽的通知进入 expired。
+func (s *Store) RecoverUnconfirmedDeliveries(ctx context.Context, now, cutoff time.Time, maxAttempts int) (int64, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("store: begin recover unconfirmed deliveries: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+notificationColumns+` FROM notifications
+		WHERE state = 'delivered'
+		  AND delivered_at IS NOT NULL
+		  AND delivery_confirmed_at IS NULL
+		  AND delivered_at <= ?
+		ORDER BY created_at ASC LIMIT 200`, FormatTime(cutoff))
+	if err != nil {
+		return 0, fmt.Errorf("store: select unconfirmed deliveries: %w", err)
+	}
+	var candidates []Notification
+	for rows.Next() {
+		n, err := scanNotification(rows)
+		if err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("store: scan unconfirmed delivery: %w", err)
+		}
+		candidates = append(candidates, n)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, fmt.Errorf("store: iterate unconfirmed deliveries: %w", err)
+	}
+	rows.Close()
+
+	var changed int64
+	for _, n := range candidates {
+		state := NotificationQueued
+		var deliveredAt, scheduledFor any
+		if n.Attempts >= maxAttempts {
+			state = NotificationExpired
+			deliveredAt = formatTimePtr(n.DeliveredAt)
+			scheduledFor = formatTimePtr(n.ScheduledFor)
+		}
+		res, err := tx.ExecContext(ctx, `
+			UPDATE notifications SET state = ?, delivered_at = ?, delivery_confirmed_at = NULL,
+			  scheduled_for = ?, last_error = ?, updated_at = ?
+			WHERE id = ? AND state = 'delivered' AND delivery_confirmed_at IS NULL`,
+			state, deliveredAt, scheduledFor, "delivery confirmation timeout", FormatTime(now), n.ID)
+		if err != nil {
+			return changed, fmt.Errorf("store: recover unconfirmed delivery %q: %w", n.ID, err)
+		}
+		if affected, _ := res.RowsAffected(); affected > 0 {
+			changed += affected
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("store: commit recover unconfirmed deliveries: %w", err)
+	}
+	return changed, nil
 }
 
 // ClaimNotifications 原子地领取最多 limit 条可投递通知，并把它们标记为 delivered。

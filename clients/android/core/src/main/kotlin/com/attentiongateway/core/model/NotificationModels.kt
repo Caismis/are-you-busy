@@ -38,9 +38,9 @@ enum class NotificationPriority(val wire: String, val rank: Int) {
 /**
  * `GET /api/v1/notifications/pending?deviceId=` 返回的待投递通知。
  *
- * **不确定点**：ARCHITECTURE.md 只定义了 Notification 的数据模型，没定义 pending 接口的响应包装。
- * 客户端对 `[...]` / `{"notifications": [...]}` / `{"items": [...]}` / `{"data": [...]}` 四种形状都兼容，
- * 见 [com.attentiongateway.core.api.PendingNotificationsParser]。后端定稿后可以只留一种。
+ * server 当前用 `{"notifications": [...]}` 包装；客户端仍兼容早期/代理可能返回的
+ * `[...]` / `{"items": [...]}` / `{"data": [...]}` 等形状，
+ * 见 [com.attentiongateway.core.api.PendingNotificationsParser]。
  */
 @Serializable
 data class PendingNotification(

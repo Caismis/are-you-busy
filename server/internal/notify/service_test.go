@@ -158,10 +158,11 @@ func TestAckStateMachine(t *testing.T) {
 		t.Errorf("cancel dismissed err = %v, want ErrInvalidState", err)
 	}
 
-	// 未投递的通知不能直接 ack read。
+	// 领取超时重试后，上一轮真实用户 read 仍必须能落库；否则会丢掉用户已读事实。
 	q := submit(t, svc, SubmitInput{Title: "queued"})
-	if _, err := svc.Ack(ctx, q.ID, AckInput{State: StateRead}); !errors.Is(err, ErrInvalidState) {
-		t.Errorf("read queued err = %v, want ErrInvalidState", err)
+	readQueued, err := svc.Ack(ctx, q.ID, AckInput{State: StateRead})
+	if err != nil || readQueued.State != StateRead {
+		t.Errorf("read requeued notification = %+v %v, want accepted", readQueued, err)
 	}
 	if _, err := svc.Ack(ctx, q.ID, AckInput{State: "nonsense"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("bad ack err = %v, want ErrInvalid", err)
@@ -197,6 +198,151 @@ func TestFailedDeliveryRetriesThenExpires(t *testing.T) {
 				t.Fatalf("attempt %d: got %q, want expired", attempt, got.State)
 			}
 		}
+	}
+}
+
+func TestUnconfirmedDeliveryIsRequeuedAfterAckTimeout(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+
+	claimed, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	stored, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.DeliveredAt == nil || stored.DeliveryConfirmedAt != nil {
+		t.Fatalf("claim confirmation: delivered=%v confirmed=%v", stored.DeliveredAt, stored.DeliveryConfirmedAt)
+	}
+
+	changed, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 {
+		t.Fatalf("changed = %d, want 1", changed)
+	}
+	got, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateQueued || got.DeliveredAt != nil || got.LastError == "" {
+		t.Fatalf("recovered = %+v, want queued with timeout error", got)
+	}
+}
+
+func TestDeliveredAckPreventsUnconfirmedRecovery(t *testing.T) {
+	svc, _ := newTestService(t)
+	now := t0
+	svc.WithClock(func() time.Time { return now })
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(time.Second)
+	acked, err := svc.Ack(ctx, n.ID, AckInput{State: StateDelivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acked.DeliveredAt == nil || acked.DeliveryConfirmedAt == nil {
+		t.Fatalf("delivered ack did not confirm receipt: %+v", acked)
+	}
+	changed, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 0 {
+		t.Fatalf("changed = %d, want 0", changed)
+	}
+	got, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDelivered {
+		t.Fatalf("state = %q, want delivered", got.State)
+	}
+}
+
+func TestReadAckSurvivesRecoveryRequeue(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second))
+	if err != nil || changed != 1 {
+		t.Fatalf("recover = %d %v, want 1", changed, err)
+	}
+	got, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateRead || got.ReadAt == nil {
+		t.Fatalf("read after requeue = %+v, want read", got)
+	}
+}
+
+func TestLateDeliveredAckDoesNotOverwriteRecovery(t *testing.T) {
+	svc, st := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := st.ConfirmDelivered(ctx, n.ID, t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed {
+		t.Fatal("late delivered ack confirmed after recovery had requeued the notification")
+	}
+	got, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateQueued {
+		t.Fatalf("state = %q, want queued", got.State)
+	}
+}
+
+func TestUnconfirmedDeliveryExpiresAfterMaxAttempts(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+
+	for attempt := 1; attempt < maxAttempts; attempt++ {
+		if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Ack(ctx, n.ID, AckInput{State: "failed", Error: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed != 1 {
+		t.Fatalf("changed = %d, want 1", changed)
+	}
+	got, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateExpired {
+		t.Fatalf("state = %q, want expired", got.State)
 	}
 }
 

@@ -72,7 +72,7 @@ get_notification or list_notifications to track delivery.`,
 		Name:  "get_notification",
 		Title: "Get notification",
 		Description: `Fetch one notification by id, including its current state, priority, delivery policy, and
-timestamps (scheduledFor, deliveredAt, readAt, dismissedAt, expiresAt). Use
+timestamps (scheduledFor, deliveredAt, deliveryConfirmedAt, readAt, dismissedAt, expiresAt). Use
 list_notifications when you do not know the id.`,
 		InputSchema:  getNotificationInputSchema(),
 		OutputSchema: notificationOutputSchema(),

@@ -112,6 +112,7 @@ are-you-busy/
 | `deliverAfter` | 最早投递时间，可为 null |
 | `expiresAt` | 过期时间，过期不再投递 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
+| `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示仍处在确认租约内 |
 | `createdAt` / `updatedAt` | UTC |
 
 **优先级语义**（重要）：如果 Agent 正在等用户审批，延迟通知会阻塞它的后续工作，
@@ -128,6 +129,9 @@ are-you-busy/
 | `GET` | `/api/v1/status` | 查询当前融合状态（调试/客户端展示用） |
 | `GET` | `/api/v1/notifications/pending?deviceId=` | 拉取待投递通知 |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
+
+`pending` 领取会先原子写入 `delivered`/`attempts`，客户端展示后再 ACK 确认。若领取后两分钟没有任何 ACK，
+后台调度器会把它当作「领取后丢失」重新入队；attempts 用尽才进入 `expired`，避免崩溃或重启造成静默丢失。
 
 认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
 

@@ -81,6 +81,7 @@ var transitions = map[string]map[string]bool{
 	StateQueued: {
 		StateScheduled: true,
 		StateDelivered: true,
+		StateRead:      true, // 领取后被重试入队，但用户已读过上一轮展示
 		StateCancelled: true,
 		StateExpired:   true,
 		StateDismissed: true,
@@ -88,6 +89,7 @@ var transitions = map[string]map[string]bool{
 	StateScheduled: {
 		StateQueued:    true, // 窗口关闭，退回队列
 		StateDelivered: true,
+		StateRead:      true, // 同上：用户交互可能晚于重试入队到达
 		StateCancelled: true,
 		StateExpired:   true,
 		StateDismissed: true,

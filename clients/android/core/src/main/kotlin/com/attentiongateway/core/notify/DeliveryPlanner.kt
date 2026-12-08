@@ -91,7 +91,7 @@ data class ShowRequest(
  * 一轮拉取的处理结果。
  *
  * 拆成四类而不是直接「展示/丢弃」，是因为每一类要发给 server 的回执不一样：
- * 展示 → delivered；过期 → failed(expired)；已投递过 → 什么都不发（重复投递不是错误）。
+ * 展示 → delivered；过期 → failed(expired)；已投递过 → 不重弹，但仍要补 delivered ACK。
  */
 data class DeliveryPlan(
     val toShow: List<ShowRequest> = emptyList(),
@@ -117,7 +117,7 @@ object DeliveryPlanner {
     /**
      * @param nowMillis 当前时间
      * @param pending server 返回的待投递列表（可能乱序）
-     * @param alreadyDelivered 本地已展示过的通知 id（用于幂等，防重复弹）
+     * @param alreadyDelivered 本地已展示过的通知 id（用于幂等，防重复弹；调用方仍应补确认回执）
      * @param maxPerCycle 一次最多弹几条，避免恢复网络时一次糊用户一屏
      */
     fun plan(

@@ -8,7 +8,9 @@
 //	POST /api/v1/signals                    上报原始信号（单个对象或数组，支持批量）
 //	GET  /api/v1/status                     查询当前融合状态
 //	GET  /api/v1/notifications/pending      拉取待投递通知（?deviceId=&limit=）
-//	POST /api/v1/notifications/{id}/ack     上报投递结果（state=delivered/read/dismissed/failed）
+//	POST /api/v1/notifications/{id}/ack     上报投递结果（state=delivered/read/dismissed/failed，必填）
+//
+// pending 领取会先写 delivered/attempts；客户端 ACK 才写 delivery_confirmed_at。两分钟无 ACK 会重新入队。
 //
 // # 内部端点（供 WebUI / 调试使用）
 //

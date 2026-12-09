@@ -8,7 +8,8 @@
 // nextPollAfterSeconds 建议下次拉取间隔，客户端尊重这个值，避免空转。
 //
 // 重复保护：server 在 pending 时会原子领取并标记为 delivered，客户端再做一层
-// 短期去重（DedupeTTL），防止网络重试导致同一条通知弹两次。
+// 短期去重（DedupeTTL），防止网络重试导致同一条通知弹两次；重复下发不弹第二次，
+// 但仍要补 delivered ACK 来确认 server 的租约重试。
 package notify
 
 import (
@@ -159,7 +160,7 @@ func (w *Worker) Run(ctx context.Context) error {
 // Poll 执行一轮：重试失败 ack、拉取通知、弹窗、ack。
 // 返回本轮新弹出的条数，以及 server 建议的下次拉取间隔（可能为 0）。
 func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
-	w.retryUnacked(ctx)
+	retriedUnacked := w.retryUnacked(ctx)
 
 	res, err := w.source.PendingNotifications(ctx, w.currentDeviceID())
 	if err != nil {
@@ -178,6 +179,13 @@ func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 			continue
 		}
 		if w.isSeen(n.ID, now) {
+			// server 只有在等待确认租约时才会把同一条通知再次发给本进程。
+			// 不重复弹窗，但必须补 delivered ACK；否则升级/恢复后的重复领取会把
+			// 用户已经收到的通知重试到 expired。若原始 ACK 还在 unacked 队列里，
+			// 那次重试本身就会携带确认，不重复发。
+			if !retriedUnacked[n.ID] && !w.hasUnacked(n.ID) {
+				w.ack(ctx, n.ID, protocol.AckStateDelivered, "")
+			}
 			w.logger.Debug("skip already shown notification", "id", n.ID)
 			continue
 		}
@@ -284,8 +292,8 @@ func (w *Worker) ack(ctx context.Context, id, state, errMsg string) {
 	}
 }
 
-// retryUnacked 重试之前失败的 ack。
-func (w *Worker) retryUnacked(ctx context.Context) {
+// retryUnacked 重试之前失败的 ack，返回本轮尝试过哪些通知。
+func (w *Worker) retryUnacked(ctx context.Context) map[string]bool {
 	w.mu.Lock()
 	pending := make(map[string]protocol.AckRequest, len(w.unacked))
 	for id, req := range w.unacked {
@@ -293,10 +301,12 @@ func (w *Worker) retryUnacked(ctx context.Context) {
 	}
 	w.mu.Unlock()
 
+	attempted := make(map[string]bool, len(pending))
 	for id, req := range pending {
+		attempted[id] = true
 		if err := w.acker.AckNotification(ctx, id, req); err != nil {
 			if errors.Is(err, context.Canceled) {
-				return
+				return attempted
 			}
 			w.logger.Debug("ack retry failed", "id", id, "error", err)
 			continue
@@ -305,6 +315,14 @@ func (w *Worker) retryUnacked(ctx context.Context) {
 		delete(w.unacked, id)
 		w.mu.Unlock()
 	}
+	return attempted
+}
+
+func (w *Worker) hasUnacked(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, ok := w.unacked[id]
+	return ok
 }
 
 func (w *Worker) isSeen(id string, now time.Time) bool {

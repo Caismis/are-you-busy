@@ -64,6 +64,21 @@ func TestMigrationV3AddsDeliveryConfirmationToExistingDB(t *testing.T) {
 			t.Fatalf("apply fixture migration %d: %v", i+1, err)
 		}
 	}
+	_, err = db.Exec(`
+		INSERT INTO notifications (
+		  id, source_agent, title, body, priority, delivery_policy, category, state,
+		  target_device, deliver_after, expires_at, scheduled_for, delivered_at,
+		  read_at, dismissed_at, attempts, last_error, metadata, created_at, updated_at
+		) VALUES
+		  ('old-fifth', 'agent', 'fifth', '', 'normal', 'immediate', '', 'delivered', '', NULL, NULL, NULL, ?, NULL, NULL, 5, '', NULL, ?, ?),
+		  ('old-second', 'agent', 'second', '', 'normal', 'immediate', '', 'delivered', '', NULL, NULL, NULL, ?, NULL, NULL, 2, '', NULL, ?, ?)`,
+		FormatTime(baseTime), FormatTime(baseTime), FormatTime(baseTime),
+		FormatTime(baseTime), FormatTime(baseTime), FormatTime(baseTime),
+	)
+	if err != nil {
+		db.Close()
+		t.Fatalf("seed v2 delivered notifications: %v", err)
+	}
 	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
 		db.Close()
 		t.Fatal(err)
@@ -89,6 +104,23 @@ func TestMigrationV3AddsDeliveryConfirmationToExistingDB(t *testing.T) {
 		SELECT name FROM pragma_table_info('notifications') WHERE name = 'delivery_confirmed_at'`).Scan(&column)
 	if err != nil || column != "delivery_confirmed_at" {
 		t.Fatalf("delivery_confirmed_at column = %q, %v", column, err)
+	}
+	attempts := map[string]int{}
+	rows, err := st.DB().Query(`SELECT id, attempts FROM notifications WHERE id IN ('old-fifth', 'old-second')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			t.Fatal(err)
+		}
+		attempts[id] = n
+	}
+	if attempts["old-fifth"] != 4 || attempts["old-second"] != 2 {
+		t.Fatalf("legacy delivered attempts = %v, want fifth capped to 4 and second unchanged", attempts)
 	}
 }
 

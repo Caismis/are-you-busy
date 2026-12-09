@@ -390,20 +390,19 @@ func (s *Store) ClaimNotifications(
 	}
 	defer tx.Rollback()
 
-	const candidateLimit = 500
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+notificationColumns+` FROM notifications
 		WHERE claimable = 1
 		  AND (deliver_after IS NULL OR deliver_after <= ?)
 		  AND (expires_at IS NULL OR expires_at > ?)
 		  AND (target_device = '' OR target_device = ?)
-		ORDER BY priority_rank DESC, created_at ASC LIMIT ?`,
-		FormatTime(now), FormatTime(now), deviceID, candidateLimit)
+		ORDER BY priority_rank DESC, created_at ASC`,
+		FormatTime(now), FormatTime(now), deviceID)
 	if err != nil {
 		return nil, fmt.Errorf("store: select claimable notifications: %w", err)
 	}
-	// 只扫描到凑满本次 limit 为止。1000 条排队时，30 台设备逐个领取；
-	// 若先物化 500 个候选再过滤，每台设备都会为最多 20 条结果扫描/解码 500 行。
+	// 只扫描到凑满本次 limit 为止；不能在 SQL 层先固定截取候选数，否则前面被
+	// allow 扣留的通知会把后面已经可投递的通知饿死。rows 是流式读取，提前凑满会立即停扫。
 	selected := make([]Notification, 0, limit)
 	for rows.Next() {
 		n, err := scanNotification(rows)

@@ -447,6 +447,37 @@ func TestClaimNotifications(t *testing.T) {
 	}
 }
 
+func TestClaimNotificationsScansPastHeldCandidates(t *testing.T) {
+	ctx := context.Background()
+	st := openTestStore(t)
+
+	for i := 0; i < 500; i++ {
+		if _, err := st.CreateNotification(ctx, Notification{
+			SourceAgent: "a", Title: "held batch", Priority: PriorityHigh, DeliveryPolicy: PolicyBatch,
+			CreatedAt: baseTime.Add(time.Duration(i) * time.Millisecond),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eligible, err := st.CreateNotification(ctx, Notification{
+		SourceAgent: "a", Title: "eligible immediate", Priority: PriorityNormal, DeliveryPolicy: PolicyImmediate,
+		CreatedAt: baseTime.Add(time.Second),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claimed, err := st.ClaimNotifications(ctx, baseTime, "win-1", 1, func(n Notification) bool {
+		return n.DeliveryPolicy == PolicyImmediate
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 1 || claimed[0].ID != eligible.ID {
+		t.Fatalf("claimed = %+v, want eligible notification behind 500 held batches", claimed)
+	}
+}
+
 func TestAgentsAndMailbox(t *testing.T) {
 	ctx := context.Background()
 	st := openTestStore(t)

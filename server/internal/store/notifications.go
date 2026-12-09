@@ -20,6 +20,10 @@ const (
 	NotificationCancelled = "cancelled"
 )
 
+// DeliveryConfirmationTimeoutError 标记租约恢复造成的管理性重试/过期。
+// 它与设备明确上报的 failed 区分：后者表示通知没有成功展示。
+const DeliveryConfirmationTimeoutError = "delivery confirmation timeout"
+
 // 通知优先级。
 const (
 	PriorityUrgent = "urgent"
@@ -349,7 +353,7 @@ func (s *Store) RecoverUnconfirmedDeliveries(ctx context.Context, now, cutoff ti
 			UPDATE notifications SET state = ?, delivered_at = ?, delivery_confirmed_at = NULL,
 			  scheduled_for = ?, last_error = ?, updated_at = ?
 			WHERE id = ? AND state = 'delivered' AND delivery_confirmed_at IS NULL`,
-			state, deliveredAt, scheduledFor, "delivery confirmation timeout", FormatTime(now), n.ID)
+			state, deliveredAt, scheduledFor, DeliveryConfirmationTimeoutError, FormatTime(now), n.ID)
 		if err != nil {
 			return changed, fmt.Errorf("store: recover unconfirmed delivery %q: %w", n.ID, err)
 		}

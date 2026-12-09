@@ -460,6 +460,30 @@ func TestUserActionsAfterRecoveryExpiryAreRecorded(t *testing.T) {
 	}
 }
 
+func TestUserActionAfterExplicitFailureExpiryIsStillRejected(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "从未弹出"})
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Ack(ctx, n.ID, AckInput{State: "failed", Error: "notification permission denied"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != StateExpired {
+		t.Fatalf("state = %q, want expired", stored.State)
+	}
+	if _, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead}); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("read after explicit failure expiry err = %v, want ErrInvalidState", err)
+	}
+}
+
 func TestUserActionAfterNaturalExpiryIsStillRejected(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()

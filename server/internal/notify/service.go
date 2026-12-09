@@ -270,10 +270,10 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		return store.Notification{}, fmt.Errorf("%w: delivery confirmation is racing recovery", ErrInvalidState)
 	}
 
-	expiredAfterDelivery := n.State == StateExpired && n.DeliveredAt != nil
+	expiredAfterLeaseRecovery := n.State == StateExpired && n.DeliveredAt != nil && n.LastError == store.DeliveryConfirmationTimeoutError
 	switch target {
 	case StateDelivered:
-		if !expiredAfterDelivery && !CanTransition(n.State, StateDelivered) {
+		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateDelivered) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
 		}
 		// recovery 在 attempts 用尽后可能先把通知标成 expired；迟到的 delivered ACK
@@ -291,7 +291,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.State == StateRead {
 			return n, nil
 		}
-		if !expiredAfterDelivery && !CanTransition(n.State, StateRead) {
+		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateRead) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> read", ErrInvalidState, n.State)
 		}
 		n.State = StateRead
@@ -308,7 +308,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.State == StateDismissed {
 			return n, nil
 		}
-		if !expiredAfterDelivery && !CanTransition(n.State, StateDismissed) {
+		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateDismissed) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> dismissed", ErrInvalidState, n.State)
 		}
 		n.State = StateDismissed

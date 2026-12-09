@@ -132,8 +132,8 @@ are-you-busy/
 
 `pending` 领取会先原子写入 `delivered`/`attempts`，客户端展示后再 ACK 确认。若领取后两分钟没有任何 ACK，
 后台调度器会把它当作「领取后丢失」重新入队；attempts 用尽才进入 `expired`，避免崩溃或重启造成静默丢失。
-如果这条通知实际上已经展示过，迟到的 `delivered`/`read`/`dismissed` ACK 仍会凭非空 `deliveredAt`
-覆盖这个管理性 `expired`；从未投递就自然过期的通知不接受这些迟到 ACK。
+如果这条通知实际上已经展示过，迟到的 `delivered`/`read`/`dismissed` ACK 仍会覆盖确认租约造成的
+管理性 `expired`；设备明确 `failed` 或从未投递就自然过期的通知不接受这些迟到 ACK。
 
 认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
 

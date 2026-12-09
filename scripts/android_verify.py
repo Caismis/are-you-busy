@@ -1308,6 +1308,21 @@ class Runner:
         print(f"report={report}")
         return 1 if fails else 0
 
+
+    def disable_collection_preference(self) -> None:
+        """Best-effort cleanup for debuggable APKs: do not leave collection armed after verification."""
+        path = f"/data/data/{PKG}/shared_prefs/agw_settings.xml"
+        xml = self.shell(f"run-as {PKG} cat {path}", check=False)
+        if not xml.startswith("<?xml"):
+            return
+        true_tag = '<boolean name="collection_enabled" value="true" />'
+        false_tag = '<boolean name="collection_enabled" value="false" />'
+        if true_tag in xml:
+            xml = xml.replace(true_tag, false_tag, 1)
+        elif false_tag not in xml:
+            xml = xml.replace("</map>", f"    {false_tag}\n</map>")
+        self.write_app_file(path, xml)
+
     def cleanup(self) -> None:
         try:
             if self._network_disabled:
@@ -1315,11 +1330,10 @@ class Runner:
         except Exception:
             pass
         try:
-            self.shell(
-                f"am startservice -n {PKG}/com.attentiongateway.android.service.SignalService "
-                "-a com.attentiongateway.android.action.STOP >/dev/null 2>&1",
-                check=False,
-            )
+            # STOP 是服务内部 action；shell 在部分设备上不能启动 non-exported service。
+            # force-stop 不依赖该入口，并同时停掉前台服务/看门狗。
+            self.shell(f"am force-stop {PKG}", check=False)
+            self.disable_collection_preference()
         except Exception:
             pass
         try:

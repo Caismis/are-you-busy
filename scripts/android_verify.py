@@ -42,6 +42,22 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def parse_rfc3339(value: str) -> datetime:
+    # Go 的 time.Time JSON 是 RFC3339Nano，小数位会去掉末尾 0；Python 这里只接受
+    # 3/6 位小数。统一到微秒，不能因为 ".73963Z" 这种合法时间把设备误判成不存在。
+    match = re.fullmatch(
+        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})",
+        value,
+    )
+    if not match:
+        raise ValueError(f"invalid RFC3339 timestamp: {value!r}")
+    base, fraction, tz = match.groups()
+    micros = (fraction or "").ljust(6, "0")[:6]
+    if tz == "Z":
+        tz = "+00:00"
+    return datetime.fromisoformat(f"{base}.{micros}{tz}")
+
+
 def shell_quote(s: str) -> str:
     return shlex.quote(s)
 def detect_apk_package(apk: Path) -> str | None:
@@ -921,7 +937,22 @@ class Runner:
         # Production uses one fixed JobScheduler id for the direct watchdog job.
         return "42001"
 
+    def ensure_adb_root(self) -> None:
+        # adb root can briefly disconnect; tolerate the reconnect delay.
+        subprocess.run([self.adb, "-s", self.serial, "root"], text=True, capture_output=True, timeout=10)
+        subprocess.run([self.adb, "-s", self.serial, "wait-for-device"], text=True, capture_output=True, timeout=15)
+        time.sleep(2)
+        uid = self.shell("id -u", check=False).strip()
+        if uid != "0":
+            raise Failure(f"adb root is unavailable on this emulator image (id -u={uid!r})")
+
     def check_jobscheduler_watchdog(self) -> str:
+        if not self.is_emulator():
+            raise Failure("watchdog service manipulation requires adb root on the stock emulator")
+        # SignalService 是 exported=false，shell uid 不能 stop 它；Android 只允许
+        # root/system 访问未导出组件。这里 root 只改变测试设备的操作权限，
+        # 被验证的仍是生产 JobScheduler 执行路径。
+        self.ensure_adb_root()
         job_id = self.watchdog_job_id()
         state = self.shell(f"cmd jobscheduler get-job-state {PKG} {job_id}", check=False)
         if not re.search(r"pending|active|ready|waiting", state):
@@ -1032,7 +1063,7 @@ class Runner:
             if device.get("deviceId") == self.device_id:
                 raw = device.get("lastSeenAt", "")
                 try:
-                    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                    return parse_rfc3339(raw)
                 except ValueError:
                     break
         raise Failure(f"device {self.device_id} has no server-visible lastSeenAt")
@@ -1097,10 +1128,7 @@ class Runner:
     def check_process_death_restart(self) -> str:
         if not self.is_emulator():
             raise Failure("rooted process kill check is emulator-only")
-        # adb root can briefly disconnect; tolerate the reconnect delay.
-        subprocess.run([self.adb, "-s", self.serial, "root"], text=True, capture_output=True, timeout=10)
-        subprocess.run([self.adb, "-s", self.serial, "wait-for-device"], text=True, capture_output=True, timeout=15)
-        time.sleep(2)
+        self.ensure_adb_root()
         # Repeated harness runs would otherwise hit Android's exponential crashed-service
         # backoff and measure test history instead of the recovery path. This emulator-only
         # setting is restored in finally.
@@ -1343,7 +1371,7 @@ class Runner:
                 restore = True
                 if until_text:
                     try:
-                        until_dt = datetime.fromisoformat(str(until_text).replace("Z", "+00:00"))
+                        until_dt = parse_rfc3339(str(until_text))
                         restore = until_dt > datetime.now(timezone.utc)
                     except ValueError:
                         restore = False
@@ -1385,7 +1413,10 @@ class Runner:
         self.check("MY_PACKAGE_REPLACED reinstall restores collection", self.check_service_and_reinstall_restore)
         self.check("keep-alive row refreshes after system settings return", self.check_keepalive_ui_refresh)
         self.check("battery/usage/notification states are adb-observable", self.check_keepalive_permissions)
-        self.check("JobScheduler watchdog is scheduled", self.check_jobscheduler_watchdog)
+        if self.is_emulator():
+            self.check("JobScheduler watchdog is scheduled", self.check_jobscheduler_watchdog)
+        else:
+            self.skip("JobScheduler watchdog is scheduled", "stopping the non-exported service requires adb root; run this check on the stock emulator")
         self.check("boot receiver can be inspected with dumpsys", self.check_boot_receiver_enabled)
         if self.is_emulator():
             self.check("SIGKILLed process recovers through watchdog path", self.check_process_death_restart)

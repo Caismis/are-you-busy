@@ -84,7 +84,7 @@
 | 前台服务 + 常驻通知 | `collection starts foreground service and persistent notification` | 证明服务确实 foreground，不是只看本地开关 |
 | 电池优化豁免可观察 | `battery/usage/notification states are adb-observable` | 证明 stock Android 状态可查、应用能读 |
 | 使用情况访问返回后刷新 | `keep-alive row refreshes after system settings return` | 证明 `onResume` 状态刷新 |
-| JobScheduler 看门狗排程与执行 | `JobScheduler watchdog is scheduled` | 证明 15 分钟周期任务存在，并用 `cmd jobscheduler run -f` 走生产 job 验证它能拉起已停止的服务；不等待自然 15 分钟 |
+| JobScheduler 看门狗排程与执行 | `JobScheduler watchdog is scheduled` | 证明 15 分钟周期任务存在，并用 `cmd jobscheduler run -f` 走生产 job 验证它能拉起已停止的服务；不等待自然 15 分钟。因 SignalService 未导出，脚本在 emulator 上用 `adb root` 建立“服务停止但采集开关仍开”的前置状态 |
 | 覆盖安装恢复 | `MY_PACKAGE_REPLACED reinstall restores collection` | 证明 receiver 逻辑和广播链路在 stock 上可用 |
 | 进程被 SIGKILL 后恢复 | `SIGKILLed process recovers through watchdog path` | 脚本会临时关闭该包的 service-restart-backoff 避免重复测试造成假退避；先观察 START_STICKY，若系统不立即重建，强制执行已排程看门狗证明恢复链路。不证明 OEM 不冻结或 15 分钟一定准时 |
 | 真实 reboot 后恢复 | `phone reboot auto-recovery` | 证明 stock Android 的 `BOOT_COMPLETED` 链路和前台服务重建可用；不证明 OEM 白名单放行 |

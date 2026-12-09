@@ -72,7 +72,7 @@ export AGW_TOKEN=<网关访问凭证>
 | 关闭/重设锁屏密码导致 Keystore 失效 | 未自动化 | 需要真实锁屏凭据操作；预期不崩溃、可重填 |
 | 前台服务与常驻通知 | 已自动化 | `collection starts foreground service and persistent notification` |
 | 电池豁免、用量访问、通知状态 adb 可查 | 已自动化 | `battery/usage/notification states are adb-observable` |
-| JobScheduler 看门狗已排程且生产路径可执行 | 已自动化 | `JobScheduler watchdog is scheduled`；脚本用 `cmd jobscheduler run -f` 强制走同一 job，观察 `Last successful run`，并验证它能把已停止但采集开关仍为开的 SignalService 拉起；不等待自然 15 分钟 |
+| JobScheduler 看门狗已排程且生产路径可执行 | stock emulator 已自动化 | `JobScheduler watchdog is scheduled`；脚本用 `cmd jobscheduler run -f` 强制走同一 job，观察 `Last successful run`，并验证它能把已停止但采集开关仍为开的 SignalService 拉起；不等待自然 15 分钟。SignalService 是 `exported=false`，shell 不能停止它，所以该前置条件在 emulator 上用 `adb root` 建立；物理机该项 SKIP |
 | `MY_PACKAGE_REPLACED` 后恢复 | 已自动化 | `MY_PACKAGE_REPLACED reinstall restores collection` |
 | SIGKILL 后恢复链路 | 已自动化 | `SIGKILLed process recovers through watchdog path`；只在可 root 的模拟器运行。为避免反复验收触发 Android 崩溃退避造成假失败，脚本会临时关闭该包的 service-restart-backoff 并在结束后恢复；组合断言 = 看门狗已排程 + 需要时强制跑该 job 能拉起服务，不等待自然 15 分钟 |
 | 锁屏 15 分钟心跳继续 | stock emulator 已自动化 | 加 `--include-soak` 后执行 `15-minute locked-screen keep-alive soak`：脚本临时设置 PIN `0000`，确认 `asleep + deviceLocked=1`，15 分钟内持续观察前台服务并要求 server `lastSeenAt` 推进，最后清除 PIN。因墙钟成本默认 SKIP；物理机不自动改锁屏凭据 |

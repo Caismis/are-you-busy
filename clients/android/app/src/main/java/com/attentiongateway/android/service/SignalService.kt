@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
@@ -64,6 +66,40 @@ class SignalService : Service() {
         }
     }
 
+    private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
+
+    @Volatile
+    private var networkWasLost = false
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            // 注册回调时系统会立刻回调一次当前网络；那不是断网恢复，不能造成额外轮询。
+            // 只有服务运行期间真的见过 onLost（或服务启动时本来就没网）才把 onAvailable 当恢复。
+            if (!networkWasLost) return
+            networkWasLost = false
+
+            // 网络恢复是强事件提示：立刻补发队列里的 ACK/信号并拉一次通知。
+            // 这比 Windows 式 5 秒轮询省电，因为没有网络变化时不增加任何周期性请求。
+            scope.launch {
+                tickMutex.withLock {
+                    runCatching {
+                        val now = System.currentTimeMillis()
+                        val container = agwContainer
+                        container.outbox.use { it.retryNow(now) }
+                        flushOutbox()
+                        pollNotifications(ServiceState.current().screen?.active == true, now, force = true)
+                    }.onFailure { Log.w(TAG, "网络恢复后的补发失败", it) }
+                }
+            }
+        }
+
+        override fun onLost(network: Network) {
+            // Wi‑Fi/蜂窝切换时旧网络也可能先 lost。把这种切换当恢复处理成本极低，
+            // 而漏掉真实断网恢复会让 ACK/通知继续等完整个省电周期。
+            networkWasLost = true
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         isRunning = true
@@ -79,6 +115,9 @@ class SignalService : Service() {
             Log.e(TAG, "startForeground 失败", e)
         }
         registerScreenReceiver()
+        networkWasLost = connectivityManager.activeNetwork == null
+        runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
+            .onFailure { Log.w(TAG, "注册网络回调失败", it) }
         ServiceState.update { it.copy(running = true, serverUrl = container.settings.serverUrl, deviceId = container.settings.deviceId) }
         ensureLoop()
     }
@@ -106,6 +145,7 @@ class SignalService : Service() {
         loopJob?.cancel()
         loopJob = null
         runCatching { unregisterReceiver(screenReceiver) }
+        runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
         ServiceState.update { it.copy(running = false) }
         scope.cancel()
         super.onDestroy()
@@ -261,11 +301,11 @@ class SignalService : Service() {
 
     // ---------- 通知投递 ----------
 
-    private suspend fun pollNotifications(screenActive: Boolean, now: Long) {
+    private suspend fun pollNotifications(screenActive: Boolean, now: Long, force: Boolean = false) {
         val container = agwContainer
         val settings = container.settings
         val interval = if (screenActive) POLL_INTERVAL_ACTIVE_MILLIS else POLL_INTERVAL_IDLE_MILLIS
-        if (now - settings.lastNotificationPollAtMillis < interval) return
+        if (!force && now - settings.lastNotificationPollAtMillis < interval) return
         settings.lastNotificationPollAtMillis = now
 
         when (val result = container.api.fetchPendingNotifications(DeliveryPlanner.DEFAULT_MAX_PER_CYCLE)) {

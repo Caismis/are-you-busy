@@ -125,9 +125,9 @@ func (s *Server) handleSignals(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleStatus 返回融合后的用户状态。
+// handleStatus 返回融合后的用户状态。GET 是安全/只读操作，不能因为查询而写状态历史。
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	status, err := s.deps.Presence.Status(r.Context())
+	status, err := s.deps.Presence.StatusReadOnly(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -150,7 +150,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleBreakpoint 返回当前投递窗口，供 WebUI 观察；不会领取或改动通知。
+// handleBreakpoint 返回当前投递窗口，供 WebUI 观察；不会领取或改动通知，也不会写 presence 快照。
 func (s *Server) handleBreakpoint(w http.ResponseWriter, r *http.Request) {
 	now := s.deps.Store.Now()
 	res, err := s.deps.Scheduler.Preview(r.Context(), now)

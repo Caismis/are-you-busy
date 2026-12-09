@@ -119,7 +119,8 @@ func CanTransition(from, to string) bool {
 	return next[to]
 }
 
-// IsTerminal 报告状态是否终态。
+// IsTerminal 报告正常迁移里的终态。注意 Service.Ack 对「领取后才 expired」
+// 有一个有意例外：迟到的真实投递证据可以覆盖管理性 expired；这不影响 cancelled/dismissed。
 func IsTerminal(state string) bool {
 	switch state {
 	case StateDismissed, StateExpired, StateCancelled:

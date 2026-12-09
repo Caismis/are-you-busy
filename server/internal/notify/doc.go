@@ -19,11 +19,15 @@
 //	   │            │             └──► queued（投递失败或领取后无确认重试）
 //	   └────────────┴──► cancelled / expired / dismissed
 //
+// delivered 可以直接进入 dismissed，不要求先经过 read。`confirmed` 不是 lifecycle state：
+// 客户端是否确认收到由正交的 delivery_confirmed_at 表示；failed 也只是 ACK 输入，不落库成状态。
+//
 // 允许的迁移由 CanTransition 给出；同状态视为幂等迁移。领取超时重新入队后，
 // read/dismissed 仍可从 queued/scheduled 进入，因为用户交互可能比恢复任务晚到；
 // 但队列里从未被领取过的通知不接受 delivered/read/dismissed，防止客户端伪造投递证据。
-// 若通知至少被领取过一次，迟到的 delivered/read/dismissed 仍是用户可能已收到的证据，
-// 会覆盖后续管理性 expired；从未投递就自然过期的通知仍拒绝这些 ACK。
+// cancelled、dismissed 是真正的终态；expired 在正常迁移里也是终态，唯一例外是：
+// 通知至少被领取过一次时，迟到的 delivered/read/dismissed 仍是用户可能已收到的证据，
+// 可以覆盖 attempts 用尽后形成的管理性 expired；从未投递就自然过期的通知仍拒绝这些 ACK。
 //
 // # 导出的类型与函数
 //

@@ -1218,8 +1218,25 @@ class Runner:
 
 
     def e2e_network_reconnect(self) -> str:
+        # 先用一条 warmup 通知建立确定的新鲜 poll watermark。这样断网/恢复发生在
+        # 60 秒亮屏周期内，后面的快速 delivered 不可能来自自然轮询。
+        warmup_title = f"AGW-E2E-WIFI-WARM-{now_ms()}"
+        warmup_id = self.create_notification(warmup_title)
+        self.force_poll_soon()
+        self.wait_notification_state(warmup_id, "delivered", timeout=100)
+        self.wait_notification_shade_contains(warmup_title, timeout=8)
+
         self._network_disabled = True
         self.set_network_enabled(False)
+        # 离线划掉 warmup：dismissed ACK 必须先留在本地 outbox，server 不能提前收到。
+        self.dismiss_notification_by_title(warmup_title)
+        time.sleep(2)
+        outbox = self.shell(f"run-as {PKG} cat /data/data/{PKG}/files/outbox.json", check=False)
+        if warmup_id not in outbox or "dismissed" not in outbox:
+            raise Failure("offline dismissal was not queued in the local outbox before reconnect")
+        warmup_offline = self.notification(warmup_id)
+        if warmup_offline.get("state") != "delivered":
+            raise Failure(f"offline dismissal reached server before reconnect: {warmup_offline.get('state')}")
         title = f"AGW-E2E-WIFI-{now_ms()}"
         nid = self.create_notification(title)
         self.force_poll_soon()
@@ -1229,10 +1246,17 @@ class Runner:
             raise Failure(f"notification changed while device network was off: {offline.get('state')}")
         self.set_network_enabled(True)
         self._network_disabled = False
-        self.force_poll_soon()
-        item = self.wait_notification_state(nid, "delivered", timeout=100)
+
+        # warmup 刚建立过 poll watermark，60 秒亮屏周期此刻必然还未到期。
+        # 这里不主动 FLUSH/改 watermark：20 秒内 warmup ACK 送达且新通知 delivered，
+        # 只能来自网络恢复回调的强制补发/补拉，而不是碰巧等到下一轮自然轮询。
+        warm = self.wait_notification_state(warmup_id, "dismissed", timeout=20)
+        item = self.wait_notification_state(nid, "delivered", timeout=20)
         self.wait_notification_shade_contains(title, timeout=8)
-        return f"queued through device network outage, delivered after reconnect; attempts={item.get('attempts')}"
+        return (
+            "queued through device network outage; network-recovery callback flushed offline ACK and pulled within 20s; "
+            f"warm attempts={warm.get('attempts')}, new attempts={item.get('attempts')}"
+        )
 
     def e2e_server_outage(self) -> str:
         if self.args.server_url:

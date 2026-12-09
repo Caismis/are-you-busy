@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// 通知状态。
+// 通知 lifecycle state。`confirmed` 不是独立状态（用 delivery_confirmed_at 表示）；
+// ACK 输入里的 `failed` 也不是状态，只会触发 queued 重试或 expired。
 const (
 	NotificationQueued    = "queued"
 	NotificationScheduled = "scheduled"

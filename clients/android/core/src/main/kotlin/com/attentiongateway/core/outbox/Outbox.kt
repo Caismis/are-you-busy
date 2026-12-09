@@ -186,6 +186,16 @@ class Outbox(
         return OutboxBatch(signals, acks)
     }
 
+    /**
+     * 外部恢复事件（例如系统报告网络重新可用）要求立刻重试。
+     *
+     * 这只提前下一次发送时间，不清 [consecutiveFailures]：如果 server 仍然不可达，
+     * 失败会沿原来的退避序列继续增长；如果恢复事件是真的，下一批成功自然会把计数清零。
+     */
+    fun retryNow(nowMillis: Long) {
+        if (items.isNotEmpty()) nextAttemptAtMillis = nowMillis
+    }
+
     /** 发送成功：删除条目并清零失败计数。 */
     fun onSuccess(sentIds: Collection<String>, nowMillis: Long) {
         if (sentIds.isEmpty()) return

@@ -368,6 +368,7 @@ check('WebUI request bodies use server field names', () => {
   subset(jsRequestBodyKeys(app, "api('/api/v1/notifications',"), serverCreateNotificationFields, 'WebUI create notification request');
   assert(app.includes('durationSeconds: minutes * 60'), 'WebUI focus must send durationSeconds, not minutes');
   assert(!app.includes('deviceId=webui'), 'WebUI must not claim notifications using deviceId=webui');
+  assert(!app.includes('/api/v1/notifications/pending'), 'WebUI must not call the claiming pending endpoint');
 });
 
 check('WebUI enum values and defaults match server', () => {

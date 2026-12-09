@@ -62,6 +62,19 @@ class OutboxTest {
     }
 
     @Test
+    fun `恢复事件可提前重试但不清失败计数`() {
+        val q = outbox()
+        q.enqueueSignal("""{"a":1}""", 1_000)
+        q.onFailure(q.readyBatch(5_000)!!.allIds, "network down", 5_000)
+        assertNull(q.readyBatch(5_100))
+
+        q.retryNow(5_100)
+
+        assertNotNull(q.readyBatch(5_100))
+        assertEquals(1, q.consecutiveFailures())
+    }
+
+    @Test
     fun `成功一次后失败计数清零`() {
         val q = outbox()
         q.enqueueSignal("""{}""", 1_000)

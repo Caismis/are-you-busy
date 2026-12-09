@@ -71,8 +71,18 @@ func (s *Scheduler) Config() Config { return s.cfg }
 
 // Evaluate 计算当前状态与窗口，不投递任何通知。
 func (s *Scheduler) Evaluate(ctx context.Context, now time.Time) (Snapshot, error) {
+	return s.evaluate(ctx, now, true)
+}
+
+func (s *Scheduler) evaluate(ctx context.Context, now time.Time, savePresenceSnapshot bool) (Snapshot, error) {
 	now = now.UTC()
-	status, err := s.presence.ComputeAt(ctx, now)
+	var status presence.UserStatus
+	var err error
+	if savePresenceSnapshot {
+		status, err = s.presence.ComputeAt(ctx, now)
+	} else {
+		status, err = s.presence.ComputeReadOnlyAt(ctx, now)
+	}
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -84,11 +94,11 @@ func (s *Scheduler) Evaluate(ctx context.Context, now time.Time) (Snapshot, erro
 	return Snapshot{At: now, Status: status, Window: window, Observations: obs}, nil
 }
 
-// Preview 评估当前投递窗口与建议轮询间隔，但不领取通知。
+// Preview 评估当前投递窗口与建议轮询间隔，但不领取通知、不写状态快照。
 // 供 WebUI 这类观察者使用；只有真实设备才能调用 Pull 改变通知状态。
 func (s *Scheduler) Preview(ctx context.Context, now time.Time) (PullResult, error) {
 	now = now.UTC()
-	snap, err := s.Evaluate(ctx, now)
+	snap, err := s.evaluate(ctx, now, false)
 	if err != nil {
 		return PullResult{}, err
 	}

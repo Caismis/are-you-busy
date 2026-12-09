@@ -51,7 +51,7 @@ clients/android/
 
 当前状态：
 
-- `:core`：**108 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
+- `:core`：**109 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
   连接测试判定、token 加密降级）。
 - `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
@@ -178,7 +178,9 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
   同一应用连续在前台超过 10 分钟后自动降到 40 秒（状态稳定，没必要高频）。
 - 屏幕亮/灭/解锁时额外触发一次即时采样，并在 3 秒后再补一次（解锁瞬间前台应用往往还没稳定）。
 - 队列上限 1000 条 / 72 小时 TTL，超了丢最旧的；断网期间的信号会在恢复后补传。
-- 通知拉取：亮屏 60 秒一轮，锁屏 5 分钟一轮。
+- 通知拉取：亮屏 60 秒一轮，锁屏/熄屏 5 分钟一轮。网络恢复时会由系统网络回调额外拉一次；
+  这是事件驱动的，不增加周期性耗电。server 的 `nextPollAfterSeconds` 当前刻意不驱动 Android 周期：
+  server 默认建议 15/30 秒，照它执行会把亮屏请求频率提高约 2–4 倍，却只能减少最多几十秒投递延迟。
 - 通知固定使用 4 个通道（`agw_urgent/high/default/low`），通道重要性在创建时确定、之后不可改，
   所以优先级语义在 `core/notify/NotificationChannels.kt` 里一次定准。
 
@@ -191,9 +193,16 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 3. `POST /api/v1/notifications/{id}/ack`：wire 字段是 **`state`**，不是早期文档里的 `action`；
    Android 端序列化用 `@SerialName("state")`，并兼容读取旧本地队列里的 `action`。
 4. server 在 `pending` 领取时会先把通知标记为 `delivered` 并增加 `attempts`；
+   `confirmed` 不是独立 lifecycle state，客户端确认事实由正交的 `deliveryConfirmedAt` 表示；
+   ACK 输入里的 `failed` 也不是状态，只会让 server 退回 `queued` 重试或最终 `expired`。
    Android 展示失败必须回 `failed`，server 才会重新入队。权限或通道不可用时，客户端不会再把未进通知栏的通知确认成 delivered。
    如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队；
    本地已展示过的重复投递不会再次弹通知，但会补确认 ACK，避免同一批通知无限重试。
+5. ACK 入队后会立刻尝试 flush；失败后的周期性重试仍走本地省电退避，不像 Windows 那样把待确认 ACK 的下限压到 5 秒。
+   这是有意取舍：手机锁屏时激进重试会耗电；server 租约会重新入队，重复投递会补确认，
+   即使 attempts 先耗尽形成管理性 `expired`，迟到的真实 ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。
+   作为移动端更合适的优化，网络恢复回调会把队列的下一次重试提前到当前时刻、立刻补发并强制拉一次通知；
+   它只在系统报告网络恢复时触发，不清失败计数，也不增加无事件时的轮询。
 
 仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 

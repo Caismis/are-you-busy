@@ -44,6 +44,7 @@
 //	func New(st *store.Store, ps *presence.Service, ns *notify.Service, cfg Config) *Scheduler
 //	func (s *Scheduler) WithClock(now func() time.Time) *Scheduler
 //	func (s *Scheduler) Evaluate(ctx context.Context, now time.Time) (Snapshot, error)
+//	func (s *Scheduler) Preview(ctx context.Context) (PullResult, error) // 只读，不领取通知也不写快照
 //	func (s *Scheduler) Pull(ctx context.Context, deviceID string, limit int) (PullResult, error)
 //	func (s *Scheduler) PullAt(ctx context.Context, deviceID string, limit int, now time.Time) (PullResult, error)
 //	func (s *Scheduler) Tick(ctx context.Context, now time.Time) (Snapshot, error)

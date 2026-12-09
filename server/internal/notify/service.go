@@ -244,7 +244,8 @@ func (s *Service) Cancel(ctx context.Context, id string) (store.Notification, er
 
 // AckInput 是投递结果上报。
 type AckInput struct {
-	// State 取值：delivered / read / dismissed / failed。
+	// State 是 ACK 结果值：delivered / read / dismissed / failed。
+	// failed 不是 lifecycle state；server 会把它解释成 queued 重试或 expired。
 	State string
 	Error string // failed 时的原因
 }

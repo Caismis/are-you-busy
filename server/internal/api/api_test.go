@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -48,7 +49,9 @@ func newAPIHarness(t *testing.T) *apiHarness {
 
 	pcfg := presence.DefaultConfig()
 	pcfg.Location = time.UTC
-	ps := presence.NewService(&presence.StoreSource{St: st}, pcfg).WithClock(clock)
+	ps := presence.NewService(&presence.StoreSource{St: st}, pcfg).
+		WithSink(presence.StoreSink{St: st}).
+		WithClock(clock)
 	ns := notify.New(st).WithClock(clock)
 	bcfg := breakpoint.DefaultConfig()
 	bcfg.PollInterval = 15 * time.Second
@@ -68,6 +71,15 @@ func (h *apiHarness) advance(d time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.now = h.now.Add(d)
+}
+
+func (h *apiHarness) countStatusSnapshots() int {
+	h.t.Helper()
+	var n int
+	if err := h.st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM status_snapshots`).Scan(&n); err != nil {
+		h.t.Fatal(err)
+	}
+	return n
 }
 
 func (h *apiHarness) call(method, path string, body any) (int, map[string]any) {
@@ -376,6 +388,78 @@ func TestPendingDeliversAtBreakpoint(t *testing.T) {
 	code, body = h.call(http.MethodPost, "/api/v1/notifications/"+id+"/ack", map[string]any{})
 	if code != http.StatusBadRequest {
 		t.Errorf("missing ack state = %d %v, want 400", code, body)
+	}
+}
+
+func TestBreakpointPreviewIsPureReadOnly(t *testing.T) {
+	h := newAPIHarness(t)
+
+	code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+		"sourceAgent": "grok", "title": "需要审批", "priority": "urgent", "deliveryPolicy": "immediate",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, body)
+	}
+	id := obj(body, "notification")["id"].(string)
+
+	beforeSnapshots := h.countStatusSnapshots()
+	for i := 0; i < 2; i++ {
+		code, body = h.call(http.MethodGet, "/api/v1/breakpoint", nil)
+		if code != http.StatusOK {
+			t.Fatalf("breakpoint = %d %v", code, body)
+		}
+	}
+	if after := h.countStatusSnapshots(); after != beforeSnapshots {
+		t.Fatalf("breakpoint wrote status snapshots: %d -> %d", beforeSnapshots, after)
+	}
+
+	n, err := h.st.GetNotification(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.State != store.NotificationQueued || n.Attempts != 0 || n.DeliveredAt != nil || n.DeliveryConfirmedAt != nil {
+		t.Fatalf("breakpoint mutated notification: %+v", n)
+	}
+}
+
+func TestWebUIInitialLoadIsReadOnly(t *testing.T) {
+	h := newAPIHarness(t)
+
+	code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+		"sourceAgent": "grok", "title": "需要审批", "priority": "urgent", "deliveryPolicy": "immediate",
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create = %d %v", code, body)
+	}
+	id := obj(body, "notification")["id"].(string)
+
+	// 与 webui/assets/app.js 的 loadAll 首屏请求保持一致。这里故意用一条 urgent+immediate
+	// 通知做夹具：只要 WebUI 误调用 pending，它就会立刻变成 delivered。
+	beforeSnapshots := h.countStatusSnapshots()
+	for _, path := range []string{
+		"/api/v1/status",
+		"/api/v1/breakpoint",
+		"/api/v1/notifications?limit=50",
+		"/api/v1/devices",
+		"/api/v1/agents",
+		"/api/v1/focus",
+		"/api/v1/state",
+	} {
+		code, body = h.call(http.MethodGet, path, nil)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s = %d %v", path, code, body)
+		}
+	}
+	if after := h.countStatusSnapshots(); after != beforeSnapshots {
+		t.Fatalf("WebUI initial load wrote status snapshots: %d -> %d", beforeSnapshots, after)
+	}
+
+	n, err := h.st.GetNotification(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.State != store.NotificationQueued || n.Attempts != 0 || n.DeliveredAt != nil || n.DeliveryConfirmedAt != nil {
+		t.Fatalf("WebUI initial load mutated notification: %+v", n)
 	}
 }
 

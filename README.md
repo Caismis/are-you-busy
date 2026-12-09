@@ -188,7 +188,8 @@ clients/
 docs/            架构约定
 ```
 
-架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；其中通知模型明确是
+7 个 lifecycle states 加正交的 `deliveryConfirmedAt`，`confirmed`/`failed` 都不是独立状态。
 
 ## 设计取舍
 
@@ -212,11 +213,12 @@ docs/            架构约定
 |---|---|
 | Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
-| Android 客户端 | 141 个 JVM 单测 + API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
-| WebUI | `scripts/check-webui.js`：嵌入资产存在性、HTML 引用、i18n 键集合与占位符一致性 |
+| Android 客户端 | 142 个 JVM 单测 + API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
+| WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值 ↔ Windows / Android / WebUI 请求体 |
 
-CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建、server 全链路验证和跨端契约检查。
+CI 每次 push 和 PR 都跑上面的单测、lint、构建、server 全链路验证和跨端契约检查。
+两个轻量性能回归阈值不拖慢每次 CI：只在 server 热路径相关 PR、手动触发或每周定时任务里运行。
 
 ## 开发
 
@@ -227,8 +229,10 @@ go test -race ./...
 go vet ./...
 
 # 性能基线：30 台设备状态融合；1000 条排队通知下 30 台设备同时拉取
+# 性能回归工作流用 count=5 的 median 做阈值判断（阈值约为实测 median 的 2 倍，避免共享 CI 噪声误报）
 go test ./internal/presence -run '^$' -bench BenchmarkPresenceFusion30Devices -benchtime=100x
 go test ./internal/notify -run '^$' -bench BenchmarkClaimDue1000Queued30Devices -benchtime=10x
+bash ../scripts/check-benchmarks.sh
 
 # 在仓库根目录跑真实网关全链路验证和跨端契约检查
 cd ..

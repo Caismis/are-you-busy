@@ -229,8 +229,42 @@ func TestUnconfirmedDeliveryIsRequeuedAfterAckTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != StateQueued || got.DeliveredAt != nil || got.LastError == "" {
-		t.Fatalf("recovered = %+v, want queued with timeout error", got)
+	if got.State != StateQueued || got.DeliveredAt == nil || got.LastError == "" {
+		t.Fatalf("recovered = %+v, want queued with original claim timestamp and timeout error", got)
+	}
+}
+
+func TestLateReceiptAfterLeaseRequeueAndNaturalExpiryIsRecorded(t *testing.T) {
+	svc, _ := newTestService(t)
+	now := t0
+	svc.WithClock(func() time.Time { return now })
+	ctx := context.Background()
+	expires := t0.Add(3 * time.Minute)
+	n := submit(t, svc, SubmitInput{Title: "恢复后又自然过期", ExpiresAt: &expires})
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	recoveryTime := t0.Add(deliveryConfirmationTimeout).Add(time.Second)
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, recoveryTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ExpireDue(ctx, expires.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != StateExpired || stored.DeliveredAt == nil {
+		t.Fatalf("setup = %+v, want expired with original claim timestamp", stored)
+	}
+	now = expires.Add(2 * time.Second)
+	acked, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead})
+	if err != nil {
+		t.Fatalf("late read after lease requeue and natural expiry: %v", err)
+	}
+	if acked.State != StateRead || acked.ReadAt == nil || acked.DeliveryConfirmedAt == nil {
+		t.Fatalf("late read = %+v, want recorded read", acked)
 	}
 }
 

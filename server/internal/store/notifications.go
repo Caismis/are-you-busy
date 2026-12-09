@@ -343,10 +343,12 @@ func (s *Store) RecoverUnconfirmedDeliveries(ctx context.Context, now, cutoff ti
 	var changed int64
 	for _, n := range candidates {
 		state := NotificationQueued
-		var deliveredAt, scheduledFor any
+		// delivered_at 保留原始领取时间。它是「确实领取过」的历史证据；只有 state=delivered
+		// 时恢复任务才读它，queued 状态下的旧值不会再次触发租约。
+		deliveredAt := formatTimePtr(n.DeliveredAt)
+		var scheduledFor any
 		if n.Attempts >= maxAttempts {
 			state = NotificationExpired
-			deliveredAt = formatTimePtr(n.DeliveredAt)
 			scheduledFor = formatTimePtr(n.ScheduledFor)
 		}
 		res, err := tx.ExecContext(ctx, `

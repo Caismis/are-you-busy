@@ -112,6 +112,7 @@ are-you-busy/
 | `deliverAfter` | 最早投递时间，可为 null |
 | `expiresAt` | 过期时间，过期不再投递 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
+| `deliveredAt` | 最近一次被设备领取的时间；租约恢复重新入队后保留，作为「确实领取过」的证据 |
 | `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示仍处在确认租约内 |
 | `createdAt` / `updatedAt` | UTC |
 

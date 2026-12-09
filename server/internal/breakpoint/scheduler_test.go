@@ -239,6 +239,51 @@ func TestBatchWaitsThenDelivers(t *testing.T) {
 	}
 }
 
+func TestBatchPolicyHoldsNormalAndHighPriority(t *testing.T) {
+	h := newHarness(t, t0)
+	h.record("win-1", "windows", t0.Add(-5*time.Second), workingJSON)
+	high := h.submit("高优先级汇总", notify.PriorityHigh, notify.PolicyBatch, "")
+	normal := h.submit("普通汇总", notify.PriorityNormal, notify.PolicyBatch, "")
+
+	res := h.pull("win-1", 20, t0)
+	if len(res.Notifications) != 0 {
+		t.Fatalf("batch notifications delivered before window: %+v", res.Notifications)
+	}
+
+	h.advance(31 * time.Minute)
+	res = h.pull("win-1", 20, h.at())
+	if len(res.Notifications) != 2 {
+		t.Fatalf("batch notifications after wait = %+v, want two delivered", res.Notifications)
+	}
+	seen := map[string]bool{}
+	for _, n := range res.Notifications {
+		seen[n.ID] = true
+	}
+	if !seen[high.ID] || !seen[normal.ID] {
+		t.Fatalf("batch notifications after wait = %+v, want high and normal", res.Notifications)
+	}
+}
+
+func TestBatchWaitDoesNotOverrideDeepFocus(t *testing.T) {
+	h := newHarness(t, t0)
+	until := t0.Add(time.Hour)
+	if _, err := h.st.SetExplicitState(context.Background(), store.ExplicitState{
+		Agent: "user", State: string(presence.StateDeepFocus), Interruptibility: 0.05, Until: &until,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n := h.submit("深度专注时的汇总", notify.PriorityNormal, notify.PolicyBatch, "")
+
+	h.advance(31 * time.Minute)
+	res := h.pull("win-1", 20, h.at())
+	if len(res.Notifications) != 0 {
+		t.Fatalf("batch wait overrode deep focus: %+v", res.Notifications)
+	}
+	if got, _ := h.ns.Get(context.Background(), n.ID); got.State != notify.StateQueued {
+		t.Errorf("state = %q, want queued", got.State)
+	}
+}
+
 func TestTargetDeviceRouting(t *testing.T) {
 	h := newHarness(t, t0)
 	h.record("win-1", "windows", t0.Add(-5*time.Second), idleJSON)

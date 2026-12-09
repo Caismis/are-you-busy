@@ -54,8 +54,8 @@
 // 门控规则（priority × deliveryPolicy）：
 //
 //	urgent  除睡眠外始终投递（可打断专注和通话；睡眠期间也不打扰）
-//	high    immediate 时睡眠除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.35
-//	normal  immediate 时睡眠除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.55
+//	high    immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.35
+//	normal  immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.55
 //	low     immediate 要求窗口质量 ≥ 0.35；next_breakpoint/batch 要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait
-//	batch   非 urgent 优先级统一要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait；urgent 仍按 urgent 处理
+//	batch   非 urgent 优先级统一要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait，但不能在会议/专注/离开期间兜底投递；urgent 仍按 urgent 处理
 package breakpoint

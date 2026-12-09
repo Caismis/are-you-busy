@@ -264,6 +264,22 @@ func TestBatchPolicyHoldsNormalAndHighPriority(t *testing.T) {
 	}
 }
 
+func TestImmediateDeliversInDeepFocus(t *testing.T) {
+	h := newHarness(t, t0)
+	until := t0.Add(time.Hour)
+	if _, err := h.st.SetExplicitState(context.Background(), store.ExplicitState{
+		Agent: "user", State: string(presence.StateDeepFocus), Interruptibility: 0.05, Until: &until,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n := h.submit("需要立即知道的错误", notify.PriorityNormal, notify.PolicyImmediate, "")
+
+	res := h.pull("win-1", 20, t0)
+	if len(res.Notifications) != 1 || res.Notifications[0].ID != n.ID {
+		t.Fatalf("immediate in deep focus = %+v, want delivered", res.Notifications)
+	}
+}
+
 func TestBatchWaitDoesNotOverrideDeepFocus(t *testing.T) {
 	h := newHarness(t, t0)
 	until := t0.Add(time.Hour)

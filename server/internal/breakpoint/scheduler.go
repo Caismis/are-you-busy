@@ -215,12 +215,12 @@ func (s *Scheduler) allowed(n store.Notification, snap Snapshot, now time.Time) 
 	if n.Priority == notify.PriorityUrgent {
 		return true
 	}
-	if st.State == presence.StateMeeting || st.State == presence.StateDeepFocus || st.State == presence.StateAway {
-		return false
-	}
 	// batch 是「等高质量窗口批量投递」，不是合并内容。等待兜底只能绕过窗口质量阈值，
-	// 不能绕过上面的会议/专注/离开硬约束；urgent 已经提前返回。
+	// 不能绕过会议/专注/离开硬约束；urgent 已经提前返回。
 	if n.DeliveryPolicy == notify.PolicyBatch {
+		if st.State == presence.StateMeeting || st.State == presence.StateDeepFocus || st.State == presence.StateAway {
+			return false
+		}
 		if w.Quality >= 0.75 {
 			return true
 		}

@@ -280,9 +280,13 @@ class Runner:
         last = ""
         for _ in range(retries):
             # `/data/local/tmp` 不经过共享外部存储；UI XML 可能含有设置页里的 token。
-            self.shell("uiautomator dump /data/local/tmp/agw-ui.xml >/dev/null 2>&1", check=False)
-            xml = self.shell("cat /data/local/tmp/agw-ui.xml", check=False)
-            if xml.startswith("<?xml"):
+            # 每次用新文件名：uiautomator 失败时绝不能 cat 到上一轮的过期 UI 状态。
+            path = f"/data/local/tmp/agw-ui-{time.time_ns()}.xml"
+            out = self.shell(f"uiautomator dump {path} 2>&1", check=False)
+            xml = self.shell(f"cat {path} 2>/dev/null; rm -f {path}", check=False)
+            if "dumped to:" not in out:
+                last = out.strip() or "uiautomator did not write a dump"
+            elif xml.startswith("<?xml"):
                 try:
                     return ET.fromstring(xml)
                 except ET.ParseError as e:

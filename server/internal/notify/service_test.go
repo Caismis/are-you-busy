@@ -268,6 +268,37 @@ func TestDeliveredAckPreventsUnconfirmedRecovery(t *testing.T) {
 	}
 }
 
+func TestStaleFailedAckDoesNotUndoConfirmedDelivery(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "审批", Priority: PriorityUrgent})
+
+	if _, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ClaimDue(ctx, t0.Add(3*time.Minute), "android-2", 1, nil); err != nil {
+		t.Fatal(err)
+	}
+	acked, err := svc.Ack(ctx, n.ID, AckInput{State: StateDelivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acked.DeliveryConfirmedAt == nil {
+		t.Fatalf("second claim was not confirmed: %+v", acked)
+	}
+
+	got, err := svc.Ack(ctx, n.ID, AckInput{State: "failed", Error: "stale first attempt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != StateDelivered || got.DeliveryConfirmedAt == nil {
+		t.Fatalf("stale failure changed confirmed delivery: %+v", got)
+	}
+}
+
 func TestReadAckSurvivesRecoveryRequeue(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()

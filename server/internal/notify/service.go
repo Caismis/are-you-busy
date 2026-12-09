@@ -305,6 +305,10 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.State != StateDelivered && n.State != StateScheduled {
 			return store.Notification{}, fmt.Errorf("%w: %s -> failed", ErrInvalidState, n.State)
 		}
+		if n.State == StateDelivered && n.DeliveryConfirmedAt != nil {
+			// 已有客户端确认收到后，较早尝试的迟到 failed 不能把这次成功投递撤掉。
+			return n, nil
+		}
 		if n.Attempts >= maxAttempts {
 			n.State = StateExpired
 			n.LastError = strings.TrimSpace(in.Error)

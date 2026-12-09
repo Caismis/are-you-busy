@@ -195,7 +195,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队；
    本地已展示过的重复投递不会再次弹通知，但会补确认 ACK，避免同一批通知无限重试。
 
-仍属客户端扩展、server 可选择利用的字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。
+仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 
 ## 已知限制
 

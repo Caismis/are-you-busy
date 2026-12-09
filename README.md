@@ -50,17 +50,17 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 不搞一刀切。server 找**自然间歇**——你解锁手机、切换应用、键鼠空闲几秒、专注计时器结束——在这些瞬间投递。
 
-你专心写代码时通知在队列里等着，你一停下来喝水，合并摘要就推过来了。
+你专心写代码时通知在队列里等着，你一停下来喝水，攒下的一批通知就推过来了。
 
 ### 三个投递策略
 
 | 策略 | 行为 |
 |---|---|
-| `immediate` | 立即投。但你开会或睡着时照样排队（`urgent` 除外） |
+| `immediate` | 立即投。但开会时除 `urgent` 外照样排队；睡着时连 `urgent` 也不打扰 |
 | `next_breakpoint` | 默认。等自然间歇 |
 | `batch` | 攒着一起说。窗口质量 ≥0.75 或等满 30 分钟兜底 |
 
-`urgent` 能打断专注和通话，专留给「等你审批」和真实故障。
+`urgent` 能打断专注和通话，但不能打断睡眠；它专留给「等你审批」和真实故障。
 
 **Agent 决定要不要等，server 决定等的时候具体哪一刻投。**
 
@@ -213,7 +213,7 @@ docs/            架构约定
 | Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
 | Android 客户端 | 141 个 JVM 单测 + API 34 模拟器端到端脚本：UI/保活/通知可靠性 27 项 PASS |
-| WebUI | 6 个变体截图（浅/深 × 中/英 × 宽/窄）、9 项断言、无控制台报错 |
+| WebUI | `scripts/check-webui.js`：嵌入资产存在性、HTML 引用、i18n 键集合与占位符一致性 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值 ↔ Windows / Android / WebUI 请求体 |
 
 CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建、server 全链路验证和跨端契约检查。

@@ -750,7 +750,7 @@ func TestNotificationStateMachineRandomSequences(t *testing.T) {
 					if n.State == StateDelivered && n.DeliveredAt == nil {
 						t.Fatalf("%s: delivered without deliveredAt", where)
 					}
-					if n.State == StateDelivered && n.DeliveryConfirmedAt == nil && now.Sub(*n.DeliveredAt) > deliveryConfirmationTimeout {
+					if n.State == StateDelivered && n.DeliveryConfirmedAt == nil && now.Sub(*n.DeliveredAt) >= deliveryConfirmationTimeout {
 						t.Fatalf("%s: unconfirmed delivery survived past lease after recovery", where)
 					}
 					if n.State == StateRead && (n.ReadAt == nil || n.DeliveryConfirmedAt == nil) {

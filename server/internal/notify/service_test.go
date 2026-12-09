@@ -159,8 +159,22 @@ func TestAckStateMachine(t *testing.T) {
 		t.Errorf("cancel dismissed err = %v, want ErrInvalidState", err)
 	}
 
-	// 领取超时重试后，上一轮真实用户 read 仍必须能落库；否则会丢掉用户已读事实。
+	// 从未被领取的通知不能伪造 read/delivered/dismissed；这些回执只可能来自真实领取。
 	q := submit(t, svc, SubmitInput{Title: "queued"})
+	for _, state := range []string{StateRead, StateDelivered, StateDismissed} {
+		if _, err := svc.Ack(ctx, q.ID, AckInput{State: state}); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("pre-claim %s err = %v, want ErrInvalidState", state, err)
+		}
+	}
+
+	// 领取超时重试后，上一轮真实用户 read 仍必须能落库；否则会丢掉用户已读事实。
+	claimed, err = svc.ClaimDue(ctx, t0, "win-1", 1, nil)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != q.ID {
+		t.Fatalf("claim queued notification: %v %v", claimed, err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	readQueued, err := svc.Ack(ctx, q.ID, AckInput{State: StateRead})
 	if err != nil || readQueued.State != StateRead {
 		t.Errorf("read requeued notification = %+v %v, want accepted", readQueued, err)
@@ -612,6 +626,13 @@ func TestScheduleDoesNotOverwriteConcurrentReceipts(t *testing.T) {
 	for i := 0; i < 24; i++ {
 		n := submit(t, svc, SubmitInput{Title: "并发回执"})
 		ids = append(ids, n.ID)
+	}
+	claimed, err := svc.ClaimDue(ctx, t0, "win-1", len(ids), nil)
+	if err != nil || len(claimed) != len(ids) {
+		t.Fatalf("claim all: %d %v", len(claimed), err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
 	}
 
 	var wg sync.WaitGroup

@@ -208,7 +208,9 @@ func (s *Scheduler) allowed(n store.Notification, snap Snapshot, now time.Time) 
 	st := snap.Status
 	w := snap.Window
 	immediate := n.DeliveryPolicy == notify.PolicyImmediate
-	// 睡眠期间不打扰（urgent 也不例外）；通话/专注/离开时只有 urgent 能进。
+	// 睡眠期间不打扰（urgent 也不例外）；会议中除 urgent 外排队。
+	// deep_focus/away 不硬拦 immediate：Agent 选择 immediate 时已承担时机判断；
+	// 但 batch 的等待兜底不能在这些人明确的勿扰/缺席状态里生效。
 	if st.State == presence.StateSleeping {
 		return false
 	}

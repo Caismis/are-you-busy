@@ -275,8 +275,10 @@ func TestToolCatalog(t *testing.T) {
 
 	setState := inputSchema(t, byName["set_user_state"])
 	assertRequired(t, setState, "state")
-	assertEnumContains(t, at(t, setState, "properties", "state", "enum"),
+	stateEnum := at(t, setState, "properties", "state", "enum")
+	assertEnumContains(t, stateEnum,
 		"deep_focus", "working", "idle", "away", "meeting", "sleeping")
+	assertEnumExcludes(t, stateEnum, "unknown")
 	assertJSONEqual(t, at(t, setState, "properties", "interruptibility", "minimum"), float64(0))
 	assertJSONEqual(t, at(t, setState, "properties", "interruptibility", "maximum"), float64(1))
 
@@ -350,6 +352,25 @@ func assertEnumContains(t *testing.T, v any, values ...string) {
 	for _, want := range values {
 		if !have[want] {
 			t.Errorf("enum %v is missing %q", raw, want)
+		}
+	}
+}
+
+func assertEnumExcludes(t *testing.T, v any, values ...string) {
+	t.Helper()
+	raw, ok := v.([]any)
+	if !ok {
+		t.Fatalf("enum is %T, want []any", v)
+	}
+	have := map[string]bool{}
+	for _, e := range raw {
+		if s, ok := e.(string); ok {
+			have[s] = true
+		}
+	}
+	for _, unwanted := range values {
+		if have[unwanted] {
+			t.Errorf("enum %v must not contain %q", raw, unwanted)
 		}
 	}
 }

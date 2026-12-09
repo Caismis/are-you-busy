@@ -14,24 +14,29 @@ PRESENCE_MAX_NS="${PRESENCE_MAX_NS:-365000}"
 CLAIM_MAX_NS="${CLAIM_MAX_NS:-48810000}"
 COUNT="${BENCH_COUNT:-5}"
 
-median_ns() {
+median2_ns() {
   local bench="$1"
   awk -v bench="$bench" '$1 == bench || $1 ~ "^" bench "-[0-9]+$" { print $3 }' \
     | sort -n \
-    | awk '{ values[NR] = $1 } END { if (NR == 0) exit 1; print values[int((NR + 1) / 2)] }'
+    | awk '{ values[NR] = $1 } END {
+      if (NR == 0) exit 1
+      if (NR % 2 == 1) print 2 * values[(NR + 1) / 2]
+      else print values[NR / 2] + values[NR / 2 + 1]
+    }'
 }
 
 run_bench() {
   local pkg="$1" bench="$2" benchtime="$3" max_ns="$4"
-  local out median
+  local out median median2
   out="$(go test "./internal/$pkg" -run '^$' -bench "^${bench}$" -benchtime="$benchtime" -count="$COUNT")"
   printf '%s\n' "$out"
-  median="$(printf '%s\n' "$out" | median_ns "$bench")" || {
+  median2="$(printf '%s\n' "$out" | median2_ns "$bench")" || {
     echo "FAIL $bench: no benchmark rows" >&2
     return 1
   }
+  median="$(awk -v x="$median2" 'BEGIN { printf "%g", x / 2 }')"
   echo "$bench median: ${median} ns/op (threshold ${max_ns})"
-  if (( median > max_ns )); then
+  if (( median2 > max_ns * 2 )); then
     echo "FAIL $bench: median ${median} ns/op exceeds threshold ${max_ns} ns/op" >&2
     return 1
   fi

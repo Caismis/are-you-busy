@@ -152,15 +152,25 @@ func run() error {
 		}
 	}
 
+	deliveryStorePath := filepath.Join(filepath.Dir(cfg.SpoolPath), "delivered-notifications.json")
+	deliveryStore, err := notify.OpenDeliveryStore(deliveryStorePath, 0)
+	if err != nil {
+		return err
+	}
+	if pending := deliveryStore.PendingAcks(); len(pending) > 0 {
+		logger.Info("recovered unconfirmed notification acks", "count", len(pending), "path", deliveryStorePath)
+	}
+
 	worker, err := notify.NewWorker(notify.Options{
-		DeviceID:     cfg.DeviceID,
-		Source:       client,
-		Acker:        client,
-		Notifier:     notifier,
-		PollPeriod:   cfg.PollInterval,
-		PollPeriodFn: func() time.Duration { return store.Get().PollInterval },
-		DeviceIDFn:   func() string { return store.Get().DeviceID },
-		Logger:       logger,
+		DeviceID:      cfg.DeviceID,
+		Source:        client,
+		Acker:         client,
+		Notifier:      notifier,
+		PollPeriod:    cfg.PollInterval,
+		PollPeriodFn:  func() time.Duration { return store.Get().PollInterval },
+		DeviceIDFn:    func() string { return store.Get().DeviceID },
+		DeliveryStore: deliveryStore,
+		Logger:        logger,
 	})
 	if err != nil {
 		return err
@@ -213,12 +223,13 @@ func run() error {
 		if guiErr != nil {
 			logger.Warn("native UI stopped with an error", "error", guiErr)
 		}
-		// 窗口被关掉（不是隐藏）说明用户要退出：
+		// 窗口被关掉（不是隐藏）说明用户要退出。
 		host.Quit()
+		// Quit 只会让 MyGo 事件循环返回；后台 worker 还在等 ctx。
+		// 必须先取消 ctx，再收 workerDone，否则进程会在这里永久等待。
+		stop()
 	}
-	// Quit 只会让 MyGo 事件循环返回；后台 worker 还在等 ctx。
-	// 必须先取消 ctx，再收 workerDone，否则进程会在这里永久等待。
-	stop()
+	// 无 GUI 的命令行模式不能在启动后立即 stop：进程应继续运行，直到收到退出信号。
 	runErr = <-workerDone
 
 	// 等采集和通知循环都退出，再动 spool 和队列，避免关闭后被并发使用。

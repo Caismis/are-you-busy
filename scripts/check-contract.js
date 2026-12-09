@@ -1,0 +1,391 @@
+#!/usr/bin/env node
+// 跨端线协议契约检查。
+//
+// server 的 Go DTO / 常量是权威来源。本脚本从 server 源码提取请求字段、
+// 枚举值和默认值，再检查 Windows、Android、WebUI 实际会序列化/提交的字段。
+// 目标是在 CI 拦住字段名拼错、枚举漂移、单位写错这类线上才暴露的问题。
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const root = path.resolve(__dirname, '..');
+const failures = [];
+let passed = 0;
+
+function read(rel) {
+  return fs.readFileSync(path.join(root, rel), 'utf8');
+}
+
+function check(name, fn) {
+  try {
+    fn();
+    passed += 1;
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failures.push(`${name}: ${err.message}`);
+    console.error(`FAIL ${name}: ${err.message}`);
+  }
+}
+
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+function sameSet(actual, expected, what) {
+  const a = [...actual].sort();
+  const e = [...expected].sort();
+  assert(JSON.stringify(a) === JSON.stringify(e),
+    `${what} mismatch: actual=[${a.join(',')}] expected=[${e.join(',')}]`);
+}
+
+function subset(actual, expected, what) {
+  const unknown = actual.filter((x) => !expected.includes(x));
+  assert(unknown.length === 0, `${what} has unknown fields: ${unknown.join(', ')}`);
+}
+
+function containsAll(actual, expected, what) {
+  const missing = expected.filter((x) => !actual.includes(x));
+  assert(missing.length === 0, `${what} missing fields: ${missing.join(', ')}`);
+}
+
+function extractGoStruct(rel, typeName) {
+  const src = read(rel);
+  const needle = `type ${typeName} struct {`;
+  const start = src.indexOf(needle);
+  assert(start >= 0, `${rel}: cannot find type ${typeName}`);
+  const end = src.indexOf('\n}', start);
+  assert(end > start, `${rel}: cannot parse type ${typeName}`);
+  return src.slice(start + needle.length, end);
+}
+
+function goJsonFields(rel, typeName) {
+  const body = extractGoStruct(rel, typeName);
+  const out = [];
+  const re = /`json:"([^"]+)"`/g;
+  let m;
+  while ((m = re.exec(body))) {
+    const name = m[1].split(',')[0];
+    if (name !== '-') out.push(name);
+  }
+  assert(out.length > 0, `${rel}: type ${typeName} has no json fields`);
+  return out;
+}
+
+function goConstMap(rel) {
+  const src = read(rel);
+  const map = new Map();
+  const re = /^\s*([A-Za-z]\w*)\s+(?:[A-Za-z]\w*\s+)?=\s*(?:"([^"]*)"|(store\.[A-Za-z]\w*))/gm;
+  let m;
+  while ((m = re.exec(src))) {
+    map.set(m[1], m[2] !== undefined ? { kind: 'string', value: m[2] } : { kind: 'ref', value: m[3] });
+  }
+  return map;
+}
+
+function resolveConst(map, name, external) {
+  const c = map.get(name);
+  assert(c, `missing Go constant ${name}`);
+  if (c.kind === 'string') return c.value;
+  if (c.kind === 'ref' && c.value.startsWith('store.')) {
+    const key = c.value.slice('store.'.length);
+    const target = external.get(key);
+    assert(target && target.kind === 'string', `cannot resolve ${c.value}`);
+    return target.value;
+  }
+  throw new Error(`cannot resolve Go constant ${name}`);
+}
+
+function extractGoFunction(rel, name) {
+  const lines = read(rel).split(/\r?\n/);
+  const start = lines.findIndex((line) => line.startsWith('func ') && line.includes(` ${name}(`));
+  assert(start >= 0, `${rel}: cannot find func ${name}`);
+  for (let end = start + 1; end < lines.length; end++) {
+    if (lines[end] === '}') return lines.slice(start, end + 1).join('\n');
+  }
+  throw new Error(`${rel}: cannot parse end of func ${name}`);
+}
+
+function goStringConstBlock(rel, prefix) {
+  const src = read(rel);
+  const values = [];
+  for (const line of src.split('\n')) {
+    const m = line.trim().match(/^([A-Za-z]\w*)\s*=\s*"([^"]+)"/);
+    if (m && m[1].startsWith(prefix)) values.push(m[2]);
+  }
+  assert(values.length > 0, `${rel}: no ${prefix} constants found`);
+  return values;
+}
+
+function stripKotlinComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+}
+
+function kotlinConstructorFields(rel, className) {
+  const src = stripKotlinComments(read(rel));
+  const needle = `data class ${className}(`;
+  const start = src.indexOf(needle);
+  assert(start >= 0, `${rel}: cannot find data class ${className}`);
+  const end = src.indexOf(') {', start);
+  assert(end > start, `${rel}: cannot parse data class ${className}`);
+  const constructor = src.slice(start + needle.length, end);
+  const fields = [];
+  const fieldRe = /\bval\s+([A-Za-z]\w*)\s*:/g;
+  let f;
+  while ((f = fieldRe.exec(constructor))) fields.push(f[1]);
+  assert(fields.length > 0, `${rel}: ${className} has no constructor fields`);
+  return fields;
+}
+
+function kotlinEnumSerials(rel, enumName) {
+  const src = stripKotlinComments(read(rel));
+  const start = src.indexOf(`enum class ${enumName}`);
+  assert(start >= 0, `${rel}: cannot find enum ${enumName}`);
+  const end = src.indexOf('\n}', start);
+  assert(end > start, `${rel}: cannot parse enum ${enumName}`);
+  const body = src.slice(start, end);
+  const values = [];
+  const re = /@SerialName\("([^"]+)"\)/g;
+  let m;
+  while ((m = re.exec(body))) values.push(m[1]);
+  assert(values.length > 0, `${rel}: enum ${enumName} has no @SerialName values`);
+  return values;
+}
+
+function kotlinConst(rel, name) {
+  const src = stripKotlinComments(read(rel));
+  const marker = `const val ${name} = "`;
+  const start = src.indexOf(marker);
+  assert(start >= 0, `${rel}: missing const ${name}`);
+  const end = src.indexOf('"', start + marker.length);
+  assert(end > start, `${rel}: cannot parse const ${name}`);
+  return src.slice(start + marker.length, end);
+}
+
+function goConstString(src, name) {
+  for (const line of src.split('\n')) {
+    const trimmed = line.trim().replace(/^const\s+/, '');
+    const eq = trimmed.indexOf('=');
+    if (eq < 0 || trimmed.slice(0, eq).trim() !== name) continue;
+    const first = trimmed.indexOf('"');
+    const last = trimmed.lastIndexOf('"');
+    assert(first >= 0 && last > first, `cannot parse Go constant ${name}`);
+    return trimmed.slice(first + 1, last);
+  }
+  throw new Error(`missing Go constant ${name}`);
+}
+
+function extractBalancedObject(src, bodyMarker) {
+  const marker = src.indexOf(bodyMarker);
+  assert(marker >= 0, `missing marker ${bodyMarker}`);
+  const open = src.indexOf('{', marker);
+  assert(open >= 0, `missing object after ${bodyMarker}`);
+  let depth = 0;
+  let quote = '';
+  let escaped = false;
+  for (let i = open; i < src.length; i++) {
+    const ch = src[i];
+    if (quote) {
+      if (escaped) escaped = false;
+      else if (ch.charCodeAt(0) === 92) escaped = true;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return src.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unbalanced object after ${bodyMarker}`);
+}
+
+function jsRequestBodyKeys(src, endpointMarker) {
+  const endpoint = src.indexOf(endpointMarker);
+  assert(endpoint >= 0, `missing endpoint ${endpointMarker}`);
+  const body = src.indexOf('body:', endpoint);
+  assert(body >= 0, `missing request body for ${endpointMarker}`);
+  return jsObjectKeys(src.slice(body), 'body:');
+}
+
+function jsObjectKeys(src, bodyMarker) {
+  const obj = extractBalancedObject(src, bodyMarker);
+  const keys = [];
+  const re = /(?:^|,)\s*([A-Za-z_$][\w$]*)\s*:/g;
+  let m;
+  while ((m = re.exec(obj))) keys.push(m[1]);
+  assert(keys.length > 0, `no keys in object after ${bodyMarker}`);
+  return keys;
+}
+
+function htmlSelectBlock(html, id) {
+  const marker = `<select id="${id}">`;
+  const start = html.indexOf(marker);
+  assert(start >= 0, `index.html: missing select ${id}`);
+  const end = html.indexOf('</select>', start);
+  assert(end > start, `index.html: cannot parse select ${id}`);
+  return html.slice(start + marker.length, end);
+}
+
+function htmlSelectValues(html, id) {
+  const values = [];
+  const optRe = /<option value="([^"]+)"/g;
+  let o;
+  const block = htmlSelectBlock(html, id);
+  while ((o = optRe.exec(block))) values.push(o[1]);
+  return values;
+}
+
+function htmlSelectedValue(html, id) {
+  const selected = htmlSelectBlock(html, id).match(/<option value="([^"]+)"[^>]*selected/);
+  assert(selected, `index.html: select ${id} has no selected option`);
+  return selected[1];
+}
+
+// ---------- server authoritative contract ----------
+
+const serverSignalFields = goJsonFields('server/internal/api/handlers_status.go', 'signalRequest');
+const serverCoreSignalFields = goJsonFields('server/internal/presence/types.go', 'SignalData');
+const serverAckFields = goJsonFields('server/internal/api/handlers_notifications.go', 'ackRequest');
+const serverCreateNotificationFields = goJsonFields('server/internal/api/handlers_notifications.go', 'createNotificationRequest');
+const serverFocusFields = goJsonFields('server/internal/api/handlers_control.go', 'startFocusRequest');
+
+const storeConsts = goConstMap('server/internal/store/notifications.go');
+const notifyConsts = goConstMap('server/internal/notify/types.go');
+const priorities = goStringConstBlock('server/internal/store/notifications.go', 'Priority');
+const policies = goStringConstBlock('server/internal/store/notifications.go', 'Policy');
+
+const normalizePriority = extractGoFunction('server/internal/notify/types.go', 'normalizePriority');
+const defaultPriorityIdent = normalizePriority.match(/if p == "" \{\s*return (\w+), nil/);
+assert(defaultPriorityIdent, 'server: cannot determine default priority');
+const defaultPriority = resolveConst(notifyConsts, defaultPriorityIdent[1], storeConsts);
+
+const normalizePolicy = extractGoFunction('server/internal/notify/types.go', 'normalizePolicy');
+const defaultPolicyIdent = normalizePolicy.match(/if p == "" \{\s*return (\w+), nil/);
+assert(defaultPolicyIdent, 'server: cannot determine default delivery policy');
+const defaultPolicy = resolveConst(notifyConsts, defaultPolicyIdent[1], storeConsts);
+
+const ackService = extractGoFunction('server/internal/notify/service.go', 'Ack');
+const ackStates = [];
+for (const ident of ['StateDelivered', 'StateRead', 'StateDismissed']) {
+  if (ackService.includes(`case ${ident}:`)) ackStates.push(resolveConst(notifyConsts, ident, storeConsts));
+}
+if (ackService.includes('case "failed":')) ackStates.push('failed');
+sameSet(ackStates, ['delivered', 'read', 'dismissed', 'failed'], 'server ack states internal invariant');
+
+const presenceEngine = read('server/internal/presence/engine.go');
+const categories = [];
+for (const value of ['work', 'communication', 'entertainment', 'other']) {
+  if (presenceEngine.includes(`case "${value}"`)) categories.push(value);
+}
+sameSet(categories, ['work', 'communication', 'entertainment', 'other'], 'server categories internal invariant');
+
+check('server DTO anchors exist', () => {
+  sameSet(serverSignalFields, ['deviceId', 'platform', 'observedAt', 'signals'], 'server signalRequest fields');
+  sameSet(serverAckFields, ['state', 'error'], 'server ackRequest fields');
+  containsAll(serverCreateNotificationFields, ['sourceAgent', 'title', 'body', 'priority', 'deliveryPolicy', 'category', 'targetDevice', 'deliverAfter', 'expiresAt', 'metadata'], 'server createNotificationRequest fields');
+  sameSet(serverFocusFields, ['label', 'durationSeconds', 'until'], 'server startFocusRequest fields');
+  sameSet(priorities, ['urgent', 'high', 'normal', 'low'], 'server priority values');
+  sameSet(policies, ['immediate', 'next_breakpoint', 'batch'], 'server policy values');
+});
+
+// ---------- Windows client ----------
+
+const winProtocol = 'clients/windows/internal/protocol/protocol.go';
+const winSignalFields = goJsonFields(winProtocol, 'Signal');
+const winPayloadFields = goJsonFields(winProtocol, 'SignalPayload');
+const winAckFields = goJsonFields(winProtocol, 'AckRequest');
+
+check('Windows signal request matches server DTO', () => {
+  sameSet(winSignalFields, serverSignalFields, 'Windows Signal fields');
+  sameSet(winPayloadFields, serverCoreSignalFields, 'Windows SignalPayload fields');
+});
+
+check('Windows ack request matches server DTO', () => {
+  sameSet(winAckFields, serverAckFields, 'Windows AckRequest fields');
+});
+
+check('Windows enum values match server', () => {
+  const src = read(winProtocol);
+  const winPriorities = [];
+  for (const name of ['PriorityUrgent', 'PriorityHigh', 'PriorityNormal', 'PriorityLow']) {
+    winPriorities.push(goConstString(src, name));
+  }
+  sameSet(winPriorities, priorities, 'Windows priority values');
+
+  const winAckStates = [];
+  for (const name of ['AckStateDelivered', 'AckStateRead', 'AckStateDismissed', 'AckStateFailed']) {
+    winAckStates.push(goConstString(src, name));
+  }
+  sameSet(winAckStates, ackStates, 'Windows ack state values');
+
+  assert(goConstString(src, 'PlatformWindows') === 'windows', 'Windows platform must serialize as windows');
+});
+
+// ---------- Android client ----------
+
+const androidSignals = 'clients/android/core/src/main/kotlin/com/attentiongateway/core/model/SignalModels.kt';
+const androidNotifications = 'clients/android/core/src/main/kotlin/com/attentiongateway/core/model/NotificationModels.kt';
+const androidCategoriesFile = 'clients/android/core/src/main/kotlin/com/attentiongateway/core/model/AppCategory.kt';
+
+check('Android signal request matches server DTO', () => {
+  const raw = kotlinConstructorFields(androidSignals, 'RawSignal');
+  sameSet(raw, serverSignalFields, 'Android RawSignal fields');
+
+  const payload = kotlinConstructorFields(androidSignals, 'SignalPayload');
+  containsAll(payload, serverCoreSignalFields, 'Android SignalPayload fields');
+  subset(serverCoreSignalFields, payload, 'server core signal fields');
+});
+
+check('Android ack request uses server field names', () => {
+  const src = stripKotlinComments(read(androidNotifications));
+  const ackClass = src.match(/data class NotificationAck\(([\s\S]*?)\)\s*\{/);
+  assert(ackClass, 'Android missing NotificationAck constructor');
+  const compact = ackClass[1].replace(/\s+/g, ' ');
+  assert(compact.includes('@SerialName("state") @JsonNames("action") val action: AckAction'),
+    'Android NotificationAck.action must serialize as state');
+  const fields = kotlinConstructorFields(androidNotifications, 'NotificationAck');
+  assert(fields.includes('error'), 'Android NotificationAck missing error field');
+  assert(fields.includes('action'), 'Android NotificationAck missing action property');
+  const platform = kotlinConst(androidSignals, 'PLATFORM_ANDROID');
+  assert(platform === 'android', `Android platform serializes as ${platform}, want android`);
+});
+
+check('Android enum values match server', () => {
+  sameSet(kotlinEnumSerials(androidNotifications, 'AckAction'), ackStates, 'Android ack action values');
+  sameSet(kotlinEnumSerials(androidNotifications, 'NotificationPriority'), priorities, 'Android priority values');
+  sameSet(kotlinEnumSerials(androidCategoriesFile, 'AppCategory'), categories, 'Android app category values');
+});
+
+// ---------- WebUI ----------
+
+check('WebUI request bodies use server field names', () => {
+  const app = read('server/internal/webui/assets/app.js');
+  subset(jsRequestBodyKeys(app, "api('/api/v1/focus'"), serverFocusFields, 'WebUI focus request');
+  subset(jsRequestBodyKeys(app, "api('/api/v1/notifications',"), serverCreateNotificationFields, 'WebUI create notification request');
+  assert(app.includes('durationSeconds: minutes * 60'), 'WebUI focus must send durationSeconds, not minutes');
+  assert(!app.includes('deviceId=webui'), 'WebUI must not claim notifications using deviceId=webui');
+});
+
+check('WebUI enum values and defaults match server', () => {
+  const html = read('server/internal/webui/assets/index.html');
+  sameSet(htmlSelectValues(html, 'tPriority'), priorities, 'WebUI priority options');
+  sameSet(htmlSelectValues(html, 'tPolicy'), policies, 'WebUI policy options');
+  assert(htmlSelectedValue(html, 'tPriority') === defaultPriority,
+    `WebUI default priority is ${htmlSelectedValue(html, 'tPriority')}, server default is ${defaultPriority}`);
+  assert(htmlSelectedValue(html, 'tPolicy') === defaultPolicy,
+    `WebUI default policy is ${htmlSelectedValue(html, 'tPolicy')}, server default is ${defaultPolicy}`);
+
+  const focusHandler = extractGoFunction('server/internal/api/handlers_control.go', 'handleStartFocus');
+  assert(/duration = 25 \* 60/.test(focusHandler), 'server focus default changed from 25 minutes');
+  assert(/btnFocus25'\)\.addEventListener\('click', \(\) => startFocus\(25\)\)/.test(read('server/internal/webui/assets/app.js')),
+    'WebUI 25-minute focus button must match server default unit');
+});
+
+console.log(`contract checks: ${passed} passed, ${failures.length} failed`);
+if (failures.length) {
+  process.exitCode = 1;
+}

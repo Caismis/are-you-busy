@@ -178,6 +178,21 @@ func TestClampPoll(t *testing.T) {
 	}
 }
 
+func TestNextPollDelayDoesNotPostponePendingAck(t *testing.T) {
+	if got := nextPollDelay(5*time.Minute, 15*time.Second, true); got != pendingAckRetryPeriod {
+		t.Fatalf("pending ack delay = %v, want %v", got, pendingAckRetryPeriod)
+	}
+	if got := nextPollDelay(5*time.Minute, 15*time.Second, false); got != maxPollPeriod {
+		t.Fatalf("normal delay = %v, want %v", got, maxPollPeriod)
+	}
+	if got := nextPollDelay(0, 15*time.Second, true); got != pendingAckRetryPeriod {
+		t.Fatalf("configured pending delay = %v, want %v", got, pendingAckRetryPeriod)
+	}
+	if got := nextPollDelay(0, time.Second, true); got != time.Second {
+		t.Fatalf("short configured delay = %v, want 1s", got)
+	}
+}
+
 func TestPollDeduplicates(t *testing.T) {
 	src := &fakeSource{lists: [][]protocol.Notification{
 		{notif("n1", "normal")},
@@ -198,6 +213,29 @@ func TestPollDeduplicates(t *testing.T) {
 	}
 	if len(ack.acks) != 2 {
 		t.Errorf("acked %d times, want original ack plus duplicate confirmation", len(ack.acks))
+	}
+}
+
+type permanentTestError struct{}
+
+func (permanentTestError) Error() string   { return "permanent rejection" }
+func (permanentTestError) Permanent() bool { return true }
+
+func TestPermanentAckRejectionIsNotRetried(t *testing.T) {
+	store, _ := openDeliveryStore(t, 10)
+	src := &fakeSource{lists: [][]protocol.Notification{{notif("n1", "normal")}}}
+	ack := &fakeAcker{failAll: permanentTestError{}}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source: src, Acker: ack, Notifier: &fakeNotifier{}, DeliveryStore: store,
+	})
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if w.hasAnyUnacked() {
+		t.Fatal("permanent ack rejection must not enter retry loop")
+	}
+	if len(store.PendingAcks()) != 0 {
+		t.Fatalf("permanent ack rejection left persisted retry: %#v", store.PendingAcks())
 	}
 }
 
@@ -314,6 +352,7 @@ func TestAckFailureRetriedWithoutReshow(t *testing.T) {
 		t.Fatalf("Poll 2: %v", err)
 	}
 	if len(ack.acks) != 1 {
+		// 补发上一轮失败的 delivered ACK 本身就是 lease 确认；不需要为重复下发再发一次。
 		t.Fatalf("ack should be retried on second poll, got %+v", ack.acks)
 	}
 	if len(notifier.shown) != 1 {

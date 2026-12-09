@@ -7,9 +7,9 @@
 // server 的 breakpoint 调度器只在「通知窗口」打开时返回通知，并在响应里给
 // nextPollAfterSeconds 建议下次拉取间隔，客户端尊重这个值，避免空转。
 //
-// 重复保护：server 在 pending 时会原子领取并标记为 delivered，客户端再做一层
-// 短期去重（DedupeTTL），防止网络重试导致同一条通知弹两次；重复下发不弹第二次，
-// 但仍要补 delivered ACK 来确认 server 的租约重试。
+// 重复保护：server 在 pending 时会原子领取并标记为 delivered。客户端用
+// 持久化投递记录做幂等，防止崩溃重启或确认租约重投导致同一条通知弹两次；
+// 重复下发不弹第二次，但仍要补 delivered ACK 来确认 server 的租约重试。
 package notify
 
 import (
@@ -25,8 +25,9 @@ import (
 
 // 轮询间隔的允许范围（server 的 nextPollAfterSeconds 会被夹到这个区间）。
 const (
-	minPollPeriod = 5 * time.Second
-	maxPollPeriod = 5 * time.Minute
+	minPollPeriod         = 5 * time.Second
+	maxPollPeriod         = 5 * time.Minute
+	pendingAckRetryPeriod = 5 * time.Second
 )
 
 // Notifier 展示一条 Windows 原生通知。
@@ -64,24 +65,28 @@ type Options struct {
 	PollPeriodFn func() time.Duration
 	// DeviceIDFn 返回当前设备 ID，用于配置热更新；返回空串表示保持 DeviceID。
 	DeviceIDFn func() string
-	// DedupeTTL 是同一条通知在这个时间窗内只弹一次。
+	// DedupeTTL 是没有持久化投递记录时的内存去重窗口。
 	DedupeTTL time.Duration
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// DeliveryStore 是可选的持久化投递记录；生产路径必须提供，
+	// 否则进程重启后 server 重投会造成重复弹窗，崩溃前未送达的 ACK 也无法恢复。
+	DeliveryStore *DeliveryStore
+	Logger        *slog.Logger
+	Now           func() time.Time
 }
 
 // Worker 轮询待投递通知并弹窗。
 type Worker struct {
-	deviceID     string
-	source       Source
-	acker        Acker
-	notifier     Notifier
-	pollPeriod   time.Duration
-	pollPeriodFn func() time.Duration
-	deviceIDFn   func() string
-	dedupeTTL    time.Duration
-	logger       *slog.Logger
-	now          func() time.Time
+	deviceID      string
+	source        Source
+	acker         Acker
+	notifier      Notifier
+	pollPeriod    time.Duration
+	pollPeriodFn  func() time.Duration
+	deviceIDFn    func() string
+	dedupeTTL     time.Duration
+	deliveryStore *DeliveryStore
+	logger        *slog.Logger
+	now           func() time.Time
 
 	mu      sync.Mutex
 	seen    map[string]time.Time
@@ -118,20 +123,27 @@ func NewWorker(opts Options) (*Worker, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Worker{
-		deviceID:     opts.DeviceID,
-		source:       opts.Source,
-		acker:        opts.Acker,
-		notifier:     opts.Notifier,
-		pollPeriod:   opts.PollPeriod,
-		pollPeriodFn: opts.PollPeriodFn,
-		deviceIDFn:   opts.DeviceIDFn,
-		dedupeTTL:    opts.DedupeTTL,
-		logger:       opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
-		now:          opts.Now,
-		seen:         make(map[string]time.Time),
-		unacked:      make(map[string]protocol.AckRequest),
-	}, nil
+	w := &Worker{
+		deviceID:      opts.DeviceID,
+		source:        opts.Source,
+		acker:         opts.Acker,
+		notifier:      opts.Notifier,
+		pollPeriod:    opts.PollPeriod,
+		pollPeriodFn:  opts.PollPeriodFn,
+		deviceIDFn:    opts.DeviceIDFn,
+		dedupeTTL:     opts.DedupeTTL,
+		deliveryStore: opts.DeliveryStore,
+		logger:        opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
+		now:           opts.Now,
+		seen:          make(map[string]time.Time),
+		unacked:       make(map[string]protocol.AckRequest),
+	}
+	if w.deliveryStore != nil {
+		for id, req := range w.deliveryStore.PendingAcks() {
+			w.unacked[id] = req
+		}
+	}
+	return w, nil
 }
 
 // Run 持续轮询，直到 ctx 取消。
@@ -142,11 +154,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		if err != nil && !errors.Is(err, context.Canceled) {
 			w.logger.Warn("poll pending notifications failed", "error", err)
 		}
-		if suggested > 0 {
-			next = clampPoll(suggested)
-		} else {
-			next = w.currentPollPeriod()
-		}
+		next = nextPollDelay(suggested, w.currentPollPeriod(), w.hasAnyUnacked())
 		timer := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
@@ -216,14 +224,14 @@ func (w *Worker) HandleActivation(id string) {
 	if id == "" {
 		return
 	}
-	req := protocol.NewAck(protocol.AckStateRead, "")
-	if err := w.acker.AckNotification(context.Background(), id, req); err != nil {
-		w.logger.Warn("ack activation failed, will retry", "id", id, "error", err)
-		w.mu.Lock()
-		w.unacked[id] = req
-		w.mu.Unlock()
-		return
+	// 能点击就证明系统 notification 已经展示过；即使投递缓存刚好被驱逐，
+	// 这次激活本身也足以恢复幂等记录。
+	if w.deliveryStore != nil {
+		if err := w.deliveryStore.MarkShown(id, w.now()); err != nil {
+			w.logger.Warn("persist activated notification failed", "id", id, "error", err)
+		}
 	}
+	w.ack(context.Background(), id, protocol.AckStateRead, "")
 	w.logger.Debug("notification marked read", "id", id)
 }
 
@@ -284,11 +292,35 @@ func (w *Worker) Close() error {
 // ack 立即上报，失败则记录下来在下一轮重试。
 func (w *Worker) ack(ctx context.Context, id, state, errMsg string) {
 	req := protocol.NewAck(state, errMsg)
+	w.mu.Lock()
+	pending, alreadyPending := w.unacked[id]
+	w.mu.Unlock()
+	if alreadyPending && pending == req {
+		return
+	}
+	// 先持久化 ACK 意图再发送：崩溃发生在网络调用前后任意位置时，
+	// 重启后都能补发；成功后来不及清除只会导致一次幂等重试，不会丢确认。
+	if w.deliveryStore != nil {
+		if err := w.deliveryStore.SetPendingAck(id, req); err != nil {
+			w.logger.Warn("persist pending ack failed", "id", id, "error", err)
+		}
+	}
 	if err := w.acker.AckNotification(ctx, id, req); err != nil {
+		if isPermanentAckError(err) {
+			w.clearPendingAck(id, req)
+			w.logger.Warn("ack permanently rejected, dropping retry", "id", id, "state", state, "error", err)
+			return
+		}
 		w.mu.Lock()
 		w.unacked[id] = req
 		w.mu.Unlock()
 		w.logger.Warn("ack failed, will retry", "id", id, "state", state, "error", err)
+		return
+	}
+	if w.deliveryStore != nil {
+		if storeErr := w.deliveryStore.ClearPendingAck(id, req); storeErr != nil {
+			w.logger.Warn("clear persisted ack failed", "id", id, "error", storeErr)
+		}
 	}
 }
 
@@ -308,14 +340,41 @@ func (w *Worker) retryUnacked(ctx context.Context) map[string]bool {
 			if errors.Is(err, context.Canceled) {
 				return attempted
 			}
+			if isPermanentAckError(err) {
+				w.clearPendingAck(id, req)
+				w.logger.Warn("ack retry permanently rejected, dropping retry", "id", id, "error", err)
+				continue
+			}
 			w.logger.Debug("ack retry failed", "id", id, "error", err)
 			continue
 		}
-		w.mu.Lock()
-		delete(w.unacked, id)
-		w.mu.Unlock()
+		w.clearPendingAck(id, req)
 	}
 	return attempted
+}
+
+type permanentAckError interface {
+	Permanent() bool
+}
+
+// isPermanentAckError 识别 server 明确拒绝的协议错误。网络错误、超时、
+// 401/403 错配 token 和 5xx 都值得重试；400/409 这类状态机拒绝重试不会改变结果。
+func isPermanentAckError(err error) bool {
+	var permanent permanentAckError
+	return errors.As(err, &permanent) && permanent.Permanent()
+}
+
+func (w *Worker) clearPendingAck(id string, req protocol.AckRequest) {
+	w.mu.Lock()
+	if current, ok := w.unacked[id]; ok && current == req {
+		delete(w.unacked, id)
+	}
+	w.mu.Unlock()
+	if w.deliveryStore != nil {
+		if err := w.deliveryStore.ClearPendingAck(id, req); err != nil {
+			w.logger.Warn("clear persisted ack failed", "id", id, "error", err)
+		}
+	}
 }
 
 func (w *Worker) hasUnacked(id string) bool {
@@ -327,17 +386,26 @@ func (w *Worker) hasUnacked(id string) bool {
 
 func (w *Worker) isSeen(id string, now time.Time) bool {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.pruneLocked(now)
 	at, ok := w.seen[id]
-	return ok && now.Sub(at) < w.dedupeTTL
+	seenInMemory := ok && now.Sub(at) < w.dedupeTTL
+	w.mu.Unlock()
+	if seenInMemory {
+		return true
+	}
+	return w.deliveryStore != nil && w.deliveryStore.Contains(id)
 }
 
 func (w *Worker) markSeen(id string, now time.Time) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.pruneLocked(now)
 	w.seen[id] = now
+	w.mu.Unlock()
+	if w.deliveryStore != nil {
+		if err := w.deliveryStore.MarkShown(id, now); err != nil {
+			w.logger.Warn("persist shown notification failed", "id", id, "error", err)
+		}
+	}
 }
 
 func (w *Worker) pruneLocked(now time.Time) {
@@ -349,6 +417,25 @@ func (w *Worker) pruneLocked(now time.Time) {
 			delete(w.seen, id)
 		}
 	}
+}
+
+// nextPollDelay 计算下一轮间隔。server 的建议可以推迟普通拉取，但不能推迟
+// 未确认 ACK 的重试；否则确认租约可能在下一轮重试前就超时。
+func nextPollDelay(suggested, fallback time.Duration, hasUnacked bool) time.Duration {
+	next := fallback
+	if suggested > 0 {
+		next = clampPoll(suggested)
+	}
+	if hasUnacked && next > pendingAckRetryPeriod {
+		return pendingAckRetryPeriod
+	}
+	return next
+}
+
+func (w *Worker) hasAnyUnacked() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.unacked) > 0
 }
 
 // currentPollPeriod 返回当前配置的轮询间隔。

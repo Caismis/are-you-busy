@@ -215,8 +215,13 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
 - 弹窗失败 ack `state=failed` 并带上错误文本：server 会把通知退回队列稍后重投
   （超过最大尝试次数才过期）。这比直接 ack delivered 更不容易丢通知。
 - 通知在展示前已过期则 ack `state=failed` 并说明原因，不再展示；`dismissed` 只用于用户真实划过/关闭。
-- 客户端做 10 分钟去重，防止网络重试导致同一条弹两次；弹窗失败的条目不标记去重，
-  这样 server 重投时还能再试。
+- 客户端用 `%APPDATA%\attention-gateway\delivered-notifications.json` 持久化已弹出 id
+  （已展示记录容量 512，超出淘汰最旧；未确认 ACK 不淘汰），进程重启后也不会因 server 重投重复弹窗；重复下发不会再弹，
+  但会补 `delivered` ACK，避免 server 把成功投递误判成丢失。
+- ACK 意图先落盘再发送，server 收到后才清除；进程崩溃或断网重启后会继续补发。
+  有未确认 ACK 时下一轮最多等 5 秒，server 的 `nextPollAfterSeconds` 只推迟普通拉取，
+  不能推迟 ACK 重试。server 明确返回不可重试的 4xx 时才放弃重试，避免 tight loop。
+  弹窗失败的条目不标记已展示，这样 server 重投时还能再试。
 - Windows 原生通知用**托盘气泡**（`Shell_NotifyIconW` + `NIF_INFO`）：
   Win10/11 会渲染成标准系统通知并进入通知中心，且不需要 COM/WinRT 初始化。
   限制：一次只显示一条（后一条替换前一条），不支持按钮/输入框。

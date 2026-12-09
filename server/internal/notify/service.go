@@ -142,7 +142,8 @@ func (s *Service) Count(ctx context.Context, f store.NotificationFilter) (int, e
 	return s.st.CountNotifications(ctx, f)
 }
 
-// Update 在 queued/scheduled 状态下修改通知内容。
+// Update 修改仍未被任何设备领取的 queued/scheduled 通知。
+// 一旦发生过领取，即使租约恢复重新入队也不能再编辑，因为客户端可能已经展示过旧内容。
 // mutate 只能修改字段，不能修改状态；返回错误会中止更新。
 func (s *Service) Update(ctx context.Context, id string, mutate func(*store.Notification) error) (store.Notification, error) {
 	n, err := s.Get(ctx, id)

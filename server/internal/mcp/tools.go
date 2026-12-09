@@ -94,10 +94,11 @@ delivered, read, dismissed, expired, cancelled.`,
 	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
 		Name:  "update_notification",
 		Title: "Update notification",
-		Description: `Change the content or scheduling of a notification that is still queued or scheduled.
-Only the fields you provide change; omit everything you do not want to touch. At least one
-field besides id is required. Delivered, read, dismissed, expired, and cancelled
-notifications cannot be updated. Use cancel_notification to stop delivery entirely.`,
+		Description: `Change the content or scheduling of a notification that is still queued or scheduled
+and has not been claimed by any device. Only the fields you provide change; omit everything
+you do not want to touch. At least one field besides id is required. Once a device has claimed
+a notification it cannot be edited, even if lease recovery requeues it; cancel it and create a
+replacement instead. Use cancel_notification to stop delivery entirely.`,
 		InputSchema:  updateNotificationInputSchema(),
 		OutputSchema: notificationOutputSchema(),
 		Annotations:  toolAnnotations("Update notification", false, true, true, false),

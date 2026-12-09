@@ -389,6 +389,33 @@ func TestUpdateAndCancel(t *testing.T) {
 	}
 }
 
+func TestCannotEditAfterClaimRecoveryRequeue(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	n := submit(t, svc, SubmitInput{Title: "旧标题"})
+
+	claimed, err := svc.ClaimDue(ctx, t0, "android-1", 1, nil)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != StateQueued {
+		t.Fatalf("recovered state = %q, want queued", stored.State)
+	}
+	if _, err := svc.Update(ctx, n.ID, func(x *store.Notification) error {
+		x.Title = "新标题"
+		return nil
+	}); !errors.Is(err, ErrInvalidState) {
+		t.Fatalf("update after claim recovery err = %v, want ErrInvalidState", err)
+	}
+}
+
 func TestExpireDueAndCount(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()

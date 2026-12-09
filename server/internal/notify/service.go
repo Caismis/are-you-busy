@@ -152,6 +152,12 @@ func (s *Service) Update(ctx context.Context, id string, mutate func(*store.Noti
 	if !Pending(n.State) {
 		return store.Notification{}, fmt.Errorf("%w: notification %s is %s, cannot update", ErrInvalidState, id, n.State)
 	}
+	if n.Attempts > 0 || n.DeliveredAt != nil {
+		return store.Notification{}, fmt.Errorf(
+			"%w: notification %s was already claimed; cancel it and create a replacement instead of editing",
+			ErrInvalidState, id,
+		)
+	}
 	originalState := n.State
 	if mutate != nil {
 		if err := mutate(&n); err != nil {

@@ -178,7 +178,20 @@ class SecretStoreTest {
     }
 
     @Test
-    fun `损坏标记在成功读到后复位`() {
+    fun `损坏标记不会因为清理后的空读被吞掉`() {
+        val backend = FakeBackend(failRead = true)
+        val store = SecretStore(backend)
+
+        assertEquals("", store.readToken())
+        assertTrue(store.lastReadWasBroken)
+
+        backend.failRead = false
+        assertEquals("坏值已经在第一次读取时清掉，第二次读到的是空", "", store.readToken())
+        assertTrue("UI 还没机会提示前，空读不能把损坏标记复位", store.lastReadWasBroken)
+    }
+
+    @Test
+    fun `损坏标记在用户成功重写后复位`() {
         val backend = FakeBackend(failRead = true)
         val store = SecretStore(backend)
         store.readToken()

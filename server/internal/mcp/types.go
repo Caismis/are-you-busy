@@ -180,26 +180,27 @@ func (s NotificationState) cancellable() bool {
 
 // Notification 是通知的完整表示，用于所有通知类工具的输出。
 type Notification struct {
-	ID             string            `json:"id" jsonschema:"Server-assigned notification id (UUID)."`
-	SourceAgent    string            `json:"sourceAgent" jsonschema:"Id of the agent that submitted the notification."`
-	Title          string            `json:"title" jsonschema:"Short notification title."`
-	Body           string            `json:"body,omitempty" jsonschema:"Longer notification body; may be empty."`
-	Priority       Priority          `json:"priority" jsonschema:"urgent, high, normal, or low."`
-	DeliveryPolicy DeliveryPolicy    `json:"deliveryPolicy" jsonschema:"immediate, next_breakpoint, or batch."`
-	Category       string            `json:"category,omitempty" jsonschema:"Optional caller-defined category such as task_done, approval, or error."`
-	State          NotificationState `json:"state" jsonschema:"Current lifecycle state: queued, scheduled, delivered, read, dismissed, expired, or cancelled."`
-	TargetDevice   string            `json:"targetDevice,omitempty" jsonschema:"Optional device id the notification is targeted at; empty means any device."`
-	DeliverAfter   *time.Time        `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time, if one was requested."`
-	ExpiresAt      *time.Time        `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification will not be delivered."`
-	ScheduledFor   *time.Time        `json:"scheduledFor,omitempty" jsonschema:"RFC3339 UTC time the server currently plans to deliver it, if scheduled."`
-	DeliveredAt    *time.Time        `json:"deliveredAt,omitempty" jsonschema:"RFC3339 UTC time the notification was delivered."`
-	ReadAt         *time.Time        `json:"readAt,omitempty" jsonschema:"RFC3339 UTC time the user read the notification."`
-	DismissedAt    *time.Time        `json:"dismissedAt,omitempty" jsonschema:"RFC3339 UTC time the user dismissed the notification."`
-	Attempts       int               `json:"attempts,omitempty" jsonschema:"Number of delivery attempts made so far."`
-	LastError      string            `json:"lastError,omitempty" jsonschema:"Last delivery error, if any."`
-	Metadata       map[string]any    `json:"metadata,omitempty" jsonschema:"Optional caller-defined JSON object, echoed back unchanged."`
-	CreatedAt      time.Time         `json:"createdAt" jsonschema:"RFC3339 UTC creation time."`
-	UpdatedAt      time.Time         `json:"updatedAt" jsonschema:"RFC3339 UTC last-modified time."`
+	ID                  string            `json:"id" jsonschema:"Server-assigned notification id (UUID)."`
+	SourceAgent         string            `json:"sourceAgent" jsonschema:"Id of the agent that submitted the notification."`
+	Title               string            `json:"title" jsonschema:"Short notification title."`
+	Body                string            `json:"body,omitempty" jsonschema:"Longer notification body; may be empty."`
+	Priority            Priority          `json:"priority" jsonschema:"urgent, high, normal, or low."`
+	DeliveryPolicy      DeliveryPolicy    `json:"deliveryPolicy" jsonschema:"immediate, next_breakpoint, or batch."`
+	Category            string            `json:"category,omitempty" jsonschema:"Optional caller-defined category such as task_done, approval, or error."`
+	State               NotificationState `json:"state" jsonschema:"Current lifecycle state: queued, scheduled, delivered, read, dismissed, expired, or cancelled."`
+	TargetDevice        string            `json:"targetDevice,omitempty" jsonschema:"Optional device id the notification is targeted at; empty means any device."`
+	DeliverAfter        *time.Time        `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time, if one was requested."`
+	ExpiresAt           *time.Time        `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification will not be delivered."`
+	ScheduledFor        *time.Time        `json:"scheduledFor,omitempty" jsonschema:"RFC3339 UTC time the server currently plans to deliver it, if scheduled."`
+	DeliveredAt         *time.Time        `json:"deliveredAt,omitempty" jsonschema:"RFC3339 UTC time a device most recently claimed the notification for delivery."`
+	DeliveryConfirmedAt *time.Time        `json:"deliveryConfirmedAt,omitempty" jsonschema:"RFC3339 UTC time the client confirmed the delivery, if it has."`
+	ReadAt              *time.Time        `json:"readAt,omitempty" jsonschema:"RFC3339 UTC time the user read the notification."`
+	DismissedAt         *time.Time        `json:"dismissedAt,omitempty" jsonschema:"RFC3339 UTC time the user dismissed the notification."`
+	Attempts            int               `json:"attempts,omitempty" jsonschema:"Number of delivery attempts made so far."`
+	LastError           string            `json:"lastError,omitempty" jsonschema:"Last delivery error, if any."`
+	Metadata            map[string]any    `json:"metadata,omitempty" jsonschema:"Optional caller-defined JSON object, echoed back unchanged."`
+	CreatedAt           time.Time         `json:"createdAt" jsonschema:"RFC3339 UTC creation time."`
+	UpdatedAt           time.Time         `json:"updatedAt" jsonschema:"RFC3339 UTC last-modified time."`
 }
 
 // NotificationFilter 是 list_notifications 的查询条件。

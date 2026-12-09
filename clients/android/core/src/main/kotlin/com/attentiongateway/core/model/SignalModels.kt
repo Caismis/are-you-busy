@@ -51,9 +51,8 @@ data class SignalPayload(
 /**
  * 上报给 `POST /api/v1/signals` 的单条记录。
  *
- * **不确定点**：ARCHITECTURE.md 说该接口「支持批量」，但没写批量时的报文形状。
- * 客户端采取的策略（见 [com.attentiongateway.core.api.SignalBatchShape]）：
- * 一条时发单个对象，多条时发 JSON 数组。两种形状 server 都必须能解，代码里对两处都有注释。
+ * server 契约已确定：一条时发单个对象，多条时发 JSON 数组，两种形状都接受。
+ * 客户端按条数自动选择（见 [com.attentiongateway.core.api.SignalBatchShape]）。
  */
 @Serializable
 data class RawSignal(

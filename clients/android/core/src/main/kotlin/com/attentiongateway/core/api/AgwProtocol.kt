@@ -13,10 +13,9 @@ class AgwContractException(message: String, cause: Throwable? = null) : Exceptio
 /**
  * `POST /api/v1/signals` 的报文形状。
  *
- * **不确定点**：ARCHITECTURE.md 只说「支持批量」，没写批量形状。
+ * server 契约已确定：单条对象和 JSON 数组都接受。
  * 客户端的选择：1 条发单个对象（和文档示例一致），多条发数组。
- * 这样最保守——单条时任何按示例实现的 server 都能解；批量时数组是最自然的扩展。
- * 如果后端最终只接受 `{"signals":[...]}` 包装，改这一个对象即可，队列不用动。
+ * `WRAPPED` 只保留为早期草案的兼容形状，默认上报不使用。
  */
 enum class SignalBatchShape {
     SINGLE_OBJECT,
@@ -55,11 +54,10 @@ object SignalBatcher {
 /**
  * `GET /api/v1/notifications/pending?deviceId=` 的响应解析。
  *
- * **不确定点**：响应包装形状未定。这里同时接受：
+ * server 当前返回 `{"notifications": [...]}`。这里仍宽容接受早期/代理可能产生的形状：
  * - `[ {...}, {...} ]`
  * - `{"notifications": [...]}` / `{"items": [...]}` / `{"data": [...]}` / `{"results": [...]}`
  * - 单个通知对象 `{ "id": ..., "title": ... }`
- * 后端定稿后，把多余的兼容分支删掉即可，测试里每种形状都有用例。
  */
 object PendingNotificationsParser {
 

@@ -28,49 +28,51 @@ type pullResponse struct {
 }
 
 type notificationDTO struct {
-	ID             string          `json:"id"`
-	SourceAgent    string          `json:"sourceAgent"`
-	Title          string          `json:"title"`
-	Body           string          `json:"body"`
-	Priority       string          `json:"priority"`
-	DeliveryPolicy string          `json:"deliveryPolicy"`
-	Category       string          `json:"category,omitempty"`
-	State          string          `json:"state"`
-	TargetDevice   string          `json:"targetDevice,omitempty"`
-	DeliverAfter   *time.Time      `json:"deliverAfter"`
-	ExpiresAt      *time.Time      `json:"expiresAt"`
-	ScheduledFor   *time.Time      `json:"scheduledFor,omitempty"`
-	DeliveredAt    *time.Time      `json:"deliveredAt,omitempty"`
-	ReadAt         *time.Time      `json:"readAt,omitempty"`
-	DismissedAt    *time.Time      `json:"dismissedAt,omitempty"`
-	Attempts       int             `json:"attempts"`
-	LastError      string          `json:"lastError,omitempty"`
-	Metadata       json.RawMessage `json:"metadata,omitempty"`
-	CreatedAt      time.Time       `json:"createdAt"`
-	UpdatedAt      time.Time       `json:"updatedAt"`
+	ID                  string          `json:"id"`
+	SourceAgent         string          `json:"sourceAgent"`
+	Title               string          `json:"title"`
+	Body                string          `json:"body"`
+	Priority            string          `json:"priority"`
+	DeliveryPolicy      string          `json:"deliveryPolicy"`
+	Category            string          `json:"category,omitempty"`
+	State               string          `json:"state"`
+	TargetDevice        string          `json:"targetDevice,omitempty"`
+	DeliverAfter        *time.Time      `json:"deliverAfter"`
+	ExpiresAt           *time.Time      `json:"expiresAt"`
+	ScheduledFor        *time.Time      `json:"scheduledFor,omitempty"`
+	DeliveredAt         *time.Time      `json:"deliveredAt,omitempty"`
+	DeliveryConfirmedAt *time.Time      `json:"deliveryConfirmedAt,omitempty"`
+	ReadAt              *time.Time      `json:"readAt,omitempty"`
+	DismissedAt         *time.Time      `json:"dismissedAt,omitempty"`
+	Attempts            int             `json:"attempts"`
+	LastError           string          `json:"lastError,omitempty"`
+	Metadata            json.RawMessage `json:"metadata,omitempty"`
+	CreatedAt           time.Time       `json:"createdAt"`
+	UpdatedAt           time.Time       `json:"updatedAt"`
 }
 
 func toNotificationDTO(n store.Notification) notificationDTO {
 	dto := notificationDTO{
-		ID:             n.ID,
-		SourceAgent:    n.SourceAgent,
-		Title:          n.Title,
-		Body:           n.Body,
-		Priority:       n.Priority,
-		DeliveryPolicy: n.DeliveryPolicy,
-		Category:       n.Category,
-		State:          n.State,
-		TargetDevice:   n.TargetDevice,
-		DeliverAfter:   n.DeliverAfter,
-		ExpiresAt:      n.ExpiresAt,
-		ScheduledFor:   n.ScheduledFor,
-		DeliveredAt:    n.DeliveredAt,
-		ReadAt:         n.ReadAt,
-		DismissedAt:    n.DismissedAt,
-		Attempts:       n.Attempts,
-		LastError:      n.LastError,
-		CreatedAt:      n.CreatedAt,
-		UpdatedAt:      n.UpdatedAt,
+		ID:                  n.ID,
+		SourceAgent:         n.SourceAgent,
+		Title:               n.Title,
+		Body:                n.Body,
+		Priority:            n.Priority,
+		DeliveryPolicy:      n.DeliveryPolicy,
+		Category:            n.Category,
+		State:               n.State,
+		TargetDevice:        n.TargetDevice,
+		DeliverAfter:        n.DeliverAfter,
+		ExpiresAt:           n.ExpiresAt,
+		ScheduledFor:        n.ScheduledFor,
+		DeliveredAt:         n.DeliveredAt,
+		DeliveryConfirmedAt: n.DeliveryConfirmedAt,
+		ReadAt:              n.ReadAt,
+		DismissedAt:         n.DismissedAt,
+		Attempts:            n.Attempts,
+		LastError:           n.LastError,
+		CreatedAt:           n.CreatedAt,
+		UpdatedAt:           n.UpdatedAt,
 	}
 	if len(n.Metadata) > 0 {
 		dto.Metadata = json.RawMessage(n.Metadata)

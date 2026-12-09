@@ -286,4 +286,27 @@ func TestTickExpiresNotifications(t *testing.T) {
 	}
 }
 
+func TestTickRecoversUnconfirmedDelivery(t *testing.T) {
+	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	h := newHarness(t, base)
+	ctx := context.Background()
+	n := h.submit("审批", notify.PriorityUrgent, notify.PolicyImmediate, "android-1")
+
+	res := h.pull("android-1", 1, base)
+	if len(res.Notifications) != 1 {
+		t.Fatalf("claimed = %d, want 1", len(res.Notifications))
+	}
+	h.advance(3 * time.Minute)
+	if _, err := h.sch.Tick(ctx, h.at()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.ns.Get(ctx, n.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != notify.StateQueued {
+		t.Fatalf("state = %q, want queued after confirmation timeout", got.State)
+	}
+}
+
 func ptrTime(t time.Time) *time.Time { return &t }

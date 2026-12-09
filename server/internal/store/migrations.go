@@ -112,6 +112,13 @@ CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(to_agent, state, creat
 	// 与设备凭证（/api/v1/* 用的 AGW_TOKEN 环境变量）完全分开：本表只服务
 	// MCP 传输层，两套凭证互不通用。只存 sha256(token) 的十六进制，不存明文。
 	v2AgentCredentials,
+
+	// v3: 显式区分「server 已发放」和「客户端已确认」。
+	// 只靠 updated_at == delivered_at 会把无关字段更新误当成确认。
+	v3NotificationDeliveryConfirmation,
+
+	// v4: 给 v2 遗留的未确认 delivered 行保留一次恢复重试。
+	v4LegacyDeliveryRetryBudget,
 }
 
 // v2AgentCredentials 建表语句单独成常量，便于测试描述 schema。
@@ -135,4 +142,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_credentials_active_agent
     ON agent_credentials(agent_id) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_agent_credentials_agent ON agent_credentials(agent_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_agent_credentials_revoked ON agent_credentials(revoked_at, created_at DESC);
+`
+
+const v3NotificationDeliveryConfirmation = `
+ALTER TABLE notifications ADD COLUMN delivery_confirmed_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_notifications_unconfirmed
+    ON notifications(state, delivery_confirmed_at, delivered_at);
+`
+
+// v4: v2 无法区分「第五次领取后成功 ACK」和「领取后死亡」：旧 ACK 没有确认标记。
+// 升级后给这些 delivered 行保留一次恢复重试（最多仍是五次尝试），避免把可能
+// 未送达的第五条直接判成 expired；代价是少数已成功通知会由客户端去重一次。
+// 独立成 v4：v3 已经可能运行在 review/测试数据库上，迁移历史不能原地改写。
+const v4LegacyDeliveryRetryBudget = `
+UPDATE notifications SET attempts = MIN(attempts, 4)
+WHERE state = 'delivered' AND delivery_confirmed_at IS NULL;
 `

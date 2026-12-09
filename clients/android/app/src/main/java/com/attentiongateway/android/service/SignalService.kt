@@ -290,6 +290,12 @@ class SignalService : Service() {
                     enqueueAck(n.id, AckAction.FAILED, now, "expired")
                     ackQueued = true
                 }
+                for (n in plan.alreadyDelivered) {
+                    // server 领取时已经先标 delivered；重复下发通常意味着它在等确认重试。
+                    // 本地确认这条确实弹出过，必须补 ACK，否则 server 会把可靠的投递误判成丢失。
+                    enqueueAck(n.id, AckAction.DELIVERED, now, null)
+                    ackQueued = true
+                }
                 if (ackQueued) flushOutbox()
             }
             else -> Log.d(TAG, "拉取待投递通知失败: ${result.describe()}")
@@ -392,7 +398,7 @@ class SignalService : Service() {
 
         /**
          * 启动采集。任何失败都只记日志：调用方可能是广播接收器，不能因为它崩掉。
-         * 真正保证最终启动的是 KeepAliveWorker 看门狗。
+         * 真正保证最终启动的是 KeepAliveJobService 看门狗。
          */
         fun start(context: Context) {
             if (isRunning) return

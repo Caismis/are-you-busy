@@ -40,6 +40,10 @@ captures/
 .DS_Store
 Thumbs.db
 
+# ---- Python 验收脚本 ----
+__pycache__/
+*.pyc
+
 # ---- 本地环境 ----
 .env
 .env.local

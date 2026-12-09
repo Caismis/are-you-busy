@@ -16,10 +16,13 @@
 //
 //	queued ──► scheduled ──► delivered ──► read ──► dismissed
 //	   │            │             │
-//	   │            │             └──► queued（投递失败重试）
+//	   │            │             └──► queued（投递失败或领取后无确认重试）
 //	   └────────────┴──► cancelled / expired / dismissed
 //
-// 允许的迁移由 CanTransition 给出；同状态视为幂等迁移。
+// 允许的迁移由 CanTransition 给出；同状态视为幂等迁移。领取超时重新入队后，
+// read/dismissed 仍可从 queued/scheduled 进入，因为用户交互可能比恢复任务晚到。
+// 若通知至少被领取过一次，迟到的 delivered/read/dismissed 仍是用户可能已收到的证据，
+// 会覆盖后续管理性 expired；从未投递就自然过期的通知仍拒绝这些 ACK。
 //
 // # 导出的类型与函数
 //
@@ -42,6 +45,7 @@
 //	                            allow func(store.Notification) bool) ([]store.Notification, error)
 //	func (s *Service) Schedule(ctx context.Context, ids []string, at time.Time) (int, error)
 //	func (s *Service) ExpireDue(ctx context.Context, now time.Time) (int64, error)
+//	func (s *Service) RecoverUnconfirmedDeliveries(ctx context.Context, now time.Time) (int64, error)
 //	func (s *Service) PendingCount(ctx context.Context) (int, error)
 //
 //	func PriorityValid(p string) bool

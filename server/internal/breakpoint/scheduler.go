@@ -134,6 +134,9 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) (Snapshot, error) {
 	if _, err := s.notify.ExpireDue(ctx, now); err != nil {
 		return Snapshot{}, err
 	}
+	if _, err := s.notify.RecoverUnconfirmedDeliveries(ctx, now); err != nil {
+		return Snapshot{}, err
+	}
 	snap, err := s.Evaluate(ctx, now)
 	if err != nil {
 		return Snapshot{}, err

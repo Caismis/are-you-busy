@@ -208,11 +208,13 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
 - 轮询 `GET /api/v1/notifications/pending?deviceId=`，弹窗成功后
   `POST /api/v1/notifications/{id}/ack`（`state=delivered`）；
   用户点击通知再 ack `state=read`。
+  server 领取时会先写 `delivered/attempts`，ACK 才写 `deliveryConfirmedAt`；
+  两分钟没有任何 ACK 会按「领取后丢失」重新入队，所以成功的 delivered ACK 不能省。
 - 尊重 server 响应里的 `nextPollAfterSeconds`：breakpoint 没开窗时它会给较大的间隔，
   客户端夹在 5 秒 ~ 5 分钟之间，避免空转打 server。
 - 弹窗失败 ack `state=failed` 并带上错误文本：server 会把通知退回队列稍后重投
   （超过最大尝试次数才过期）。这比直接 ack delivered 更不容易丢通知。
-- 通知已过期则 ack `state=dismissed`（终态），不再展示。
+- 通知在展示前已过期则 ack `state=failed` 并说明原因，不再展示；`dismissed` 只用于用户真实划过/关闭。
 - 客户端做 10 分钟去重，防止网络重试导致同一条弹两次；弹窗失败的条目不标记去重，
   这样 server 重投时还能再试。
 - Windows 原生通知用**托盘气泡**（`Shell_NotifyIconW` + `NIF_INFO`）：

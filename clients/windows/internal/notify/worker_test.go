@@ -196,8 +196,8 @@ func TestPollDeduplicates(t *testing.T) {
 	if len(notifier.shown) != 1 {
 		t.Errorf("notification shown %d times, want 1", len(notifier.shown))
 	}
-	if len(ack.acks) != 1 {
-		t.Errorf("acked %d times, want 1", len(ack.acks))
+	if len(ack.acks) != 2 {
+		t.Errorf("acked %d times, want original ack plus duplicate confirmation", len(ack.acks))
 	}
 }
 
@@ -221,8 +221,8 @@ func TestPollSkipsExpired(t *testing.T) {
 	if !ok || rec.ID != "n-old" {
 		t.Fatalf("expired notification should still be acked: %v %v", rec, ok)
 	}
-	if rec.Req.State != protocol.AckStateDismissed {
-		t.Errorf("state = %q, want dismissed", rec.Req.State)
+	if rec.Req.State != protocol.AckStateFailed {
+		t.Errorf("state = %q, want failed", rec.Req.State)
 	}
 	if rec.Req.Error == "" {
 		t.Error("ack should carry the reason")
@@ -264,6 +264,34 @@ func TestPollAcksFailedWhenShowFails(t *testing.T) {
 	}
 	if shown != 1 || len(notifier.shown) != 1 {
 		t.Fatalf("retried notification should be shown once, got shown=%d notifier=%v", shown, notifier.shown)
+	}
+}
+
+func TestDuplicateDeliveryConfirmedWithoutReshow(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{
+		{notif("n1", "normal")},
+		{notif("n1", "normal")},
+	}}
+	ack := &fakeAcker{}
+	notifier := &fakeNotifier{}
+	w, _, _, _ := newTestWorker(t, Options{Source: src, Acker: ack, Notifier: notifier})
+
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 1: %v", err)
+	}
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if len(notifier.shown) != 1 {
+		t.Fatalf("notification should not be re-shown, shown = %v", notifier.shown)
+	}
+	if len(ack.acks) != 2 {
+		t.Fatalf("duplicate delivery should be confirmed exactly once after the original ack, got %+v", ack.acks)
+	}
+	for i, rec := range ack.acks {
+		if rec.ID != "n1" || rec.Req.State != protocol.AckStateDelivered {
+			t.Errorf("ack %d = %s %+v, want delivered", i, rec.ID, rec.Req)
+		}
 	}
 }
 

@@ -61,9 +61,6 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
-    // 后台被杀后的兜底看门狗：WorkManager 是最不被国产 ROM 针对的调度器之一
-    implementation(libs.androidx.work.runtime.ktx)
-
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
 

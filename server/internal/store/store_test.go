@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -48,6 +49,78 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 	if version != len(migrations) {
 		t.Fatalf("version after reopen = %d", version)
+	}
+}
+
+func TestMigrationV3AddsDeliveryConfirmationToExistingDB(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agw.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := db.Exec(migrations[i]); err != nil {
+			db.Close()
+			t.Fatalf("apply fixture migration %d: %v", i+1, err)
+		}
+	}
+	_, err = db.Exec(`
+		INSERT INTO notifications (
+		  id, source_agent, title, body, priority, delivery_policy, category, state,
+		  target_device, deliver_after, expires_at, scheduled_for, delivered_at,
+		  read_at, dismissed_at, attempts, last_error, metadata, created_at, updated_at
+		) VALUES
+		  ('old-fifth', 'agent', 'fifth', '', 'normal', 'immediate', '', 'delivered', '', NULL, NULL, NULL, ?, NULL, NULL, 5, '', NULL, ?, ?),
+		  ('old-second', 'agent', 'second', '', 'normal', 'immediate', '', 'delivered', '', NULL, NULL, NULL, ?, NULL, NULL, 2, '', NULL, ?, ?)`,
+		FormatTime(baseTime), FormatTime(baseTime), FormatTime(baseTime),
+		FormatTime(baseTime), FormatTime(baseTime), FormatTime(baseTime),
+	)
+	if err != nil {
+		db.Close()
+		t.Fatalf("seed v2 delivered notifications: %v", err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open v2 fixture with current migrations: %v", err)
+	}
+	defer st.Close()
+	var version int
+	if err := st.DB().QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != len(migrations) {
+		t.Fatalf("version = %d, want %d", version, len(migrations))
+	}
+	var column string
+	err = st.DB().QueryRow(`
+		SELECT name FROM pragma_table_info('notifications') WHERE name = 'delivery_confirmed_at'`).Scan(&column)
+	if err != nil || column != "delivery_confirmed_at" {
+		t.Fatalf("delivery_confirmed_at column = %q, %v", column, err)
+	}
+	attempts := map[string]int{}
+	rows, err := st.DB().Query(`SELECT id, attempts FROM notifications WHERE id IN ('old-fifth', 'old-second')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			t.Fatal(err)
+		}
+		attempts[id] = n
+	}
+	if attempts["old-fifth"] != 4 || attempts["old-second"] != 2 {
+		t.Fatalf("legacy delivered attempts = %v, want fifth capped to 4 and second unchanged", attempts)
 	}
 }
 
@@ -282,6 +355,7 @@ func TestNotificationCRUD(t *testing.T) {
 	}
 
 	got.State = NotificationRead
+	got.DeliveryConfirmedAt = ptrTime(baseTime.Add(30 * time.Second))
 	got.ReadAt = ptrTime(baseTime.Add(time.Minute))
 	got.UpdatedAt = baseTime.Add(time.Minute)
 	if err := st.UpdateNotification(ctx, *got); err != nil {
@@ -291,7 +365,7 @@ func TestNotificationCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again.State != NotificationRead || again.ReadAt == nil {
+	if again.State != NotificationRead || again.ReadAt == nil || again.DeliveryConfirmedAt == nil {
 		t.Errorf("updated = %+v", again)
 	}
 

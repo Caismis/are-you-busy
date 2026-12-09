@@ -543,7 +543,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCollection() {
-        // 先持久化用户意图：如果系统暂时拒绝拉起前台服务，KeepAliveWorker 之后还能按这个开关重试。
+        // 先持久化用户意图：如果系统暂时拒绝拉起前台服务，KeepAliveJobService 之后还能按这个开关重试。
         container.settings.collectionEnabled = true
         val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=

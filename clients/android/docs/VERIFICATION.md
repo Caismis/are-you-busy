@@ -1,0 +1,137 @@
+# Android 验收矩阵与可复现脚本
+
+这份文档把原来散落在 `README.md` 和 `KEEP_ALIVE.md` 里的「必须真机验证」收敛成一张表。
+原则：**能自动化的不再靠记忆；自动脚本覆盖不了的必须明说原因和真机步骤。**
+
+## 怎么跑
+
+环境要求：Python 3.10+、adb（Android SDK platform-tools）、一台已连接的模拟器/手机、debuggable APK。
+让脚本托管 server 时还需要 Go 工具链；没有 Go 可以传 `--server-url` 使用已有 server。
+
+```bash
+# 仓库根目录
+(cd clients/android && ./gradlew assembleDebug)
+./scripts/android-verify.sh --artifacts artifacts/android-verify
+```
+
+默认行为：
+
+- 使用唯一一台已连接的 adb 设备；多设备时加 `--serial <serial>`。
+- 自动编译并启动真实 Go server（自动选择空闲端口，也可用 `--port` 固定），模拟器里的应用通过 `10.0.2.2` 访问。
+- 安装 debug APK、清应用数据、逐项点按/切换/滑动，最后输出每项 `PASS/FAIL/SKIP/MANUAL`。
+- 截图、server 日志和 `android-verify-results.json` 都写到 `--artifacts` 目录。
+- 完整通知时序测试会等 Android 的自然 60 秒轮询，并用 server 的显式 deep_focus 状态证明 normal 会被 breakpoint 门控。
+  因为脚本故意不绕过这个省电节奏，完整跑一轮通常是十几分钟以上，具体取决于通知轮询对齐；调试脚本本身时可加 `--skip-breakpoint-wait` 跳过最后一项。
+
+物理手机跑法：托管 server 会优先用 `adb reverse` 让手机通过 `127.0.0.1` 访问电脑；如果用外部 server，手机能访问的网关地址必须显式传入，例如：
+
+```bash
+export AGW_TOKEN=<网关访问凭证>
+./scripts/android-verify.sh \
+  --server-url http://192.168.1.10:8787 \
+  --app-server-url http://192.168.1.10:8787 \
+  --external-server-is-test
+```
+
+`--external-server-is-test` 是强制确认：Android 验收会真实领取通知，未指定 targetDevice 的通知一旦被这台测试机确认，就不会再投递给你的常用设备。因此外部 gateway 必须是专用测试实例；要验收生产 gateway 本身请另开测试通知/测试设备，不要让脚本直接跑。
+
+外部 server 模式下 token 必须从 `AGW_TOKEN`/`AGW_VERIFY_TOKEN` 环境变量读取，不能作为命令行参数传递；脚本也不能模拟「server 停机后恢复」和「领取后无 ACK 恢复」，对应两项会 SKIP；要跑完整端到端测试请让脚本托管 server。
+
+## 结果语义
+
+- `PASS`：脚本实际观察到了预期行为，不只是编译通过。
+- `FAIL`：行为缺失、状态不可解释，或脚本自身无法建立前置条件。失败都要处理，不允许当 flake 忽略。
+- `SKIP`：用户显式跳过，或当前设备/外部 server 不支持安全执行该项（例如物理机切网络）。
+- `MANUAL`：平台/硬件限制导致无法在这台设备自动判定；必须按下表真机验收。
+
+## 自动化覆盖矩阵
+
+| 原验证项 | 当前状态 | 复现方式 / 限制 |
+|---|---|---|
+| 地址填错只报网络，不误报 token | 已自动化 | `wrong and correct gateway addresses are distinguished` |
+| server 未启动时连接失败、按钮恢复 | 已自动化 | 同一项使用关闭端口模拟 server 未启动 |
+| token 填错显示认证失败 HTTP 401/403 | 已自动化 | `wrong token is rejected with actionable error` |
+| token 留空显示认证失败/必填提示 | 已自动化 | `blank token is rejected with actionable error` |
+| 正常配置显示两段毫秒延迟 | 已自动化 | `wrong and correct gateway addresses are distinguished` 检查 `Connected` 结果 |
+| 测试连接不卡 UI、连点不重复 | 已人工验证 | API 34 验收中按钮可重复操作；连点去重没有独立断言 |
+| 浅色/深色完整渲染 | 已自动化 | `light and dark main screens render`，产物 `01-light.png` / `02-dark.png` |
+| 状态条固定不随内容滚动 | 已自动化 | `status bar remains fixed while content scrolls` |
+| 触控目标 ≥48dp | 已自动化 | `touch targets are at least 48dp`；只测量完整可见控件，半屏裁剪节点不算小 |
+| 状态色之外有文字 | 已自动化/人工复核 | 状态标题与保活状态均有文字；截图人工复核 |
+| token 显示/隐藏 | 已自动化 | `access token masking toggle` |
+| 保活项从系统设置返回后刷新 | 已自动化 | `keep-alive row refreshes after system settings return`（覆盖使用情况访问） |
+| 最大字号不截断/错位 | 已自动化 | `maximum font keeps controls visible`，产物 `03-max-font.png` |
+| 中文/英文首次启动与界面切换 | API 34 已自动化 | `per-app language switches completely`；Android 12 及以下兼容层仍需真机 |
+| 切语言后通知/通道无残留 | 已人工验证 | PR #2 修复英文前台服务残留中文；通道名首次创建后不可变是平台限制 |
+| token 杀进程后仍在 | 已自动化 | `token persists encrypted across process restart` |
+| 旧版明文 token 自动迁移 | 已自动化 | `legacy plaintext token migrates encrypted` |
+| token 不明文落盘、旧明文键删除 | 已自动化 | 同一项用 `run-as` 检查 debug APK 的 shared_prefs |
+| 篡改加密文件不崩溃 | 已自动化 | `tampered token store recovers without crashing`；保持 XML 合法但破坏 ciphertext |
+| 备份恢复/换机后密钥不匹配 | 平台限制 | 当前 `allowBackup=false`，不会发生系统备份恢复；换机需重新填 token |
+| 关闭/重设锁屏密码导致 Keystore 失效 | 未自动化 | 需要真实锁屏凭据操作；预期不崩溃、可重填 |
+| 前台服务与常驻通知 | 已自动化 | `collection starts foreground service and persistent notification` |
+| 电池豁免、用量访问、通知状态 adb 可查 | 已自动化 | `battery/usage/notification states are adb-observable` |
+| JobScheduler 看门狗已排程且生产路径可执行 | 已自动化 | `JobScheduler watchdog is scheduled`；脚本用 `cmd jobscheduler run -f` 强制走同一 job，观察 `Last successful run`，并验证它能把已停止但采集开关仍为开的 SignalService 拉起；不等待自然 15 分钟 |
+| `MY_PACKAGE_REPLACED` 后恢复 | 已自动化 | `MY_PACKAGE_REPLACED reinstall restores collection` |
+| SIGKILL 后恢复链路 | 已自动化 | `SIGKILLed process recovers through watchdog path`；只在可 root 的模拟器运行。为避免反复验收触发 Android 崩溃退避造成假失败，脚本会临时关闭该包的 service-restart-backoff 并在结束后恢复；组合断言 = 看门狗已排程 + 需要时强制跑该 job 能拉起服务，不等待自然 15 分钟 |
+| 锁屏 15 分钟心跳继续 | 手动 | `MANUAL`；按 KEEP_ALIVE.md 在目标 ROM 上验，不用短时代偿冒充通过 |
+| 重启后自动恢复 | 手动 | `MANUAL`；需要真实重启，且结果取决于 OEM 白名单 |
+| 最近任务划掉后恢复 | 手动/需区分语义 | 划掉不等于强杀；stock 上服务通常不死。若进程真被杀，看门狗最坏约 15 分钟，不是 2–3 分钟保证 |
+| 正常通知展示并 ack delivered | 已自动化 | `E2E urgent delivery and user swipe dismissal` 的前半段同时检查系统通知栏 |
+| 用户划掉通知后 ack dismissed | 已自动化 | 同一项实际展开通知栏并滑动 |
+| 关闭通知权限后 failed/requeue，恢复权限后 delivered | 已自动化 | `E2E permission denial requeues and grant delivers` |
+| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据，物理机 SKIP 避免误伤用户网络 |
+| server 停机/恢复不静默丢通知 | 已自动化 | `E2E server outage does not silently lose notification` |
+| 领取后设备死亡/无任何 ACK | 已自动化 | `E2E claim-without-ACK recovery`；脚本用托管 server 数据库做故障注入，把一次 claim 回写成 `delivery_confirmed_at` 为空且超时，随后必须看到重新入队/再领取/客户端确认。server 另有单元测试覆盖达到最大 attempts 后 expired |
+| urgent 立即进入可投递 vs normal 等 breakpoint | 已自动化 | `E2E urgent immediate vs normal breakpoint`；用显式 deep_focus 关闭窗口，再用真实 Android 切应用打开 breakpoint。Android 拉取本身文档化为亮屏 60 秒一轮，所以“立即”指 server 侧不再等待 breakpoint，不承诺秒级 push |
+
+## 国产 ROM / OEM 白名单：模拟器能证什么，不能证什么
+
+API 34 stock emulator 已覆盖：
+
+- 前台服务真的进入 `isForeground=true` 且常驻通知出现在系统通知栏；
+- 电池优化豁免能用 `cmd deviceidle whitelist` 改变并被 `dumpsys/cmd deviceidle` 观察；
+- 使用情况访问能用 `appops` 改变并被应用 `onResume` 正确刷新；
+- 15 分钟 JobScheduler 看门狗已注册，强制执行能把停止的服务拉起；
+- 覆盖安装触发 `MY_PACKAGE_REPLACED` 后服务恢复；
+- root 杀掉进程后 stock Android 的 `START_STICKY` 能快速重建服务。
+
+模拟器不能证明：
+
+- 小米/华为/OPPO/vivo 是否允许 `BOOT_COMPLETED`；
+- 厂商「自启动 / 后台运行 / 后台高耗电 / 应用速冻」白名单状态；
+- 厂商设置页 ComponentName 是否仍存在、是否 exported；
+- 厂商冻结策略下 JobScheduler 是否按时执行。
+
+原因很具体：这些状态不在 Android 公开 API 或 stock `dumpsys` 里，厂商设置应用和私有数据库也不存在于模拟器。
+`dumpsys package` 只能确认本应用的 `BootReceiver` 和 intent filter 已注册/启用，**不能**证明 OEM 白名单已允许自启动。
+脚本因此把它命名为 `boot receiver can be inspected with dumpsys`，不把它误报成「自启动已开启」。
+
+真机验收步骤（每台目标 ROM 都要做）：
+
+1. 按 `KEEP_ALIVE.md` 对应厂商章节打开自启动、后台运行/高耗电、无限制省电。
+2. 确认通知栏常驻通知存在，且用户不能划掉。
+3. 锁屏 15 分钟，回主界面看最近采样/上报时间仍推进。
+4. 重启手机，不解锁或不打开应用等待几分钟，再打开看服务是否恢复。
+5. 最近任务划掉后重进：区分「服务仍在」和「进程真被系统回收后由看门狗恢复」；后者不要按 2–3 分钟硬断言，JobScheduler 周期本身最短 15 分钟。
+6. 若失败，记录厂商、ROM 版本、具体菜单路径和哪个 ComponentName 打不开；不要只写「保活不行」。
+
+## ComponentName 现状
+
+`OemGuide.kt` 的小米、华为、OPPO、vivo 基础候选与公开维护的 AutoStarter 列表（`judemanutd/autostarter`）基本一致。
+本次审查补进了几个已知的分版入口：荣耀独立后的 `com.hihonor.systemmanager`、ColorOS/Realme UI 的
+`com.oplus.safe` / `com.realme.security`、以及旧 OxygenOS 的 `com.oneplus.security`。
+
+一个明确不可当作通用入口的组件是 `com.oplus.battery/com.oplus.startupapp.view.StartupAppListActivity`：
+公开 OnePlus/OPlus 真机报告显示它需要 `oplus.permission.OPLUS_COMPONENT_SAFE`，第三方应用直接跳转会 Permission Denial，
+所以它被记录为已知边界而没有加入候选表。
+
+除这个 permission-protected 入口外，本次没有发现候选表里的 ComponentName 已被可靠证据确认失效。这仍不等于真机可用：
+厂商包不存在于模拟器，`resolveActivity` 无法在这里验证。发现具体 ROM 上打不开时，应按真机验收第 6 条记录并更新 `OemGuide.kt`。
+
+## 仍不建议自动化的项目
+
+- 真实关机/重启：会中断 adb 和测试宿主，且 OEM 差异正是要观察的对象。
+- 15 分钟/30 分钟待机 soak：可以作为夜间任务，不应塞进每次验收脚本让开发者等待。
+- 篡改 Keystore/锁屏凭据：会破坏测试机用户状态，属于高风险手动测试。
+- 厂商白名单：没有公开 API；任何 adb 探测都只能证明 receiver 注册，不能证明厂商许可。

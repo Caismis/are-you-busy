@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -597,6 +598,45 @@ func TestCannotEditAfterClaimRecoveryRequeue(t *testing.T) {
 		return nil
 	}); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("update after claim recovery err = %v, want ErrInvalidState", err)
+	}
+}
+
+func TestScheduleDoesNotOverwriteConcurrentReceipts(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+	ids := make([]string, 0, 24)
+	for i := 0; i < 24; i++ {
+		n := submit(t, svc, SubmitInput{Title: "并发回执"})
+		ids = append(ids, n.ID)
+	}
+
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			if _, err := svc.Ack(ctx, id, AckInput{State: StateRead}); err != nil {
+				t.Errorf("ack read: %v", err)
+			}
+		}(id)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := svc.Schedule(ctx, ids, t0.Add(time.Minute)); err != nil {
+			t.Errorf("schedule: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	for _, id := range ids {
+		got, err := svc.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.State != StateRead || got.ReadAt == nil {
+			t.Fatalf("state after concurrent schedule/ack = %+v, want recorded read", got)
+		}
 	}
 }
 

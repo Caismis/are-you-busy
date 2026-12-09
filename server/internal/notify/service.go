@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -27,6 +28,9 @@ const (
 type Service struct {
 	st  *store.Store
 	now func() time.Time
+	// SQLite 写入本身是单连接，但「读出状态 -> 判断 -> 全量写回」仍可能和另一个
+	// 请求交错。通知量低，直接串行化所有状态修改，避免用旧快照覆盖已接受的回执。
+	mu sync.Mutex
 }
 
 // New 创建通知服务。
@@ -58,6 +62,9 @@ type SubmitInput struct {
 
 // Submit 校验并入库一条通知，初始状态为 queued。
 func (s *Service) Submit(ctx context.Context, in SubmitInput) (store.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	now := s.now()
 	source := strings.TrimSpace(in.SourceAgent)
 	if source == "" {
@@ -146,6 +153,9 @@ func (s *Service) Count(ctx context.Context, f store.NotificationFilter) (int, e
 // 一旦发生过领取，即使租约恢复重新入队也不能再编辑，因为客户端可能已经展示过旧内容。
 // mutate 只能修改字段，不能修改状态；返回错误会中止更新。
 func (s *Service) Update(ctx context.Context, id string, mutate func(*store.Notification) error) (store.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	n, err := s.Get(ctx, id)
 	if err != nil {
 		return store.Notification{}, err
@@ -211,6 +221,9 @@ func (s *Service) validateUpdated(n *store.Notification) error {
 
 // Cancel 取消一条尚未投递的通知。已取消时幂等返回。
 func (s *Service) Cancel(ctx context.Context, id string) (store.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	n, err := s.Get(ctx, id)
 	if err != nil {
 		return store.Notification{}, err
@@ -238,6 +251,9 @@ type AckInput struct {
 
 // Ack 上报投递结果并推进状态机。
 func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	target := strings.ToLower(strings.TrimSpace(in.State))
 	if target == "" {
 		return store.Notification{}, fmt.Errorf("%w: ack state is required", ErrInvalid)
@@ -369,11 +385,16 @@ func (s *Service) ClaimDue(
 	limit int,
 	allow func(store.Notification) bool,
 ) ([]store.Notification, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.st.ClaimNotifications(ctx, now, deviceID, limit, allow)
 }
 
 // Schedule 把 queued 通知标记为 scheduled（表示已排到某个窗口）。
 func (s *Service) Schedule(ctx context.Context, ids []string, at time.Time) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if len(ids) > 200 {
 		ids = ids[:200]
 	}
@@ -403,11 +424,17 @@ func (s *Service) Schedule(ctx context.Context, ids []string, at time.Time) (int
 // RecoverUnconfirmedDeliveries 把「领取后超时没有任何 ACK」的通知重新入队。
 // 返回重新入队或转为 expired 的总条数。
 func (s *Service) RecoverUnconfirmedDeliveries(ctx context.Context, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	return s.st.RecoverUnconfirmedDeliveries(ctx, now, now.Add(-deliveryConfirmationTimeout), maxAttempts)
 }
 
 // ExpireDue 把已过期且未投递的通知标记为 expired，返回条数。
 func (s *Service) ExpireDue(ctx context.Context, now time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	return s.st.ExpireNotifications(ctx, now)
 }
 

@@ -13,7 +13,7 @@
 // 避免客户端轮询间隔错过短暂的解锁瞬间。
 //
 // 通话中（meeting）、睡眠中（sleeping）、离开（away）时窗口关闭；
-// 但 urgent 优先级通知始终可以投递（由 Scheduler 的门控决定）。
+// 但 urgent 优先级通知仍可投递；睡眠期间连 urgent 也不打扰（由 Scheduler 的门控决定）。
 //
 // # 导出的类型与函数
 //
@@ -53,8 +53,9 @@
 //
 // 门控规则（priority × deliveryPolicy）：
 //
-//	urgent  始终投递（可打断专注，包括睡眠期间的真实故障）
-//	high    immediate 时睡眠除外立即投递；next_breakpoint/batch 要求窗口质量 ≥ 0.35
-//	normal  immediate 时睡眠除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.55
-//	low     immediate 要求窗口质量 ≥ 0.35；batch 要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait
+//	urgent  除睡眠外始终投递（可打断专注和通话；睡眠期间也不打扰）
+//	high    immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.35
+//	normal  immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.55
+//	low     immediate 要求窗口质量 ≥ 0.35；next_breakpoint/batch 要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait
+//	batch   非 urgent 优先级统一要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait，但不能在会议/专注/离开期间兜底投递；urgent 仍按 urgent 处理
 package breakpoint

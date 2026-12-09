@@ -208,15 +208,28 @@ func (s *Scheduler) allowed(n store.Notification, snap Snapshot, now time.Time) 
 	st := snap.Status
 	w := snap.Window
 	immediate := n.DeliveryPolicy == notify.PolicyImmediate
-	// 睡眠期间不打扰（urgent 也不例外）；通话中只有 urgent 能进。
+	// 睡眠期间不打扰（urgent 也不例外）；会议中除 urgent 外排队。
+	// deep_focus/away 不硬拦 immediate：Agent 选择 immediate 时已承担时机判断；
+	// 但 batch 的等待兜底不能在这些人明确的勿扰/缺席状态里生效。
 	if st.State == presence.StateSleeping {
 		return false
 	}
+	if n.Priority == notify.PriorityUrgent {
+		return true
+	}
+	// batch 是「等高质量窗口批量投递」，不是合并内容。等待兜底只能绕过窗口质量阈值，
+	// 不能绕过会议/专注/离开硬约束；urgent 已经提前返回。
+	if n.DeliveryPolicy == notify.PolicyBatch {
+		if st.State == presence.StateMeeting || st.State == presence.StateDeepFocus || st.State == presence.StateAway {
+			return false
+		}
+		if w.Quality >= 0.75 {
+			return true
+		}
+		return now.Sub(n.CreatedAt) >= s.cfg.BatchMaxWait
+	}
 
 	switch n.Priority {
-	case notify.PriorityUrgent:
-		return true
-
 	case notify.PriorityHigh:
 		if immediate {
 			return st.State != presence.StateMeeting

@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand"
 	"sync"
 	"testing"
 	"time"
@@ -159,8 +161,22 @@ func TestAckStateMachine(t *testing.T) {
 		t.Errorf("cancel dismissed err = %v, want ErrInvalidState", err)
 	}
 
-	// 领取超时重试后，上一轮真实用户 read 仍必须能落库；否则会丢掉用户已读事实。
+	// 从未被领取的通知不能伪造 read/delivered/dismissed；这些回执只可能来自真实领取。
 	q := submit(t, svc, SubmitInput{Title: "queued"})
+	for _, state := range []string{StateRead, StateDelivered, StateDismissed} {
+		if _, err := svc.Ack(ctx, q.ID, AckInput{State: state}); !errors.Is(err, ErrInvalidState) {
+			t.Errorf("pre-claim %s err = %v, want ErrInvalidState", state, err)
+		}
+	}
+
+	// 领取超时重试后，上一轮真实用户 read 仍必须能落库；否则会丢掉用户已读事实。
+	claimed, err = svc.ClaimDue(ctx, t0, "win-1", 1, nil)
+	if err != nil || len(claimed) != 1 || claimed[0].ID != q.ID {
+		t.Fatalf("claim queued notification: %v %v", claimed, err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	readQueued, err := svc.Ack(ctx, q.ID, AckInput{State: StateRead})
 	if err != nil || readQueued.State != StateRead {
 		t.Errorf("read requeued notification = %+v %v, want accepted", readQueued, err)
@@ -613,6 +629,13 @@ func TestScheduleDoesNotOverwriteConcurrentReceipts(t *testing.T) {
 		n := submit(t, svc, SubmitInput{Title: "并发回执"})
 		ids = append(ids, n.ID)
 	}
+	claimed, err := svc.ClaimDue(ctx, t0, "win-1", len(ids), nil)
+	if err != nil || len(claimed) != len(ids) {
+		t.Fatalf("claim all: %d %v", len(claimed), err)
+	}
+	if _, err := svc.RecoverUnconfirmedDeliveries(ctx, t0.Add(deliveryConfirmationTimeout).Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 
 	var wg sync.WaitGroup
 	for _, id := range ids {
@@ -662,6 +685,161 @@ func TestExpireDueAndCount(t *testing.T) {
 	}
 	if n, _ := svc.PendingCount(ctx); n != 1 {
 		t.Errorf("pending after expire = %d, want 1", n)
+	}
+}
+
+func TestNotificationStateMachineRandomSequences(t *testing.T) {
+	for seed := int64(1); seed <= 25; seed++ {
+		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
+			st, err := store.OpenMemory()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { st.Close() })
+
+			now := t0
+			clock := func() time.Time { return now }
+			st.SetClock(clock)
+			svc := New(st).WithClock(clock)
+			ctx := context.Background()
+			rng := rand.New(rand.NewSource(seed))
+
+			ids := make([]string, 0, 12)
+			for i := 0; i < 3; i++ {
+				n := submit(t, svc, SubmitInput{Title: fmt.Sprintf("initial-%d", i)})
+				ids = append(ids, n.ID)
+			}
+
+			maxSeenAttempts := map[string]int{}
+			everRead := map[string]bool{}
+			everDismissed := map[string]bool{}
+			everCancelled := map[string]bool{}
+			naturallyExpired := map[string]bool{}
+			previousStates := map[string]string{}
+
+			assertInvariants := func(step int) {
+				t.Helper()
+				for _, id := range ids {
+					n, err := svc.Get(ctx, id)
+					if err != nil {
+						t.Fatalf("step %d seed %d get %s: %v", step, seed, id, err)
+					}
+					where := fmt.Sprintf("step %d seed %d id %s state %+v", step, seed, id, n)
+
+					switch n.State {
+					case StateQueued, StateScheduled, StateDelivered, StateRead, StateDismissed, StateExpired, StateCancelled:
+					default:
+						t.Fatalf("%s: unknown state %q", where, n.State)
+					}
+					if n.Attempts < 0 || n.Attempts > maxAttempts {
+						t.Fatalf("%s: attempts %d outside [0,%d]", where, n.Attempts, maxAttempts)
+					}
+					if n.Attempts < maxSeenAttempts[id] {
+						t.Fatalf("%s: attempts decreased from %d to %d", where, maxSeenAttempts[id], n.Attempts)
+					}
+					maxSeenAttempts[id] = n.Attempts
+					if n.UpdatedAt.Before(n.CreatedAt) {
+						t.Fatalf("%s: updatedAt before createdAt", where)
+					}
+					if n.DeliveryConfirmedAt != nil && n.DeliveredAt == nil {
+						t.Fatalf("%s: confirmation without claim evidence", where)
+					}
+					if n.State == StateScheduled && n.ScheduledFor == nil {
+						t.Fatalf("%s: scheduled without scheduledFor", where)
+					}
+					if n.State == StateDelivered && n.DeliveredAt == nil {
+						t.Fatalf("%s: delivered without deliveredAt", where)
+					}
+					if n.State == StateDelivered && n.DeliveryConfirmedAt == nil && now.Sub(*n.DeliveredAt) >= deliveryConfirmationTimeout {
+						t.Fatalf("%s: unconfirmed delivery survived past lease after recovery", where)
+					}
+					if n.State == StateRead && (n.ReadAt == nil || n.DeliveryConfirmedAt == nil) {
+						t.Fatalf("%s: read without read/confirmation timestamps", where)
+					}
+					if n.State == StateDismissed && (n.DismissedAt == nil || n.ReadAt == nil || n.DeliveryConfirmedAt == nil) {
+						t.Fatalf("%s: dismissed without dismissal/read/confirmation timestamps", where)
+					}
+
+					if everCancelled[id] && n.State != StateCancelled {
+						t.Fatalf("%s: cancelled state reversed", where)
+					}
+					if everDismissed[id] && n.State != StateDismissed {
+						t.Fatalf("%s: dismissed state reversed", where)
+					}
+					if naturallyExpired[id] && n.State != StateExpired {
+						t.Fatalf("%s: naturally expired notification reversed", where)
+					}
+					if everRead[id] && n.State != StateRead && n.State != StateDismissed {
+						t.Fatalf("%s: read evidence reversed to %q", where, n.State)
+					}
+					if previousStates[id] == StateExpired && (n.State == StateQueued || n.State == StateScheduled) {
+						t.Fatalf("%s: expired notification returned to pending state", where)
+					}
+					if previousStates[id] == StateCancelled && n.State != StateCancelled {
+						t.Fatalf("%s: cancelled transition", where)
+					}
+
+					if n.State == StateRead {
+						everRead[id] = true
+					}
+					if n.State == StateDismissed {
+						everDismissed[id] = true
+					}
+					if n.State == StateCancelled {
+						everCancelled[id] = true
+					}
+					if n.State == StateExpired && n.DeliveredAt == nil {
+						naturallyExpired[id] = true
+					}
+					previousStates[id] = n.State
+				}
+			}
+
+			pickID := func() string {
+				return ids[rng.Intn(len(ids))]
+			}
+			for step := 0; step < 120; step++ {
+				switch op := rng.Intn(100); {
+				case op < 24 && len(ids) < 12:
+					in := SubmitInput{SourceAgent: "random-agent", Title: fmt.Sprintf("seed-%d-step-%d", seed, step)}
+					if rng.Intn(3) == 0 {
+						expires := now.Add(time.Duration(4+rng.Intn(12)) * time.Minute)
+						in.ExpiresAt = &expires
+					}
+					if rng.Intn(4) == 0 {
+						deliverAfter := now.Add(time.Duration(rng.Intn(4)) * time.Minute)
+						in.DeliverAfter = &deliverAfter
+					}
+					if n, err := svc.Submit(ctx, in); err == nil {
+						ids = append(ids, n.ID)
+					} else {
+						t.Fatalf("step %d seed %d submit generated input: %v", step, seed, err)
+					}
+				case op < 35:
+					at := now.Add(time.Duration(rng.Intn(3)) * time.Minute)
+					_, _ = svc.Schedule(ctx, []string{pickID()}, at)
+				case op < 52:
+					device := fmt.Sprintf("device-%d", rng.Intn(3))
+					_, _ = svc.ClaimDue(ctx, now, device, 1+rng.Intn(3), nil)
+				case op < 78:
+					states := []string{StateDelivered, StateRead, StateDismissed, "failed"}
+					_, _ = svc.Ack(ctx, pickID(), AckInput{State: states[rng.Intn(len(states))], Error: "random failure"})
+				case op < 86:
+					_, _ = svc.Cancel(ctx, pickID())
+				default:
+					now = now.Add(time.Duration(15+rng.Intn(166)) * time.Second)
+				}
+
+				// 后台调度器持续运行：先处理自然过期，再处理领取确认租约。
+				if _, err := svc.ExpireDue(ctx, now); err != nil {
+					t.Fatalf("step %d seed %d expire: %v", step, seed, err)
+				}
+				if _, err := svc.RecoverUnconfirmedDeliveries(ctx, now); err != nil {
+					t.Fatalf("step %d seed %d recover: %v", step, seed, err)
+				}
+				assertInvariants(step)
+			}
+		})
 	}
 }
 

@@ -59,7 +59,7 @@ Priority: use "urgent" only when the user must act for you to continue (approval
 real failure; it may interrupt deep focus. Use "normal" for ordinary task completion and
 "low" for information that can wait.
 deliveryPolicy: "immediate" delivers as soon as possible, "next_breakpoint" waits for a
-natural pause (good default for task completion), "batch" merges low-value updates.
+natural pause (good default for task completion), "batch" holds low-value updates for a later batch delivery; it does not merge their content.
 deliverAfter is an earliest time, not a guarantee; expiresAt drops the notification if it
 was never delivered. Returns the notification with its id and initial state; use
 get_notification or list_notifications to track delivery.`,

@@ -108,7 +108,7 @@ are-you-busy/
 | `sourceAgent` | 提交方 Agent 标识 |
 | `title` / `body` | 通知内容 |
 | `priority` | `urgent` / `high` / `normal` / `low` |
-| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（等自然间歇）/ `batch`（合并摘要） |
+| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（等自然间歇）/ `batch`（批量延迟投递，不合并内容） |
 | `deliverAfter` | 最早投递时间，可为 null |
 | `expiresAt` | 过期时间，过期不再投递 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
@@ -116,9 +116,13 @@ are-you-busy/
 | `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示 server 还没收到确认（可能在租约内，也可能已重试/过期） |
 | `createdAt` / `updatedAt` | UTC |
 
+注意：`confirmed` **不是**独立 lifecycle state。确认是与 `delivered/read/dismissed` 正交的回执事实：
+`delivered` 只表示 server 已把通知交给某台设备；`deliveryConfirmedAt` 非空才表示至少一台客户端确认收到。
+这样建模是因为 `read`/`dismissed` 同样也是确认后的用户态，不能把生命周期硬塞进单一的 `confirmed` 状态。
+
 **优先级语义**（重要）：如果 Agent 正在等用户审批，延迟通知会阻塞它的后续工作，
 所以「等待审批」类通知的投递优先级应当高于普通的「任务完成」通知。
-`urgent` 专用于这种情况和真实故障，可以打断专注状态。
+`urgent` 专用于这种情况和真实故障，可以打断专注和通话状态，但不能打断睡眠。
 
 ## 通信协议
 
@@ -128,13 +132,14 @@ are-you-busy/
 |---|---|---|
 | `POST` | `/api/v1/signals` | 上报原始信号（支持批量） |
 | `GET` | `/api/v1/status` | 查询当前融合状态（调试/客户端展示用） |
-| `GET` | `/api/v1/notifications/pending?deviceId=` | 拉取待投递通知 |
+| `GET` | `/api/v1/notifications/pending?deviceId=` | 拉取待投递通知（会领取并改变状态） |
+| `GET` | `/api/v1/breakpoint` | 只读查看当前投递窗口（不领取通知） |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
 
 `pending` 领取会先原子写入 `delivered`/`attempts`，客户端展示后再 ACK 确认。若领取后两分钟没有任何 ACK，
 后台调度器会把它当作「领取后丢失」重新入队；attempts 用尽才进入 `expired`，避免崩溃或重启造成静默丢失。
-只要这条通知至少被领取过一次，迟到的 `delivered`/`read`/`dismissed` ACK 就仍可能代表用户真实看过，
-会覆盖后续管理性 `expired`；从未投递就自然过期的通知不接受这些迟到 ACK。
+只有这条通知至少被领取过一次，迟到的 `delivered`/`read`/`dismissed` ACK 才可能代表用户真实看过；
+它们可以覆盖领取后的管理性 `expired`。从未被领取过的通知不接受这些回执，避免客户端伪造投递证据。
 
 认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
 

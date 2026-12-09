@@ -119,6 +119,9 @@ CREATE INDEX IF NOT EXISTS idx_messages_inbox ON messages(to_agent, state, creat
 
 	// v4: 给 v2 遗留的未确认 delivered 行保留一次恢复重试。
 	v4LegacyDeliveryRetryBudget,
+
+	// v5: 让 pending claim 按索引直接取得优先级顺序，避免每台设备拉取都临时排序整段队列。
+	v5NotificationClaimOrder,
 }
 
 // v2AgentCredentials 建表语句单独成常量，便于测试描述 schema。
@@ -157,4 +160,17 @@ CREATE INDEX IF NOT EXISTS idx_notifications_unconfirmed
 const v4LegacyDeliveryRetryBudget = `
 UPDATE notifications SET attempts = MIN(attempts, 4)
 WHERE state = 'delivered' AND delivery_confirmed_at IS NULL;
+`
+
+// v5: generated columns 让索引键始终和 state/priority 同步，写路径不需要额外维护两份事实。
+// claimable 只表示 queued/scheduled；priority_rank 把四个优先级映射成可索引的整数。
+const v5NotificationClaimOrder = `
+ALTER TABLE notifications ADD COLUMN priority_rank INTEGER GENERATED ALWAYS AS (
+  CASE priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'normal' THEN 2 WHEN 'low' THEN 1 ELSE 0 END
+) VIRTUAL;
+ALTER TABLE notifications ADD COLUMN claimable INTEGER GENERATED ALWAYS AS (
+  state IN ('queued', 'scheduled')
+) VIRTUAL;
+CREATE INDEX IF NOT EXISTS idx_notifications_claim_order
+    ON notifications(claimable, priority_rank DESC, created_at);
 `

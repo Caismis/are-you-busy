@@ -50,17 +50,17 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 不搞一刀切。server 找**自然间歇**——你解锁手机、切换应用、键鼠空闲几秒、专注计时器结束——在这些瞬间投递。
 
-你专心写代码时通知在队列里等着，你一停下来喝水，合并摘要就推过来了。
+你专心写代码时通知在队列里等着，你一停下来喝水，攒下的一批通知就推过来了。
 
 ### 三个投递策略
 
 | 策略 | 行为 |
 |---|---|
-| `immediate` | 立即投。但你开会或睡着时照样排队（`urgent` 除外） |
+| `immediate` | 立即投。但开会时除 `urgent` 外照样排队；睡着时连 `urgent` 也不打扰 |
 | `next_breakpoint` | 默认。等自然间歇 |
 | `batch` | 攒着一起说。窗口质量 ≥0.75 或等满 30 分钟兜底 |
 
-`urgent` 能打断专注和通话，专留给「等你审批」和真实故障。
+`urgent` 能打断专注和通话，但不能打断睡眠；它专留给「等你审批」和真实故障。
 
 **Agent 决定要不要等，server 决定等的时候具体哪一刻投。**
 
@@ -201,7 +201,7 @@ docs/            架构约定
 ## 已知缺口
 
 - **「合并摘要」第一版是空的。** `batch` 只做批量投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
-- **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装和进程恢复（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单和真实重启只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
+- **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装、进程恢复和真实 reboot（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
 - **MCP 层两个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤；未读总数最多统计 200 条。单用户自托管够用。
 - **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
@@ -212,8 +212,8 @@ docs/            架构约定
 |---|---|
 | Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
-| Android 客户端 | 141 个 JVM 单测 + API 34 模拟器端到端脚本：UI/保活/通知可靠性 27 项 PASS |
-| WebUI | 6 个变体截图（浅/深 × 中/英 × 宽/窄）、9 项断言、无控制台报错 |
+| Android 客户端 | 141 个 JVM 单测 + API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
+| WebUI | `scripts/check-webui.js`：嵌入资产存在性、HTML 引用、i18n 键集合与占位符一致性 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值 ↔ Windows / Android / WebUI 请求体 |
 
 CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建、server 全链路验证和跨端契约检查。
@@ -225,6 +225,10 @@ cd server
 go test ./...
 go test -race ./...
 go vet ./...
+
+# 性能基线：30 台设备状态融合；1000 条排队通知下 30 台设备同时拉取
+go test ./internal/presence -run '^$' -bench BenchmarkPresenceFusion30Devices -benchtime=100x
+go test ./internal/notify -run '^$' -bench BenchmarkClaimDue1000Queued30Devices -benchtime=10x
 
 # 在仓库根目录跑真实网关全链路验证和跨端契约检查
 cd ..

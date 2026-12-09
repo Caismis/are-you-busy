@@ -57,7 +57,7 @@ clients/android/
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
 - API 34 模拟器 + 真实 Go server 的端到端验收已收敛到
   `docs/VERIFICATION.md` 和仓库根目录 `scripts/android-verify.sh`。
-  能自动验证的项由脚本输出 `PASS/FAIL`；国产 ROM 白名单、真实重启和长时间待机仍必须按文档手动验。
+  能自动验证的项由脚本输出 `PASS/FAIL`；stock emulator 已覆盖真实 reboot，精确 15 分钟锁屏 soak 可用 `--include-soak` 自动化。国产 ROM 白名单和物理机长时间待机仍必须按文档手动验。
 
 ## 界面设计
 
@@ -195,7 +195,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队；
    本地已展示过的重复投递不会再次弹通知，但会补确认 ACK，避免同一批通知无限重试。
 
-仍属客户端扩展、server 可选择利用的字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。
+仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 
 ## 已知限制
 
@@ -206,7 +206,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 - 通知的「已读」由 MainActivity 在启动时补记（Android 10+ 禁止从广播启动界面）；
   「已划掉」由删通知广播记录。
 - 未做多设备合并、未做通知合并摘要（`batch` 策略由 server 决定，客户端只展示）。
-- stock API 34 已覆盖的保活项见 `docs/VERIFICATION.md`；国产 ROM 白名单和真实重启仍以 `docs/KEEP_ALIVE.md` 的手动清单为准。
+- stock API 34 已覆盖的保活项见 `docs/VERIFICATION.md`（含真实 reboot；15 分钟锁屏 soak 用 `--include-soak` 运行）；国产 ROM 白名单仍以 `docs/KEEP_ALIVE.md` 的手动清单为准。
 
 ## 验收与真机验证
 
@@ -220,9 +220,10 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 脚本覆盖：安装/启动、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
 触控目标、前台服务、电池/用量/通知状态、JobScheduler 排程/强制执行、覆盖安装恢复、SIGKILL 恢复，
 以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态。
+stock emulator 还会真实 `adb reboot` 验证 BOOT_COMPLETED 恢复；`--include-soak` 会执行精确 15 分钟 asleep+locked soak。
 
-仍必须真机手动验的只有平台/硬件限制项：国产 ROM 白名单、真实重启、15 分钟锁屏/30 分钟待机 soak、
-Keystore 凭据变化。为什么不能自动化、在真机上按什么步骤验，都在 `docs/VERIFICATION.md`。
+仍必须真机手动验的只有平台/硬件限制项：国产 ROM 白名单、物理机真实重启/长时间待机、Keystore 凭据变化。
+为什么不能自动化、在真机上按什么步骤验，都在 `docs/VERIFICATION.md`。
 
 ## 隐私
 

@@ -22,6 +22,7 @@
 - 截图、server 日志和 `android-verify-results.json` 都写到 `--artifacts` 目录。
 - 完整通知时序测试会等 Android 的自然 60 秒轮询，并用 server 的显式 deep_focus 状态证明 normal 会被 breakpoint 门控。
   因为脚本故意不绕过这个省电节奏，完整跑一轮通常是十几分钟以上，具体取决于通知轮询对齐；调试脚本本身时可加 `--skip-breakpoint-wait` 跳过最后一项。
+- stock emulator 默认会额外执行真实 `adb reboot` 恢复测试。精确 15 分钟锁屏 soak 也已自动化，但因墙钟成本和需要临时设置/清除测试 PIN，默认 SKIP；显式加 `--include-soak` 才运行。
 
 物理手机跑法：托管 server 会优先用 `adb reverse` 让手机通过 `127.0.0.1` 访问电脑；如果用外部 server，手机能访问的网关地址必须显式传入，例如：
 
@@ -71,11 +72,11 @@ export AGW_TOKEN=<网关访问凭证>
 | 关闭/重设锁屏密码导致 Keystore 失效 | 未自动化 | 需要真实锁屏凭据操作；预期不崩溃、可重填 |
 | 前台服务与常驻通知 | 已自动化 | `collection starts foreground service and persistent notification` |
 | 电池豁免、用量访问、通知状态 adb 可查 | 已自动化 | `battery/usage/notification states are adb-observable` |
-| JobScheduler 看门狗已排程且生产路径可执行 | 已自动化 | `JobScheduler watchdog is scheduled`；脚本用 `cmd jobscheduler run -f` 强制走同一 job，观察 `Last successful run`，并验证它能把已停止但采集开关仍为开的 SignalService 拉起；不等待自然 15 分钟 |
+| JobScheduler 看门狗已排程且生产路径可执行 | stock emulator 已自动化 | `JobScheduler watchdog is scheduled`；脚本用 `cmd jobscheduler run -f` 强制走同一 job，观察 `Last successful run`，并验证它能把已停止但采集开关仍为开的 SignalService 拉起；不等待自然 15 分钟。SignalService 是 `exported=false`，shell 不能停止它，所以该前置条件在 emulator 上用 `adb root` 建立；物理机该项 SKIP |
 | `MY_PACKAGE_REPLACED` 后恢复 | 已自动化 | `MY_PACKAGE_REPLACED reinstall restores collection` |
 | SIGKILL 后恢复链路 | 已自动化 | `SIGKILLed process recovers through watchdog path`；只在可 root 的模拟器运行。为避免反复验收触发 Android 崩溃退避造成假失败，脚本会临时关闭该包的 service-restart-backoff 并在结束后恢复；组合断言 = 看门狗已排程 + 需要时强制跑该 job 能拉起服务，不等待自然 15 分钟 |
-| 锁屏 15 分钟心跳继续 | 手动 | `MANUAL`；按 KEEP_ALIVE.md 在目标 ROM 上验，不用短时代偿冒充通过 |
-| 重启后自动恢复 | 手动 | `MANUAL`；需要真实重启，且结果取决于 OEM 白名单 |
+| 锁屏 15 分钟心跳继续 | stock emulator 已自动化 | 加 `--include-soak` 后执行 `15-minute locked-screen keep-alive soak`：脚本临时设置 PIN `0000`，确认 `asleep + deviceLocked=1`，15 分钟内持续观察前台服务并要求 server `lastSeenAt` 推进，最后清除 PIN。因墙钟成本默认 SKIP；物理机不自动改锁屏凭据 |
+| 重启后自动恢复 | stock emulator 已自动化 | `phone reboot auto-recovery` 执行真实 `adb reboot`，等待 `sys.boot_completed=1` 后观察 `BootReceiver` 拉起前台服务；物理机出于安全 SKIP。OEM 是否放行 BOOT_COMPLETED 仍不能由 stock emulator 证明 |
 | 最近任务划掉后恢复 | 手动/需区分语义 | 划掉不等于强杀；stock 上服务通常不死。若进程真被杀，看门狗最坏约 15 分钟，不是 2–3 分钟保证 |
 | 正常通知展示并 ack delivered | 已自动化 | `E2E urgent delivery and user swipe dismissal` 的前半段同时检查系统通知栏 |
 | 用户划掉通知后 ack dismissed | 已自动化 | 同一项实际展开通知栏并滑动 |
@@ -94,7 +95,9 @@ API 34 stock emulator 已覆盖：
 - 使用情况访问能用 `appops` 改变并被应用 `onResume` 正确刷新；
 - 15 分钟 JobScheduler 看门狗已注册，强制执行能把停止的服务拉起；
 - 覆盖安装触发 `MY_PACKAGE_REPLACED` 后服务恢复；
-- root 杀掉进程后 stock Android 的 `START_STICKY` 能快速重建服务。
+- root 杀掉进程后 stock Android 的 `START_STICKY` 能快速重建服务；
+- 真实 `adb reboot` 后 `BOOT_COMPLETED` 能拉起前台服务；
+- 显式加 `--include-soak` 时，15 分钟 asleep+locked 状态下服务和心跳仍存活。
 
 模拟器不能证明：
 
@@ -129,9 +132,9 @@ API 34 stock emulator 已覆盖：
 除这个 permission-protected 入口外，本次没有发现候选表里的 ComponentName 已被可靠证据确认失效。这仍不等于真机可用：
 厂商包不存在于模拟器，`resolveActivity` 无法在这里验证。发现具体 ROM 上打不开时，应按真机验收第 6 条记录并更新 `OemGuide.kt`。
 
-## 仍不建议自动化的项目
+## 仍不建议默认自动化的项目
 
-- 真实关机/重启：会中断 adb 和测试宿主，且 OEM 差异正是要观察的对象。
-- 15 分钟/30 分钟待机 soak：可以作为夜间任务，不应塞进每次验收脚本让开发者等待。
-- 篡改 Keystore/锁屏凭据：会破坏测试机用户状态，属于高风险手动测试。
+- 物理手机真实关机/重启：会中断 adb 和测试宿主，且 OEM 差异正是要观察的对象。stock emulator 的真实重启已经自动化。
+- 15 分钟/30 分钟待机 soak：stock emulator 的精确 15 分钟版本已可用 `--include-soak` 自动化，但不应塞进每次验收让开发者等待；30 分钟待机仍适合夜间任务。
+- 物理机篡改 Keystore/锁屏凭据：会破坏测试机用户状态，属于高风险手动测试。`--include-soak` 只在 emulator 临时设置并清除 PIN `0000`。
 - 厂商白名单：没有公开 API；任何 adb 探测都只能证明 receiver 注册，不能证明厂商许可。

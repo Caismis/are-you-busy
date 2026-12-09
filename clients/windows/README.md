@@ -214,7 +214,7 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
   客户端夹在 5 秒 ~ 5 分钟之间，避免空转打 server。
 - 弹窗失败 ack `state=failed` 并带上错误文本：server 会把通知退回队列稍后重投
   （超过最大尝试次数才过期）。这比直接 ack delivered 更不容易丢通知。
-- 通知已过期则 ack `state=dismissed`（终态），不再展示。
+- 通知在展示前已过期则 ack `state=failed` 并说明原因，不再展示；`dismissed` 只用于用户真实划过/关闭。
 - 客户端做 10 分钟去重，防止网络重试导致同一条弹两次；弹窗失败的条目不标记去重，
   这样 server 重投时还能再试。
 - Windows 原生通知用**托盘气泡**（`Shell_NotifyIconW` + `NIF_INFO`）：

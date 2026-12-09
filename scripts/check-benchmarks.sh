@@ -16,7 +16,7 @@ COUNT="${BENCH_COUNT:-5}"
 
 median_ns() {
   local bench="$1"
-  awk -v bench="$bench" '$1 ~ "^" bench "-" { print $3 }' \
+  awk -v bench="$bench" '$1 == bench || $1 ~ "^" bench "-[0-9]+$" { print $3 }' \
     | sort -n \
     | awk '{ values[NR] = $1 } END { if (NR == 0) exit 1; print values[int((NR + 1) / 2)] }'
 }

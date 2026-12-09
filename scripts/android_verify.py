@@ -95,7 +95,10 @@ class Runner:
         self.results: list[Result] = []
         self.server_proc: subprocess.Popen[str] | None = None
         self.server_log = self.artifacts / "server.log"
-        self.token = args.token or os.environ.get("AGW_VERIFY_TOKEN") or os.environ.get("AGW_TOKEN") or secrets.token_hex(8)
+        if args.server_url:
+            self.token = os.environ.get("AGW_VERIFY_TOKEN") or os.environ.get("AGW_TOKEN") or ""
+        else:
+            self.token = args.token or secrets.token_hex(8)
         self.device_id = ""
         self.base_url = args.server_url
         self.app_url = args.app_server_url

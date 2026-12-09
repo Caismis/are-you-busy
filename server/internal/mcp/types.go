@@ -192,7 +192,7 @@ type Notification struct {
 	DeliverAfter        *time.Time        `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time, if one was requested."`
 	ExpiresAt           *time.Time        `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification will not be delivered."`
 	ScheduledFor        *time.Time        `json:"scheduledFor,omitempty" jsonschema:"RFC3339 UTC time the server currently plans to deliver it, if scheduled."`
-	DeliveredAt         *time.Time        `json:"deliveredAt,omitempty" jsonschema:"RFC3339 UTC time the notification was delivered."`
+	DeliveredAt         *time.Time        `json:"deliveredAt,omitempty" jsonschema:"RFC3339 UTC time a device most recently claimed the notification for delivery."`
 	DeliveryConfirmedAt *time.Time        `json:"deliveryConfirmedAt,omitempty" jsonschema:"RFC3339 UTC time the client confirmed the delivery, if it has."`
 	ReadAt              *time.Time        `json:"readAt,omitempty" jsonschema:"RFC3339 UTC time the user read the notification."`
 	DismissedAt         *time.Time        `json:"dismissedAt,omitempty" jsonschema:"RFC3339 UTC time the user dismissed the notification."`

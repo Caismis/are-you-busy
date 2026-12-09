@@ -173,6 +173,22 @@ class Runner:
         kernel = self.shell("getprop ro.kernel.qemu", check=False)
         return self.serial.startswith("emulator-") or kernel == "1" or "sdk_gphone" in model
 
+    def prepare_unlocked_device(self) -> None:
+        # 前一轮 soak 可能把设备留在锁屏界面。KEYCODE_MENU 只会划开无凭据 keyguard，
+        # 不会绕过真实 PIN/密码；仍有凭据时明确失败，不偷偷改用户设备。
+        self.shell("input keyevent 224", check=False)  # KEYCODE_WAKEUP
+        time.sleep(0.5)
+        self.shell("input keyevent 82", check=False)  # KEYCODE_MENU: dismiss swipe keyguard
+        deadline = time.time() + 5
+        power = trust = ""
+        while time.time() < deadline:
+            power = self.shell("dumpsys power", check=False)
+            trust = self.shell("dumpsys trust", check=False)
+            if "mWakefulness=Awake" in power and "deviceLocked=1" not in trust:
+                return
+            time.sleep(0.4)
+        raise SystemExit("adb device is locked; unlock it once or use the stock emulator without an existing screen credential")
+
 
     def set_network_enabled(self, enabled: bool) -> None:
         desired = ("1", "1") if enabled else ("0", "0")
@@ -1390,6 +1406,7 @@ class Runner:
                         pass
 
     def run(self) -> int:
+        self.prepare_unlocked_device()
         self.start_server()
         print(f"device={self.serial} emulator={self.is_emulator()} server={self.base_url} app_url={self.app_url}")
         print(f"artifacts={self.artifacts}")

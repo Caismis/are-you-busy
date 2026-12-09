@@ -113,7 +113,7 @@ are-you-busy/
 | `expiresAt` | 过期时间，过期不再投递 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
 | `deliveredAt` | 最近一次被设备领取的时间；租约恢复重新入队后保留，作为「确实领取过」的证据 |
-| `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示仍处在确认租约内 |
+| `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示 server 还没收到确认（可能在租约内，也可能已重试/过期） |
 | `createdAt` / `updatedAt` | UTC |
 
 **优先级语义**（重要）：如果 Agent 正在等用户审批，延迟通知会阻塞它的后续工作，

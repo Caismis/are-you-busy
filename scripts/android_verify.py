@@ -124,6 +124,7 @@ class Runner:
         self._app_locale_was_set = False
         self._server_db_initialized = False
         self._network_disabled = False
+        self._app_mutated = False
 
     def find_adb(self, explicit: str | None) -> str:
         for candidate in [explicit, *ADB_CANDIDATES]:
@@ -630,6 +631,7 @@ class Runner:
         if not apk.exists():
             raise Failure(f"APK not found: {apk}")
         self.adb_cmd("install", "-r", str(apk), timeout=180)
+        self._app_mutated = True
         # Defensively cancel old JobScheduler entries before wiping app data, so a
         # rerun cannot execute a stale watchdog registration from prior app data.
         self.shell(f"cmd jobscheduler cancel {PKG}", check=False)
@@ -1512,10 +1514,11 @@ class Runner:
         except Exception:
             pass
         try:
-            # STOP 是服务内部 action；shell 在部分设备上不能启动 non-exported service。
-            # force-stop 不依赖该入口，并同时停掉前台服务/看门狗。
-            self.shell(f"am force-stop {PKG}", check=False)
-            self.disable_collection_preference()
+            # 只有在验收真正重装/清空过应用后才清理采集状态。设备锁定等前置失败
+            # 可能发生在用户已配置好的 debug install 上，拒绝运行不能把人家的采集停掉。
+            if self._app_mutated:
+                self.shell(f"am force-stop {PKG}", check=False)
+                self.disable_collection_preference()
         except Exception:
             pass
         try:

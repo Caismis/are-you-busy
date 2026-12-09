@@ -286,10 +286,10 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		return store.Notification{}, fmt.Errorf("%w: delivery confirmation is racing recovery", ErrInvalidState)
 	}
 
-	expiredAfterLeaseRecovery := n.State == StateExpired && n.DeliveredAt != nil && n.LastError == store.DeliveryConfirmationTimeoutError
+	expiredAfterClaim := n.State == StateExpired && n.DeliveredAt != nil
 	switch target {
 	case StateDelivered:
-		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateDelivered) {
+		if !expiredAfterClaim && !CanTransition(n.State, StateDelivered) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
 		}
 		// recovery 在 attempts 用尽后可能先把通知标成 expired；迟到的 delivered ACK
@@ -307,7 +307,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.State == StateRead {
 			return n, nil
 		}
-		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateRead) {
+		if !expiredAfterClaim && !CanTransition(n.State, StateRead) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> read", ErrInvalidState, n.State)
 		}
 		n.State = StateRead
@@ -324,7 +324,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.State == StateDismissed {
 			return n, nil
 		}
-		if !expiredAfterLeaseRecovery && !CanTransition(n.State, StateDismissed) {
+		if !expiredAfterClaim && !CanTransition(n.State, StateDismissed) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> dismissed", ErrInvalidState, n.State)
 		}
 		n.State = StateDismissed
@@ -356,7 +356,8 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		}
 		n.State = StateQueued
 		n.LastError = strings.TrimSpace(in.Error)
-		n.DeliveredAt = nil
+		// delivered_at 是「至少被领取过」的历史证据；本次展示失败不能抹掉之前某次
+		// 可能已经展示过的事实。租约查询只看 state=delivered 的行，queued 下旧值不会误触发。
 		n.DeliveryConfirmedAt = nil
 		n.ScheduledFor = nil
 		n.UpdatedAt = now

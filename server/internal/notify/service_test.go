@@ -191,8 +191,8 @@ func TestFailedDeliveryRetriesThenExpires(t *testing.T) {
 			if got.State != StateQueued || got.LastError != "device offline" {
 				t.Fatalf("attempt %d: got %+v, want queued with error", attempt, got)
 			}
-			if got.DeliveredAt != nil {
-				t.Errorf("attempt %d: deliveredAt should be cleared", attempt)
+			if got.DeliveredAt == nil {
+				t.Errorf("attempt %d: deliveredAt should preserve claim evidence", attempt)
 			}
 		} else {
 			if got.State != StateExpired {
@@ -495,7 +495,7 @@ func TestUserActionsAfterRecoveryExpiryAreRecorded(t *testing.T) {
 	}
 }
 
-func TestUserActionAfterExplicitFailureExpiryIsStillRejected(t *testing.T) {
+func TestUserActionAfterExplicitFailureExpiryIsRecorded(t *testing.T) {
 	svc, _ := newTestService(t)
 	ctx := context.Background()
 	n := submit(t, svc, SubmitInput{Title: "从未弹出"})
@@ -514,8 +514,12 @@ func TestUserActionAfterExplicitFailureExpiryIsStillRejected(t *testing.T) {
 	if stored.State != StateExpired {
 		t.Fatalf("state = %q, want expired", stored.State)
 	}
-	if _, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead}); !errors.Is(err, ErrInvalidState) {
-		t.Fatalf("read after explicit failure expiry err = %v, want ErrInvalidState", err)
+	acked, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead})
+	if err != nil {
+		t.Fatalf("read after explicit failure expiry: %v", err)
+	}
+	if acked.State != StateRead || acked.ReadAt == nil {
+		t.Fatalf("read after explicit failure expiry = %+v, want recorded read", acked)
 	}
 }
 

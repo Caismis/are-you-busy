@@ -92,6 +92,15 @@ go build -o agw ./cmd/agw
 
 打开 `http://<服务器IP>:8787/ui/` 看状态。
 
+### 验证 server 全链路
+
+```bash
+bash scripts/verify-server.sh
+```
+
+脚本会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
+`mcp-revoke-verify`（9 项）和 e2e，最后逐项输出 PASS/FAIL。
+
 > **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
 > 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。
 > 不设时 server 启动会警告你。
@@ -198,24 +207,24 @@ docs/            架构约定
 
 | 部分 | 怎么验的 |
 |---|---|
-| Server | 61 个单测（含 `-race`）、`mcp-audit` 53 项、`mcp-revoke-verify` 9 项 |
+| Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
 | Android 客户端 | 138 个单测 + API 34 模拟器：深浅色、200% 字号、48dp 触控、权限缺失时的 ACK 语义 |
 | WebUI | 6 个变体截图（浅/深 × 中/英 × 宽/窄）、9 项断言、无控制台报错 |
 
-CI 每次 push 和 PR 都跑一遍上面的单测、lint 和构建。
+CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建和 server 全链路验证。
 
 ## 开发
 
 ```bash
 cd server
-go test ./...          # 61 个测试
-go test -race ./...
+go test ./...
 go test -race ./...
 go vet ./...
 
-# MCP 层改动后跑一遍端到端审计（53 项）
-go build -o /tmp/agw ./cmd/agw && go run ./cmd/mcp-audit /tmp/agw
+# 在仓库根目录跑真实网关全链路验证
+cd ..
+bash scripts/verify-server.sh
 ```
 
 Windows 客户端：

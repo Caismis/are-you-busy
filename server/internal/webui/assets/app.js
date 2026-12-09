@@ -296,7 +296,7 @@ async function loadAll() {
                           : '?limit=50';
     const [st, pull, notes, devs, agents, focus, explicit] = await Promise.all([
       api('/api/v1/status'),
-      api('/api/v1/notifications/pending?deviceId=webui'),
+      api('/api/v1/breakpoint'),
       api('/api/v1/notifications' + q),
       api('/api/v1/devices'),
       api('/api/v1/agents'),

@@ -53,6 +53,7 @@ func TestSubmitDefaultsAndValidation(t *testing.T) {
 		{Title: "x", DeliveryPolicy: "whenever"},           // 策略非法
 		{Title: "x", ExpiresAt: ptr(t0.Add(-time.Minute))}, // 已过期
 		{Title: "x", DeliverAfter: ptr(t0.Add(time.Hour)), ExpiresAt: ptr(t0.Add(time.Minute))}, // 顺序错误
+		{Title: "x", DeliverAfter: ptr(t0.Add(time.Hour)), ExpiresAt: ptr(t0.Add(time.Hour))},   // 相等没有投递窗口
 	}
 	for i, in := range bad {
 		if _, err := svc.Submit(ctx, in); !errors.Is(err, ErrInvalid) {

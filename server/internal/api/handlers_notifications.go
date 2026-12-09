@@ -144,8 +144,8 @@ func (s *Server) handlePatchNotification(w http.ResponseWriter, r *http.Request)
 				if len(raw) > 64*1024 {
 					return fmt.Errorf("%w: metadata exceeds 65536 bytes", notify.ErrInvalid)
 				}
-				if !json.Valid(raw) {
-					return fmt.Errorf("%w: metadata is not valid JSON", notify.ErrInvalid)
+				if len(raw) == 0 || raw[0] != '{' || !json.Valid(raw) {
+					return fmt.Errorf("%w: metadata must be a JSON object", notify.ErrInvalid)
 				}
 				n.Metadata = raw
 			}
@@ -196,9 +196,6 @@ func (s *Server) handleAck(w http.ResponseWriter, r *http.Request) {
 	var req ackRequest
 	if !decodeJSON(w, r, &req) {
 		return
-	}
-	if strings.TrimSpace(req.State) == "" {
-		req.State = notify.StateDelivered
 	}
 	n, err := s.deps.Notify.Ack(r.Context(), r.PathValue("id"), notify.AckInput{
 		State: req.State,

@@ -56,6 +56,9 @@ jobs:
       - name: tests with race detector
         run: go test -race ./...
 
+      - name: end-to-end verification
+        run: bash ../scripts/verify-server.sh
+
   windows-client:
     name: windows-client / Go
     runs-on: ubuntu-latest

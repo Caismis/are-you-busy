@@ -87,6 +87,8 @@
 | JobScheduler 看门狗排程与执行 | `JobScheduler watchdog is scheduled` | 证明 15 分钟周期任务存在，并用 `cmd jobscheduler run -f` 走生产 job 验证它能拉起已停止的服务；不等待自然 15 分钟 |
 | 覆盖安装恢复 | `MY_PACKAGE_REPLACED reinstall restores collection` | 证明 receiver 逻辑和广播链路在 stock 上可用 |
 | 进程被 SIGKILL 后恢复 | `SIGKILLed process recovers through watchdog path` | 脚本会临时关闭该包的 service-restart-backoff 避免重复测试造成假退避；先观察 START_STICKY，若系统不立即重建，强制执行已排程看门狗证明恢复链路。不证明 OEM 不冻结或 15 分钟一定准时 |
+| 真实 reboot 后恢复 | `phone reboot auto-recovery` | 证明 stock Android 的 `BOOT_COMPLETED` 链路和前台服务重建可用；不证明 OEM 白名单放行 |
+| 锁屏 15 分钟心跳继续 | `15-minute locked-screen keep-alive soak` | 加 `--include-soak` 才运行；临时设置/清除 emulator PIN `0000`，验证 asleep+deviceLocked 下服务和 server 心跳 15 分钟仍推进 |
 
 完整矩阵在 `VERIFICATION.md`。
 

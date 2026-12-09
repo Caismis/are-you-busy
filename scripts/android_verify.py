@@ -962,6 +962,10 @@ class Runner:
             time.sleep(0.5)
         else:
             raise Failure("watchdog job is scheduled but a forced production-path execution did not complete")
+        # JobService 的 last-success 只说明 onStartJob 返回/结束，不保证它异步发出的
+        # startService 已经落到 ServiceRecord。先等这次启动稳定，否则紧跟的 stopservice
+        # 可能和尚未送达的 start 命令赛跑，把启动竞态误报成看门狗失败。
+        self.wait_service(True, timeout=10)
 
         # A bare ``am stopservice`` is deliberately different from the app's STOP
         # action: it stops the service without clearing the persisted collection
@@ -986,6 +990,109 @@ class Runner:
         if "disabled" in out.lower() and re.search(r"BootReceiver[^\n]*disabled", out, re.I):
             raise Failure("boot receiver is disabled")
         return "receiver is registered/enabled; this is not proof of an OEM autostart whitelist"
+
+    def check_reboot_auto_recovery(self) -> str:
+        if not self.is_emulator():
+            raise Failure("reboot check is emulator-only")
+        if not self.service_active():
+            raise Failure("foreground service is not active before reboot")
+        before = set(self.shell(f"pidof {PKG}", check=False).split())
+        # 清掉历史 boot 日志；否则重复验收时不能把本次 BOOT_COMPLETED 和上一次混在一起。
+        clear_log = self.shell("logcat -c 2>&1", check=False).strip()
+        if clear_log:
+            raise Failure(f"could not clear emulator logcat before reboot evidence capture: {clear_log}")
+        subprocess.run([self.adb, "-s", self.serial, "reboot"], text=True, capture_output=True, timeout=8)
+        subprocess.run([self.adb, "-s", self.serial, "wait-for-device"], text=True, capture_output=True, timeout=100)
+        deadline = time.time() + 100
+        booted = ""
+        while time.time() < deadline:
+            booted = self.shell("getprop sys.boot_completed", check=False).strip()
+            if booted == "1":
+                break
+            time.sleep(1)
+        if booted != "1":
+            raise Failure("emulator did not finish booting within 100s")
+        self.wait_service(True, timeout=75)
+        deadline = time.time() + 10
+        boot_log = ""
+        while time.time() < deadline:
+            boot_log = self.shell("logcat -d -s AgwBoot:V 2>&1", check=False)
+            if "android.intent.action.BOOT_COMPLETED" in boot_log and "采集开关=true" in boot_log:
+                break
+            time.sleep(0.5)
+        else:
+            raise Failure(f"service recovered after reboot, but BootReceiver BOOT_COMPLETED log was not observed: {boot_log[-300:]}")
+        after = set(self.shell(f"pidof {PKG}", check=False).split())
+        new_pids = sorted(after - before)
+        return f"BootReceiver observed BOOT_COMPLETED and recreated foreground service after real emulator reboot; pid {new_pids[0] if new_pids else 'unknown'}"
+
+    def device_last_seen(self) -> datetime:
+        data = self.api("GET", "/api/v1/devices", timeout=4)
+        for device in data.get("devices", []):
+            if device.get("deviceId") == self.device_id:
+                raw = device.get("lastSeenAt", "")
+                try:
+                    return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                except ValueError:
+                    break
+        raise Failure(f"device {self.device_id} has no server-visible lastSeenAt")
+
+    def check_locked_screen_soak(self) -> str:
+        if not self.is_emulator():
+            raise Failure("credential-mutating lock-screen soak is emulator-only")
+        if not self.device_id:
+            raise Failure("device id was not captured")
+        trust = self.shell("dumpsys trust", check=False)
+        if "deviceLocked=1" in trust:
+            raise Failure("emulator already has a lock credential; refusing to mutate it")
+        pin = "0000"
+        pin_set = False
+        woke = True
+        disabled_before = "true" in self.shell("cmd lock_settings get-disabled 2>&1", check=False).lower()
+        try:
+            out = self.shell(f"cmd lock_settings set-pin {pin} 2>&1", check=False)
+            if "Pin set" not in out:
+                raise Failure(f"could not set temporary emulator PIN: {out}")
+            pin_set = True
+            self.shell("input keyevent 224", check=False)  # KEYCODE_WAKEUP
+            time.sleep(0.8)
+            before = self.device_last_seen()
+            self.shell("input keyevent 223", check=False)  # KEYCODE_SLEEP
+            deadline = time.time() + 8
+            while time.time() < deadline:
+                power = self.shell("dumpsys power", check=False)
+                trust = self.shell("dumpsys trust", check=False)
+                if "mWakefulness=Asleep" in power and "deviceLocked=1" in trust:
+                    break
+                time.sleep(0.4)
+            else:
+                raise Failure("emulator did not enter asleep+deviceLocked state")
+            woke = False
+
+            started = time.time()
+            deadline = started + 15 * 60
+            samples = 0
+            while time.time() < deadline:
+                if not self.service_active():
+                    self.artifact_write("locked-soak-services.txt", self.shell(f"dumpsys activity services {PKG}", check=False))
+                    raise Failure("foreground service disappeared during locked-screen soak")
+                samples += 1
+                time.sleep(min(30, max(1, deadline - time.time())))
+
+            after = self.device_last_seen()
+            if after <= before:
+                raise Failure(f"server lastSeenAt did not advance during soak: before={before.isoformat()} after={after.isoformat()}")
+            return f"service stayed foreground for 15 minutes asleep+locked; server heartbeat advanced ({samples} samples)"
+        finally:
+            if not woke:
+                self.shell("input keyevent 224", check=False)
+                time.sleep(0.8)
+            if pin_set:
+                clear = self.shell(f"cmd lock_settings clear --old {pin} 2>&1", check=False)
+                if "cleared" not in clear.lower():
+                    raise Failure(f"temporary emulator PIN could not be cleared: {clear}")
+                if disabled_before:
+                    self.shell("cmd lock_settings set-disabled true", check=False)
 
     def check_process_death_restart(self) -> str:
         if not self.is_emulator():
@@ -1307,14 +1414,21 @@ class Runner:
         else:
             self.skip("notification E2E checks", "device id was not captured")
 
-        self.manual(
-            "15-minute locked-screen keep-alive soak",
-            "run KEEP_ALIVE.md steps on target hardware; deliberately not hidden behind a short automated PASS",
-        )
-        self.manual(
-            "phone reboot auto-recovery",
-            "requires a real reboot cycle; BOOT receiver presence is automated but reboot timing is manual",
-        )
+        if self.is_emulator():
+            self.check("phone reboot auto-recovery", self.check_reboot_auto_recovery)
+        else:
+            self.skip("phone reboot auto-recovery", "not safe to reboot a physical phone from the acceptance harness")
+
+        if self.args.include_soak:
+            if self.is_emulator():
+                self.check("15-minute locked-screen keep-alive soak", self.check_locked_screen_soak)
+            else:
+                self.skip("15-minute locked-screen keep-alive soak", "credential-mutating lock-screen soak is emulator-only")
+        else:
+            self.skip(
+                "15-minute locked-screen keep-alive soak",
+                "automated but opt-in: pass --include-soak; it costs exactly 15 minutes and temporarily sets emulator PIN 0000",
+            )
         self.manual(
             "OEM autostart whitelist behavior",
             "Xiaomi/Huawei/OPPO/vivo whitelist state is OEM-private and absent from stock emulator; verify per KEEP_ALIVE.md",
@@ -1388,6 +1502,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--artifacts", default=str(ROOT / "artifacts/android-verify"))
     p.add_argument("--package", default=None, help="Android package name; default is read from the APK")
     p.add_argument("--skip-breakpoint-wait", action="store_true", help="skip the roughly two-minute breakpoint timing check")
+    p.add_argument("--include-soak", action="store_true", help="run the exact 15-minute locked-screen emulator soak; temporarily sets and clears PIN 0000")
     return p.parse_args()
 
 

@@ -95,7 +95,7 @@ class Runner:
         self.results: list[Result] = []
         self.server_proc: subprocess.Popen[str] | None = None
         self.server_log = self.artifacts / "server.log"
-        self.token = args.token or secrets.token_hex(8)
+        self.token = args.token or os.environ.get("AGW_VERIFY_TOKEN") or os.environ.get("AGW_TOKEN") or secrets.token_hex(8)
         self.device_id = ""
         self.base_url = args.server_url
         self.app_url = args.app_server_url
@@ -1348,7 +1348,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--serial", default=None)
     p.add_argument("--server-url", default=None, help="host-side server URL; skips managed server startup")
     p.add_argument("--app-server-url", default=None, help="URL reachable from Android; defaults to 10.0.2.2 on emulator")
-    p.add_argument("--token", default=None)
+    p.add_argument("--token", default=None, help="managed-server testing token; external servers must use the AGW_TOKEN environment variable")
     p.add_argument("--port", type=int, default=0, help="managed server port; 0 picks a free port")
     p.add_argument("--artifacts", default=str(ROOT / "artifacts/android-verify"))
     p.add_argument("--package", default=None, help="Android package name; default is read from the APK")
@@ -1359,6 +1359,10 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     global PKG
     args = parse_args()
+    if args.server_url and args.token:
+        raise SystemExit("do not pass an external gateway token in argv; export AGW_TOKEN instead")
+    if args.server_url and not (os.environ.get("AGW_VERIFY_TOKEN") or os.environ.get("AGW_TOKEN")):
+        raise SystemExit("external gateway verification requires AGW_TOKEN (or AGW_VERIFY_TOKEN) in the environment")
     apk = Path(args.apk).resolve()
     if not apk.exists():
         raise SystemExit(f"APK not found: {apk}; build it first or pass --apk")

@@ -26,13 +26,13 @@
 物理手机跑法：托管 server 会优先用 `adb reverse` 让手机通过 `127.0.0.1` 访问电脑；如果用外部 server，手机能访问的网关地址必须显式传入，例如：
 
 ```bash
+export AGW_TOKEN=<网关访问凭证>
 ./scripts/android-verify.sh \
   --server-url http://192.168.1.10:8787 \
-  --app-server-url http://192.168.1.10:8787 \
-  --token "$AGW_TOKEN"
+  --app-server-url http://192.168.1.10:8787
 ```
 
-外部 server 模式下脚本不能模拟「server 停机后恢复」和「领取后无 ACK 恢复」，对应两项会 SKIP；要跑完整端到端测试请让脚本托管 server。
+外部 server 模式下 token 必须从 `AGW_TOKEN`/`AGW_VERIFY_TOKEN` 环境变量读取，不能作为命令行参数传递；脚本也不能模拟「server 停机后恢复」和「领取后无 ACK 恢复」，对应两项会 SKIP；要跑完整端到端测试请让脚本托管 server。
 
 ## 结果语义
 

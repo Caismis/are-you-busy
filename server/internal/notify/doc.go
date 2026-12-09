@@ -21,6 +21,8 @@
 //
 // 允许的迁移由 CanTransition 给出；同状态视为幂等迁移。领取超时重新入队后，
 // read/dismissed 仍可从 queued/scheduled 进入，因为用户交互可能比恢复任务晚到。
+// 若 attempts 用尽先进入 expired 但 delivered_at 非空，迟到的 delivered/read/dismissed
+// 仍是用户已收到的证据，会覆盖这个管理性 expired；从未投递就自然过期的通知仍拒绝这些 ACK。
 //
 // # 导出的类型与函数
 //

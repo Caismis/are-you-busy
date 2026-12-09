@@ -237,30 +237,46 @@ type AckInput struct {
 
 // Ack 上报投递结果并推进状态机。
 func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notification, error) {
-	n, err := s.Get(ctx, id)
-	if err != nil {
-		return store.Notification{}, err
-	}
 	target := strings.ToLower(strings.TrimSpace(in.State))
 	if target == "" {
 		return store.Notification{}, fmt.Errorf("%w: ack state is required", ErrInvalid)
 	}
 	now := s.now()
 
-	switch target {
-	case StateDelivered:
-		if n.State == StateDelivered {
-			// Claim 已经提前把状态写成 delivered，所以重复 delivered ACK 也必须显式写入
-			// delivery_confirmed_at；否则后台恢复任务无法区分「客户端确认过」和「领取后死亡」。
-			// 这里用条件更新，避免与恢复任务并发时把已重新入队的状态覆盖回去。
-			if _, err := s.st.ConfirmDelivered(ctx, id, now); err != nil {
-				return store.Notification{}, err
-			}
+	var n store.Notification
+	var err error
+	// delivered ACK 与后台恢复可能并发：先读时还是 delivered，条件更新时恢复已经赢了。
+	// 这时不能把这个 ACK 当成成功却丢掉；重新读较新的状态，并按较新的状态走下面的语义。
+	for range 3 {
+		n, err = s.Get(ctx, id)
+		if err != nil {
+			return store.Notification{}, err
+		}
+		if target != StateDelivered || n.State != StateDelivered {
+			break
+		}
+		// Claim 已经提前把状态写成 delivered，所以重复 delivered ACK 也必须显式写入
+		// delivery_confirmed_at；否则后台恢复任务无法区分「客户端确认过」和「领取后死亡」。
+		confirmed, err := s.st.ConfirmDelivered(ctx, id, now)
+		if err != nil {
+			return store.Notification{}, err
+		}
+		if confirmed {
 			return s.Get(ctx, id)
 		}
-		if !CanTransition(n.State, StateDelivered) {
+	}
+	if target == StateDelivered && n.State == StateDelivered {
+		return store.Notification{}, fmt.Errorf("%w: delivery confirmation is racing recovery", ErrInvalidState)
+	}
+
+	expiredAfterDelivery := n.State == StateExpired && n.DeliveredAt != nil
+	switch target {
+	case StateDelivered:
+		if !expiredAfterDelivery && !CanTransition(n.State, StateDelivered) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
 		}
+		// recovery 在 attempts 用尽后可能先把通知标成 expired；迟到的 delivered ACK
+		// 是客户端确实展示过的证据，比这个管理性 expired 更新，必须恢复成 delivered。
 		n.State = StateDelivered
 		if n.DeliveredAt == nil {
 			n.DeliveredAt = &now
@@ -268,12 +284,13 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.DeliveryConfirmedAt == nil {
 			n.DeliveryConfirmedAt = &now
 		}
+		n.LastError = ""
 
 	case StateRead:
 		if n.State == StateRead {
 			return n, nil
 		}
-		if !CanTransition(n.State, StateRead) {
+		if !expiredAfterDelivery && !CanTransition(n.State, StateRead) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> read", ErrInvalidState, n.State)
 		}
 		n.State = StateRead
@@ -284,12 +301,13 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.DeliveryConfirmedAt == nil {
 			n.DeliveryConfirmedAt = &now
 		}
+		n.LastError = ""
 
 	case StateDismissed:
 		if n.State == StateDismissed {
 			return n, nil
 		}
-		if !CanTransition(n.State, StateDismissed) {
+		if !expiredAfterDelivery && !CanTransition(n.State, StateDismissed) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> dismissed", ErrInvalidState, n.State)
 		}
 		n.State = StateDismissed
@@ -300,6 +318,7 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if n.DeliveryConfirmedAt == nil {
 			n.DeliveryConfirmedAt = &now
 		}
+		n.LastError = ""
 
 	case "failed":
 		if n.State != StateDelivered && n.State != StateScheduled {

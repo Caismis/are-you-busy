@@ -16,18 +16,20 @@ type StoreSource struct {
 // Observations 读取每台设备最新信号并解析为 Observation。
 // 单条信号 JSON 损坏不会让整个状态查询失败，而是标记 ParseErr。
 func (s *StoreSource) Observations(ctx context.Context) ([]Observation, error) {
-	sigs, err := s.St.LatestSignals(ctx)
+	// devices 表本身就是每台设备一行的新近观测索引。直接扫 raw_signals 会随历史
+	// 信号总量退化；presence 每次轮询都走这条热路径，只需要最新一行。
+	devices, err := s.St.ListDevices(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Observation, 0, len(sigs))
-	for _, sig := range sigs {
+	out := make([]Observation, 0, len(devices))
+	for _, device := range devices {
 		obs := Observation{
-			DeviceID:   sig.DeviceID,
-			Platform:   sig.Platform,
-			ObservedAt: sig.ObservedAt.UTC(),
+			DeviceID:   device.DeviceID,
+			Platform:   device.Platform,
+			ObservedAt: device.LastObservedAt.UTC(),
 		}
-		data, perr := ParseSignalData(sig.Payload)
+		data, perr := ParseSignalData(device.LastPayload)
 		if perr != nil {
 			obs.ParseErr = perr.Error()
 		} else {

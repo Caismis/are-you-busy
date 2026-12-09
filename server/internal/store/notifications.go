@@ -393,23 +393,31 @@ func (s *Store) ClaimNotifications(
 	const candidateLimit = 500
 	rows, err := tx.QueryContext(ctx, `
 		SELECT `+notificationColumns+` FROM notifications
-		WHERE state IN ('queued', 'scheduled')
+		WHERE claimable = 1
 		  AND (deliver_after IS NULL OR deliver_after <= ?)
 		  AND (expires_at IS NULL OR expires_at > ?)
 		  AND (target_device = '' OR target_device = ?)
-		ORDER BY `+priorityOrderSQL+`, created_at ASC LIMIT ?`,
+		ORDER BY priority_rank DESC, created_at ASC LIMIT ?`,
 		FormatTime(now), FormatTime(now), deviceID, candidateLimit)
 	if err != nil {
 		return nil, fmt.Errorf("store: select claimable notifications: %w", err)
 	}
-	var candidates []Notification
+	// 只扫描到凑满本次 limit 为止。1000 条排队时，30 台设备逐个领取；
+	// 若先物化 500 个候选再过滤，每台设备都会为最多 20 条结果扫描/解码 500 行。
+	selected := make([]Notification, 0, limit)
 	for rows.Next() {
 		n, err := scanNotification(rows)
 		if err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("store: scan claimable notification: %w", err)
 		}
-		candidates = append(candidates, n)
+		if allow != nil && !allow(n) {
+			continue
+		}
+		selected = append(selected, n)
+		if len(selected) >= limit {
+			break
+		}
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -417,27 +425,31 @@ func (s *Store) ClaimNotifications(
 	}
 	// 必须先关闭 rows 再执行 UPDATE：连接池只有 1 条连接，且事务内同一连接不能并发使用。
 	rows.Close()
+	if len(selected) == 0 {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("store: commit empty claim: %w", err)
+		}
+		return []Notification{}, nil
+	}
 
-	claimed := make([]Notification, 0, limit)
-	for i := range candidates {
-		if len(claimed) >= limit {
-			break
-		}
-		n := candidates[i]
-		if allow != nil && !allow(n) {
-			continue
-		}
-		res, err := tx.ExecContext(ctx, `
-			UPDATE notifications SET state = 'delivered', attempts = attempts + 1,
-			  delivered_at = ?, scheduled_for = COALESCE(scheduled_for, ?), updated_at = ?
-			WHERE id = ? AND state IN ('queued', 'scheduled')`,
-			FormatTime(now), FormatTime(now), FormatTime(now), n.ID)
-		if err != nil {
-			return nil, fmt.Errorf("store: claim notification %q: %w", n.ID, err)
-		}
-		if affected, _ := res.RowsAffected(); affected == 0 {
-			continue
-		}
+	args := make([]any, 0, len(selected)+3)
+	args = append(args, FormatTime(now), FormatTime(now), FormatTime(now))
+	for _, n := range selected {
+		args = append(args, n.ID)
+	}
+	res, err := tx.ExecContext(ctx, `
+		UPDATE notifications SET state = 'delivered', attempts = attempts + 1,
+		  delivered_at = ?, scheduled_for = COALESCE(scheduled_for, ?), updated_at = ?
+		WHERE id IN (`+placeholders(len(selected))+`) AND state IN ('queued', 'scheduled')`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: claim notifications: %w", err)
+	}
+	if affected, _ := res.RowsAffected(); affected != int64(len(selected)) {
+		return nil, fmt.Errorf("store: claim notifications: updated %d of %d selected rows", affected, len(selected))
+	}
+
+	claimed := make([]Notification, 0, len(selected))
+	for _, n := range selected {
 		delivered := now
 		scheduled := now
 		if n.ScheduledFor != nil {

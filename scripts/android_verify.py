@@ -129,6 +129,19 @@ class Runner:
     def shell(self, command: str, timeout: int = 15, check: bool = True) -> str:
         return self.adb_cmd("shell", command, timeout=timeout, check=check)
 
+    def shell_stdin(self, script: str, timeout: int = 15, check: bool = True) -> str:
+        # 用 stdin 传脚本，避免 token 这类敏感值出现在宿主机 adb 进程参数里。
+        p = subprocess.run(
+            [self.adb, "-s", self.serial, "shell"],
+            input=script,
+            text=True,
+            capture_output=True,
+            timeout=timeout,
+        )
+        if check and p.returncode != 0:
+            raise Failure((p.stderr or p.stdout).strip() or "adb shell stdin failed")
+        return p.stdout.strip()
+
     def only_device(self) -> str:
         out = subprocess.run([self.adb, "devices"], text=True, capture_output=True, check=True).stdout
         devices = [line.split()[0] for line in out.splitlines()[1:] if line.strip().endswith("\tdevice")]
@@ -266,8 +279,9 @@ class Runner:
     def ui_xml(self, retries: int = 3) -> ET.Element:
         last = ""
         for _ in range(retries):
-            self.shell("uiautomator dump /sdcard/agw-ui.xml >/dev/null 2>&1", check=False)
-            xml = self.shell("cat /sdcard/agw-ui.xml", check=False)
+            # `/data/local/tmp` 不经过共享外部存储；UI XML 可能含有设置页里的 token。
+            self.shell("uiautomator dump /data/local/tmp/agw-ui.xml >/dev/null 2>&1", check=False)
+            xml = self.shell("cat /data/local/tmp/agw-ui.xml", check=False)
             if xml.startswith("<?xml"):
                 try:
                     return ET.fromstring(xml)
@@ -409,7 +423,7 @@ class Runner:
         delete_loop = "i=0; while [ $i -lt 45 ]; do input keyevent 112 >/dev/null 2>&1; i=$((i+1)); done"
         self.shell(delete_loop, timeout=20)
         escaped = text.replace(" ", "%s")
-        self.shell(f"input text {shell_quote(escaped)}", timeout=10)
+        self.shell_stdin(f"input text {shell_quote(escaped)}\n", timeout=10)
         time.sleep(0.4)
 
     def configure_connection(self, url: str, token: str) -> None:

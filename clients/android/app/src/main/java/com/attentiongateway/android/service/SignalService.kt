@@ -310,8 +310,12 @@ class SignalService : Service() {
 
         when (val result = container.api.fetchPendingNotifications(DeliveryPlanner.DEFAULT_MAX_PER_CYCLE)) {
             is ApiResult.Ok -> {
+                // flush/网络请求可能已经花了几秒；server 是按响应时刻领取的。
+                // 必须用收到响应后的时间判断 deliverAfter/expiresAt，否则刚到期通知会被 deferred
+                // 且没有任何 ACK，最终只被租约反复恢复甚至过期。
+                val planNow = System.currentTimeMillis()
                 val plan = DeliveryPlanner.plan(
-                    nowMillis = now,
+                    nowMillis = planNow,
                     pending = result.value,
                     alreadyDelivered = container.delivered.snapshot(),
                 )
@@ -320,20 +324,20 @@ class SignalService : Service() {
                     val shown = container.dispatcher.show(request)
                     if (shown) {
                         container.delivered.markDelivered(request.notification.id)
-                        enqueueAck(request.notification.id, AckAction.DELIVERED, now, null)
+                        enqueueAck(request.notification.id, AckAction.DELIVERED, planNow, null)
                     } else {
-                        enqueueAck(request.notification.id, AckAction.FAILED, now, "notification permission denied")
+                        enqueueAck(request.notification.id, AckAction.FAILED, planNow, "notification permission denied")
                     }
                     ackQueued = true
                 }
                 for (n in plan.expired) {
-                    enqueueAck(n.id, AckAction.FAILED, now, "expired")
+                    enqueueAck(n.id, AckAction.FAILED, planNow, "expired")
                     ackQueued = true
                 }
                 for (n in plan.alreadyDelivered) {
                     // server 领取时已经先标 delivered；重复下发通常意味着它在等确认重试。
                     // 本地确认这条确实弹出过，必须补 ACK，否则 server 会把可靠的投递误判成丢失。
-                    enqueueAck(n.id, AckAction.DELIVERED, now, null)
+                    enqueueAck(n.id, AckAction.DELIVERED, planNow, null)
                     ackQueued = true
                 }
                 if (ackQueued) flushOutbox()

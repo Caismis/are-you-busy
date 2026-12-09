@@ -221,8 +221,8 @@ func TestPollSkipsExpired(t *testing.T) {
 	if !ok || rec.ID != "n-old" {
 		t.Fatalf("expired notification should still be acked: %v %v", rec, ok)
 	}
-	if rec.Req.State != protocol.AckStateDismissed {
-		t.Errorf("state = %q, want dismissed", rec.Req.State)
+	if rec.Req.State != protocol.AckStateFailed {
+		t.Errorf("state = %q, want failed", rec.Req.State)
 	}
 	if rec.Req.Error == "" {
 		t.Error("ack should carry the reason")

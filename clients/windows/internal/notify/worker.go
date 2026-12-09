@@ -190,9 +190,9 @@ func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 			continue
 		}
 		if n.ExpiresAt != nil && now.After(*n.ExpiresAt) {
-			w.markSeen(n.ID, now)
-			// 终态：不用再展示，也不该让 server 重投。
-			w.ack(ctx, n.ID, protocol.AckStateDismissed, "notification expired before display")
+			// 过期导致没有展示不是 dismissed：dismissed 表示用户已经看到并划掉。
+			// failed 让 server 知道这次投递未成功；过期时间会阻止它再次被领取。
+			w.ack(ctx, n.ID, protocol.AckStateFailed, "notification expired before display")
 			continue
 		}
 

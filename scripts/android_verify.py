@@ -1163,6 +1163,8 @@ class Runner:
         # breakpoint gate is closed while urgent remains deliverable.  Android
         # cannot provide continuous mouse/keyboard idleness, so using explicit
         # state avoids a multi-minute and inherently ambiguous setup.
+        previous = self.api("GET", "/api/v1/state")
+        previous_override = previous.get("explicitState") if previous.get("active") else None
         until = datetime.now(timezone.utc) + timedelta(minutes=6)
         self.api("POST", "/api/v1/state", {
             "state": "deep_focus",
@@ -1207,6 +1209,30 @@ class Runner:
                 self.api("DELETE", "/api/v1/state", timeout=3)
             except Exception:
                 pass
+            if previous_override:
+                # 外部网关可能本来就有用户/Agent 的主动状态。测试覆盖它之前先快照，
+                # 清理测试 override 后恢复；若原 override 已自然过期则不用再恢复。
+                until_text = previous_override.get("until")
+                restore = True
+                if until_text:
+                    try:
+                        until_dt = datetime.fromisoformat(str(until_text).replace("Z", "+00:00"))
+                        restore = until_dt > datetime.now(timezone.utc)
+                    except ValueError:
+                        restore = False
+                if restore:
+                    payload = {
+                        "state": previous_override.get("state"),
+                        "interruptibility": previous_override.get("interruptibility"),
+                        "note": previous_override.get("note") or "",
+                        "agent": previous_override.get("agent") or "user",
+                    }
+                    if until_text:
+                        payload["until"] = until_text
+                    try:
+                        self.api("POST", "/api/v1/state", payload, timeout=3)
+                    except Exception:
+                        pass
 
     def run(self) -> int:
         self.start_server()

@@ -426,12 +426,25 @@ class Runner:
         self.shell_stdin(f"input text {shell_quote(escaped)}\n", timeout=10)
         time.sleep(0.4)
 
+
+    def hide_keyboard_if_shown(self) -> None:
+        if "mInputShown=true" not in self.shell("dumpsys input_method", check=False):
+            return
+        self.shell("input keyevent 4", check=False)
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            if "mInputShown=true" not in self.shell("dumpsys input_method", check=False):
+                return
+            time.sleep(0.2)
+
     def configure_connection(self, url: str, token: str) -> None:
         self.scroll_to_text(["Change", "修改"], contains=False)
         self.tap_exact_text(["Change", "修改"])
         self.wait_text(["Gateway address", "网关地址"])
         self.set_edit_text(0, url)
         self.set_edit_text(1, token)
+        # 软键盘会遮住 AlertDialog 底部的 SAVE；先按键收起键盘，再点保存。
+        self.hide_keyboard_if_shown()
         self.tap_exact_text(["SAVE", "保存"])
         time.sleep(0.8)
 

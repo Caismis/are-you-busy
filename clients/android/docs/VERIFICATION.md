@@ -29,8 +29,11 @@
 export AGW_TOKEN=<网关访问凭证>
 ./scripts/android-verify.sh \
   --server-url http://192.168.1.10:8787 \
-  --app-server-url http://192.168.1.10:8787
+  --app-server-url http://192.168.1.10:8787 \
+  --external-server-is-test
 ```
+
+`--external-server-is-test` 是强制确认：Android 验收会真实领取通知，未指定 targetDevice 的通知一旦被这台测试机确认，就不会再投递给你的常用设备。因此外部 gateway 必须是专用测试实例；要验收生产 gateway 本身请另开测试通知/测试设备，不要让脚本直接跑。
 
 外部 server 模式下 token 必须从 `AGW_TOKEN`/`AGW_VERIFY_TOKEN` 环境变量读取，不能作为命令行参数传递；脚本也不能模拟「server 停机后恢复」和「领取后无 ACK 恢复」，对应两项会 SKIP；要跑完整端到端测试请让脚本托管 server。
 

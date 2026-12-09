@@ -1347,6 +1347,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--adb", default=None)
     p.add_argument("--serial", default=None)
     p.add_argument("--server-url", default=None, help="host-side server URL; skips managed server startup")
+    p.add_argument("--external-server-is-test", action="store_true", help="confirm the external gateway is a dedicated test instance; verification claims otherwise untargeted notifications")
     p.add_argument("--app-server-url", default=None, help="URL reachable from Android; defaults to 10.0.2.2 on emulator")
     p.add_argument("--token", default=None, help="managed-server testing token; external servers must use the AGW_TOKEN environment variable")
     p.add_argument("--port", type=int, default=0, help="managed server port; 0 picks a free port")
@@ -1359,6 +1360,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     global PKG
     args = parse_args()
+    if args.server_url and not args.external_server_is_test:
+        raise SystemExit(
+            "refusing to run against an external gateway unless it is a dedicated test instance; "
+            "verification claims untargeted notifications. Use a managed server or pass --external-server-is-test"
+        )
     if args.server_url and args.token:
         raise SystemExit("do not pass an external gateway token in argv; export AGW_TOKEN instead")
     if args.server_url and not (os.environ.get("AGW_VERIFY_TOKEN") or os.environ.get("AGW_TOKEN")):

@@ -96,6 +96,9 @@ go build -o agw ./cmd/agw
 
 ```bash
 bash scripts/verify-server.sh
+
+# 跨端契约一致性
+node scripts/check-contract.js
 ```
 
 脚本会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
@@ -211,8 +214,9 @@ docs/            架构约定
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
 | Android 客户端 | 141 个 JVM 单测 + API 34 模拟器端到端脚本：UI/保活/通知可靠性 27 项 PASS |
 | WebUI | 6 个变体截图（浅/深 × 中/英 × 宽/窄）、9 项断言、无控制台报错 |
+| 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值 ↔ Windows / Android / WebUI 请求体 |
 
-CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建和 server 全链路验证。
+CI 每次 push 和 PR 都跑一遍上面的单测、lint、构建、server 全链路验证和跨端契约检查。
 
 ## 开发
 
@@ -222,9 +226,10 @@ go test ./...
 go test -race ./...
 go vet ./...
 
-# 在仓库根目录跑真实网关全链路验证
+# 在仓库根目录跑真实网关全链路验证和跨端契约检查
 cd ..
 bash scripts/verify-server.sh
+node scripts/check-contract.js
 ```
 
 Windows 客户端：

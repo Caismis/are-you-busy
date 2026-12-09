@@ -163,6 +163,21 @@ jobs:
           path: clients/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  contract:
+    name: contract / cross-client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: validate cross-client wire contract
+        run: node scripts/check-contract.js
+
   webui:
     name: webui / embedded assets
     runs-on: ubuntu-latest

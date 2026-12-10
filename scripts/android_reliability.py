@@ -732,6 +732,11 @@ class ReliabilityRunner(av.Runner):
             raise av.Failure("forged click removed the live notification before authentication")
         if self.read_user_actions().get(cap_out_id):
             raise av.Failure("forged click on a live notification persisted terminal evidence")
+
+        # 轮换 gateway token 后，真实点击仍必须有效：点击签名秘密独立于 server 凭证。
+        # 这是升级/换 token 场景；此时不再要求 server 接受后续 ACK，只验证本地 read 证据路径。
+        self.launch()
+        self.configure_connection(self.app_url or "", "rotated-gateway-token")
         self.click_notification_verified(cap_out_title, cap_out_id)
 
         delivered_ids = self.read_delivered_ids()

@@ -52,7 +52,7 @@ export AGW_TOKEN=<网关访问凭证>
 1. **force-stop 恢复**：先让通知真实展示并确认，再注入 server 重复投递；`am force-stop` 会清掉系统通知栏，所以第一次重投必须恢复展示一次，通知仍活着时的第二次重投必须被持久化去重 suppress。这里按用户要求显式重启服务来验证持久化恢复；这不声称 force-stop 后 Android 会自动复活应用（平台仍要求用户重新打开）。随后离线划掉通知，验证同一条 ACK 和杀进程前采集信号在第二次 force-stop/restart 后仍在 outbox，并由网络恢复回调送出。
 2. **网络恢复 ACK 补发**：同时关闭 Wi-Fi/移动数据后真实划掉一条通知，确认 ACK 只留在本地 outbox 且 server 状态不变；先在 race 通知首次展示前伪造 exported launcher 的 read intent，断言没有有效点击 token 的 id 不会沉淀终态证据或 ACK；再注入 server 重入队并精确删除本地 dismissed ACK，确定性制造「ACK 永久丢失后的租约重投」。恢复网络后必须看到网络回调日志和持久化终态证据抑制重投日志，已划掉通知不得重弹，且客户端要补发 dismissed ACK 修正 server；第一阶段的 ACK 与下一条通知补拉要在 20 秒内完成，不能靠自然 60 秒轮询碰巧通过。
 3. **持久化损坏自愈**：先断网让 outbox 真实积压至少一条 signal，再把 `files/outbox.json` 和 `shared_prefs/agw_delivered.xml` 都截成半截，重启后不崩溃、损坏 outbox 被隔离成 `.corrupt` 并重建，损坏的 SharedPreferences 由 Android 丢弃后重建；未确认通知不能靠本地缓存静默消失，必须由 server 租约重新投递并确认。
-4. **去重边界**：真实展示三条边界通知；其中一条注入「最后一次领取未确认且 attempts 耗尽」，让 server 的真实租约恢复任务把它转成 `expired`，再模拟同 id 的迟到重复投递。随后注入 513 条持久化 id。容量 512 恢复时应只淘汰最旧一条：仍在缓存中的 expired id 和另一条不得重弹，最旧一条允许重投一次；伪造点开不得把它从通知栏清掉或沉淀证据；真实点开这条通知还必须通过点击 token 持久化 read，最终缓存仍保持 512 条。
+4. **去重边界**：真实展示三条边界通知；其中一条注入「最后一次领取未确认且 attempts 耗尽」，让 server 的真实租约恢复任务把它转成 `expired`，再模拟同 id 的迟到重复投递。随后注入 513 条持久化 id。容量 512 恢复时应只淘汰最旧一条：仍在缓存中的 expired id 和另一条不得重弹，最旧一条允许重投一次；伪造点开不得把它从通知栏清掉或沉淀证据；轮换 gateway token 后真实点开这条通知仍必须通过点击 token 持久化 read，最终缓存仍保持 512 条。
 
 ## 结果语义
 

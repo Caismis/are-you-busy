@@ -548,14 +548,77 @@ class ReliabilityRunner(av.Runner):
         )
 
 
+    def expand_notification_group_containing(self, title: str) -> bool:
+        """如果目标在系统自动分组的折叠 children_container 里，只点组头的 Expand。"""
+        root = self.ui_xml()
+        parent = {child: node for node in root.iter("node") for child in list(node)}
+        target = None
+        for node in root.iter("node"):
+            if title in node.get("text", ""):
+                target = node
+                break
+        if target is None:
+            return False
+
+        children_container = None
+        cursor = target
+        while cursor is not None:
+            if cursor.get("resource-id") == "com.android.systemui:id/notification_children_container":
+                children_container = cursor
+                break
+            cursor = parent.get(cursor)
+        if children_container is None:
+            return False
+
+        for node in children_container.iter("node"):
+            if node.get("resource-id") != "android:id/expand_button" or node.get("content-desc") != "Expand":
+                continue
+            # 组头 Expand 的直接上级链先遇到 children_container；单条通知自己的
+            # BigText Expand 会先遇到它自己的 expandableNotificationRow，不能点错。
+            cursor = parent.get(node)
+            group_header_button = False
+            while cursor is not None:
+                if cursor is children_container:
+                    group_header_button = True
+                    break
+                if cursor.get("resource-id") == "com.android.systemui:id/expandableNotificationRow":
+                    break
+                cursor = parent.get(cursor)
+            if group_header_button:
+                x, y = self.center(node)
+                self.shell(f"input tap {x} {y}")
+                time.sleep(1.2)
+                return True
+        return False
+
     def click_notification_verified(self, title: str, notification_id: str) -> None:
         # 真实点开通知（不是直接伪造 am start extra），验证通知里的鉴权 token 能走通 read 路径。
+        last_ui_error = ""
+        last_tap = ""
         for attempt in range(3):
             self.expand_notifications()
             try:
+                self.expand_notification_group_containing(title)
                 node = self.wait_text(title, timeout=5)
-                self.tap_node(node)
-            except av.Failure:
+                # 通知栏展开动画期间 uiautomator 可能读到中间帧坐标；点这种坐标会落在
+                # 空白处并把 shade 收回去，下一轮又重复同样的动画竞态。等同一文本的
+                # bounds 连续两次稳定后再点。
+                stable_node = node
+                last_bounds = node.get("bounds", "")
+                for _ in range(8):
+                    time.sleep(0.35)
+                    current = self.find_text(title)
+                    current_bounds = current.get("bounds", "")
+                    stable_node = current
+                    if current_bounds == last_bounds:
+                        break
+                    last_bounds = current_bounds
+                x, y = self.center(stable_node)
+                last_tap = f"{x},{y} bounds={stable_node.get('bounds')} pkg={stable_node.get('package')} id={stable_node.get('resource-id')}"
+                self.shell(f"input tap {x} {y}")
+                time.sleep(0.3)
+            except av.Failure as e:
+                last_ui_error = str(e)
                 if attempt == 2:
                     raise
                 continue
@@ -563,11 +626,18 @@ class ReliabilityRunner(av.Runner):
             while time.time() < deadline:
                 if self.read_user_actions().get(notification_id) == "read":
                     return
-                # auto-cancel 可能随后触发 dismissed delete intent 并覆盖 read；日志证明点击 read 路径已经走通。
+                # read 后的 delete intent 仍可能覆盖成 dismissed；日志证明点击 read 路径已经走通。
                 if any(f"已记录 read: {notification_id}" in line for line in self.logcat_lines(("AgwMain",))):
                     return
                 time.sleep(0.3)
-        raise av.Failure(f"real notification click did not persist read user action for {notification_id}")
+        try:
+            visible = self.node_texts()[-20:] if not last_ui_error else []
+        except Exception:
+            visible = []
+        raise av.Failure(
+            f"real notification click did not persist read user action for {notification_id}; "
+            f"shadePresent={title in self.notification_dump()}; uiError={last_ui_error}; lastTap={last_tap}; visible={visible}"
+        )
 
     # ---------- 3. corrupted persistence self-heal ----------
 

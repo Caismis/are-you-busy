@@ -824,14 +824,6 @@ class ReliabilityRunner(av.Runner):
 
     # ---------- runner ----------
 
-    def cleanup(self) -> None:
-        try:
-            # 正常路径不会走到物理机 reverse；这里兜底清理启动中断时可能留下的映射。
-            self.adb_cmd("reverse", "--remove", f"tcp:{self.port}", check=False)
-        except Exception:
-            pass
-        super().cleanup()
-
     def run(self) -> int:
         # 先做只读的 emulator 判定；物理机在解锁/启动 server/adb reverse 之前就必须拒绝。
         if not self.is_emulator():

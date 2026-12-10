@@ -86,9 +86,11 @@ list_notifications when you do not know the id.`,
 	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
 		Name:  "list_notifications",
 		Title: "List notifications",
-		Description: `List notifications, newest first, optionally filtered by state, sourceAgent, priority, and
-createdAt >= since. Use it to find notification ids, check what is still queued, or review
-what was delivered. limit defaults to 20 and is capped at 100. States: queued, scheduled,
+		Description: `List notifications, newest first within the returned candidate window, optionally
+filtered by state, sourceAgent, priority, and createdAt >= since. The backend first reads up
+to 500 store-ordered candidates before applying since/limit, so matches outside that window
+can be omitted. Use it to find notification ids, check what is still queued, or review what
+was delivered. limit defaults to 20 and is capped at 100. States: queued, scheduled,
 delivered, read, dismissed, expired, cancelled.`,
 		InputSchema:  listNotificationsInputSchema(),
 		OutputSchema: notificationListOutputSchema(),
@@ -123,7 +125,8 @@ notifications cannot be cancelled; inspect them with get_notification instead.`,
 		Name:  "list_agents",
 		Title: "List agents",
 		Description: `List registered agent identities with their ids, platforms, descriptions, and capability
-tags. Use the returned agentId values with send_message and get_inbox. Takes no parameters.`,
+tags. Use the returned agentId values as send_message recipients. get_inbox has no agent id
+parameter: it always reads the inbox bound to your own credential. Takes no parameters.`,
 		InputSchema:  listAgentsInputSchema(),
 		OutputSchema: agentListOutputSchema(),
 		Annotations:  toolAnnotations("List agents", true, false, true, true),
@@ -133,7 +136,8 @@ tags. Use the returned agentId values with send_message and get_inbox. Takes no 
 		Name:  "send_message",
 		Title: "Send agent message",
 		Description: `Send a message to another agent's mailbox. The message is always persisted first and
-stays in the inbox until the recipient calls get_inbox. Depending on server deployment, MCP
+stays unread in the inbox until the recipient acknowledges it with ack_message; get_inbox only
+reads it and does not mark it read. Depending on server deployment, MCP
 Events wake-up may be wired as a best-effort extra, but it is never guaranteed; recipients
 must still poll. The server never guarantees that the other agent starts working immediately,
 and never runs the other agent itself. The sender is always the agent bound to your credential;

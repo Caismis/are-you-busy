@@ -235,7 +235,7 @@ type NotificationPatch struct {
 
 // Agent 是注册过的 Agent 身份。
 type Agent struct {
-	AgentID      string     `json:"agentId" jsonschema:"Stable agent id used by send_message and get_inbox."`
+	AgentID      string     `json:"agentId" jsonschema:"Stable agent id used as a send_message recipient."`
 	Name         string     `json:"name,omitempty" jsonschema:"Human-readable agent name."`
 	Platform     string     `json:"platform,omitempty" jsonschema:"Agent platform or runtime, for example dsbot, dot, or grok."`
 	Description  string     `json:"description,omitempty" jsonschema:"What this agent does."`
@@ -276,7 +276,7 @@ type Inbox struct {
 
 // NotificationList 是 list_notifications 的返回。
 type NotificationList struct {
-	Notifications []Notification `json:"notifications" jsonschema:"Matching notifications, newest first."`
+	Notifications []Notification `json:"notifications" jsonschema:"Returned notifications, newest first within the backend candidate window."`
 	Count         int            `json:"count" jsonschema:"Number of notifications returned in this page."`
 }
 

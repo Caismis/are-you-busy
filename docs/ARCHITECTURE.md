@@ -124,6 +124,16 @@ MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号
 `delivered` 只表示 server 已把通知交给某台设备；`deliveryConfirmedAt` 非空才表示至少一台客户端确认收到。
 这样建模是因为 `read`/`dismissed` 同样也是确认后的用户态，不能把生命周期硬塞进单一的 `confirmed` 状态。
 
+状态迁移边界与 `server/internal/notify/types.go` 的 `transitions` 保持一致：
+
+| 当前状态 | 允许迁移到 |
+|---|---|
+| `queued` | `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
+| `scheduled` | `queued` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
+| `delivered` | `queued`（失败/租约恢复）/ `read` / `dismissed` / `expired`（管理性过期） |
+| `read` | `dismissed` |
+| `dismissed` / `expired` / `cancelled` | 无正常迁出；`expired` 只有下文「迟到真实回执」这一个例外 |
+
 **优先级语义**（重要）：如果 Agent 正在等用户审批，延迟通知会阻塞它的后续工作，
 所以「等待审批」类通知的投递优先级应当高于普通的「任务完成」通知。
 `urgent` 专用于这种情况和真实故障，可以打断专注和通话状态，但不能打断睡眠。

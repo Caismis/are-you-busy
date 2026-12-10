@@ -56,7 +56,7 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 | 策略 | 行为 |
 |---|---|
-| `immediate` | 尽快投。`urgent/high/normal` 除开会/睡眠外不等 breakpoint；`low` 仍要求窗口质量 ≥0.35；睡着时连 `urgent` 也不打扰 |
+| `immediate` | 尽快投。`urgent` 只有睡眠会硬拦；`high/normal` 除开会/睡眠外不等 breakpoint；`low` 仍要求窗口质量 ≥0.35 |
 | `next_breakpoint` | 默认。等自然间歇；`low` 等满 30 分钟也会兜底，但兜底不打断会议/专注/离开/睡眠 |
 | `batch` | 攒到批量窗口一起投（不合并内容）。窗口质量 ≥0.75 或等满 30 分钟兜底；兜底不打断会议/专注/离开/睡眠 |
 
@@ -106,11 +106,17 @@ bash scripts/mcp-agent-onboarding.sh
 # 跨端契约一致性
 node scripts/check-contract.js
 
-# Windows 真机租约负例（真实 server + 真实 agw-agent）
+# Windows 真机租约/崩溃恢复/可访问性负例（真实 server + 真实 agw-agent）
 powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
 
 # 时区与跨天/跨月时间边界（真实 server + Windows 协议类型）
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
+
+# Android emulator 深度可靠性负例（需要可 adb root 的 emulator）
+(cd clients/android && ./gradlew assembleDebug)
+./scripts/android-reliability.sh
 ```
 
 `verify-server.sh` 会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
@@ -198,6 +204,7 @@ server/          Go 单体服务（SQLite，无其他中间件）
     breakpoint/    breakpoint 检测与调度
     notify/        通知队列与投递状态机
     mcp/           12 个 MCP 工具
+    mcptransport/  MCP Streamable HTTP 挂载与凭证校验
     api/           HTTP REST
     webui/         单页观察界面（embed）
 clients/
@@ -222,7 +229,7 @@ docs/            架构约定
 - **「合并摘要」当前未实现。** `batch` 只做批量延迟投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
 - **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装、进程恢复和真实 reboot（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
-- **MCP 层仍有两个小限制**：`list_notifications` 的 `since` 是先取最近 500 条再后置过滤，极老的匹配可能被截断；`cancel_notification` 的 `reason` 当前接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 已是完整总数。
+- **MCP 层仍有两个小限制**：`list_notifications` 先按 store 的优先级/`createdAt` 顺序取 500 个候选，再应用 `since`、重排和 `limit`，候选窗口外的匹配可能被截断；`cancel_notification` 的 `reason` 当前接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 已是完整总数。
 - **WebUI 还不是完整管理台。** 已有测试通知、专注和取消操作，但通知筛选缺少 `dismissed` 快捷项，列表也还不展示 `deliveryConfirmedAt`/`dismissedAt` 等完整回执证据。
 - **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
 
@@ -231,13 +238,13 @@ docs/            架构约定
 | 部分 | 怎么验的 |
 |---|---|
 | Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
-| Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`scripts/windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹 |
-| Android 客户端 | 142+ 个 JVM 单测（含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
+| Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹；`windows-crash-recovery.ps1` 覆盖 spool/config/delivery store 损坏恢复；`windows-accessibility-audit.ps1` 覆盖 UIA、键盘、Tab 与焦点环 |
+| Android 客户端 | 145 个 JVM 单测（144 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例 |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |
 
-CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查；Windows 真机租约脚本和 time-e2e 脚本是本机验收入口。
+CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查；Windows 真机租约脚本、time-e2e 脚本和 Android emulator 可靠性脚本是本机验收入口。
 两个轻量性能回归阈值不拖慢每次 CI：只在 server 热路径相关 PR、手动触发或每周定时任务里运行。
 
 ## 开发

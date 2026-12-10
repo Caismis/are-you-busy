@@ -117,7 +117,7 @@ object DeliveryPlanner {
     /**
      * @param nowMillis 当前时间
      * @param pending server 返回的待投递列表（可能乱序）
-     * @param alreadyDelivered 本地已展示过的通知 id（用于幂等，防重复弹；调用方仍应补确认回执）
+     * @param alreadyDelivered 调用方判定应视为已展示的通知 id（用于幂等，防重复弹；调用方仍应补确认回执）
      * @param maxPerCycle 一次最多弹几条，避免恢复网络时一次糊用户一屏
      */
     fun plan(

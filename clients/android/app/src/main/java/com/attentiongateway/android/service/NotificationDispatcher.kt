@@ -108,6 +108,11 @@ class NotificationDispatcher(private val context: Context) {
         manager?.cancel(notificationId, NOTIFICATION_ID_BASE)
     }
 
+    /** 当前仍在系统通知栏里的本应用通知 tag（tag 就是 server 通知 id）。 */
+    fun activeNotificationTags(): Set<String> = runCatching {
+        manager?.activeNotifications?.mapNotNull { it.tag }?.toSet() ?: emptySet()
+    }.getOrDefault(emptySet())
+
     fun cancelAll() {
         manager?.cancelAll()
     }

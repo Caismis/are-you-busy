@@ -67,7 +67,8 @@ class NotificationDispatcher(
             .setContentTitle(n.title)
             .setContentText(n.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(n.body))
-            .setAutoCancel(true)
+            // 认证通过前不能让系统先清掉通知；有效点击在 MainActivity 里手动 cancel。
+            .setAutoCancel(false)
             .setOnlyAlertOnce(false)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(preOsPriority(spec))

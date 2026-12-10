@@ -716,8 +716,22 @@ class ReliabilityRunner(av.Runner):
         if any(f"重复投递被本地持久化去重抑制，补发 delivered ACK: {cap_out_id}" in line for line in lines):
             raise av.Failure("oldest 513th-boundary id was incorrectly retained/suppressed")
 
-        # 正向安全边界：伪造 extra 必须失败，但真实通知点击携带的 token 必须能持久化 read。
-        # cap_out 此时仍活着且没有任何用户终态动作，正好覆盖真实点击路径。
+        # 正向/反向安全边界：伪造 extra 必须失败，且不能把仍活着的通知从通知栏清掉；
+        # 真实通知点击携带的 token 必须能持久化 read。cap_out 此时仍活着且没有任何用户终态动作。
+        self.shell(
+            "am start -n "
+            f"{PKG}/com.attentiongateway.android.ui.MainActivity --es agw_notification_id {cap_out_id}",
+            check=False,
+        )
+        forged_active_line = self.wait_log_contains(
+            f"ignoring notification read without valid auth: {cap_out_id}",
+            timeout=6,
+        )
+        time.sleep(1)
+        if cap_out_title not in self.notification_dump():
+            raise av.Failure("forged click removed the live notification before authentication")
+        if self.read_user_actions().get(cap_out_id):
+            raise av.Failure("forged click on a live notification persisted terminal evidence")
         self.click_notification_verified(cap_out_title, cap_out_id)
 
         delivered_ids = self.read_delivered_ids()
@@ -729,7 +743,7 @@ class ReliabilityRunner(av.Runner):
         return (
             "injected lease-exhausted expiry for a notification that had really been shown, then redelivered that expired id plus a 513-entry persisted LRU cache; "
             "asserted the expired id and id at positions 512/513 suppress live duplicates, the oldest entry is evicted at capacity 512 and is re-shown exactly once, a real click on that notification persists read through the auth-token path, final cache size stays 512; "
-            f"evidence: expired attempts={expired_redelivered.get('attempts')}, cap-in attempts={cap_in_item.get('attempts')}, cap-out attempts={cap_out_item.get('attempts')}, "
+            f"evidence: forged-live rejection '{forged_active_line.strip()[:70]}', expired attempts={expired_redelivered.get('attempts')}, cap-in attempts={cap_in_item.get('attempts')}, cap-out attempts={cap_out_item.get('attempts')}, "
             f"cacheSize={len(delivered_ids)}; log={log_name}"
         )
 

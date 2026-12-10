@@ -124,6 +124,36 @@ func TestDecodePendingNextPollAfter(t *testing.T) {
 	}
 }
 
+func TestNotificationTimeBoundariesParseAsInstants(t *testing.T) {
+	// 2026-12-31 23:59:59 和 2027-01-31 23:59:59 是 Asia/Shanghai 的跨天/跨月前一秒。
+	// server 输出 UTC，客户端解析后必须保留同一瞬时，按本地时区展示/判断时才能落回正确日期。
+	in := `{"notifications":[{"id":"n-boundary","title":"T","createdAt":"2026-12-31T15:59:59Z","expiresAt":"2027-01-31T15:59:59Z"}]}`
+	got, err := DecodePending([]byte(in))
+	if err != nil {
+		t.Fatalf("DecodePending: %v", err)
+	}
+	if len(got.Notifications) != 1 {
+		t.Fatalf("len = %d", len(got.Notifications))
+	}
+	n := got.Notifications[0]
+	shanghai, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("LoadLocation: %v", err)
+	}
+	if got := n.CreatedAt.In(shanghai).Format("2006-01-02 15:04:05"); got != "2026-12-31 23:59:59" {
+		t.Errorf("createdAt in Asia/Shanghai = %q", got)
+	}
+	if n.ExpiresAt == nil {
+		t.Fatal("expiresAt is nil")
+	}
+	if got := n.ExpiresAt.In(shanghai).Format("2006-01-02 15:04:05"); got != "2027-01-31 23:59:59" {
+		t.Errorf("expiresAt in Asia/Shanghai = %q", got)
+	}
+	if !n.CreatedAt.Equal(time.Date(2026, 12, 31, 15, 59, 59, 0, time.UTC)) {
+		t.Errorf("createdAt instant = %s", n.CreatedAt.Format(time.RFC3339Nano))
+	}
+}
+
 func TestDecodePendingRejectsGarbage(t *testing.T) {
 	for _, in := range []string{`"nope"`, `123`, `[1,2`} {
 		if _, err := DecodePending([]byte(in)); err == nil {

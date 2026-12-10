@@ -28,6 +28,7 @@ import (
 	"github.com/attention-gateway/client-windows/internal/api"
 	"github.com/attention-gateway/client-windows/internal/config"
 	"github.com/attention-gateway/client-windows/internal/notify"
+	"github.com/attention-gateway/client-windows/internal/protocol"
 	"github.com/attention-gateway/client-windows/internal/reporter"
 	"github.com/attention-gateway/client-windows/internal/sensor"
 	"github.com/attention-gateway/client-windows/internal/settings"
@@ -144,6 +145,12 @@ func run() error {
 	defer stop()
 
 	notifier := notify.NewPlatformNotifier(logger)
+	if os.Getenv("AGW_TEST_FAIL_NOTIFICATIONS") == "1" {
+		// 端到端负例测试用故障注入：只在显式设置环境变量时让系统弹窗失败，
+		// 正常路径不携带任何行为差异。
+		notifier = testFailNotifier{Notifier: notifier}
+		logger.Warn("test fault injection enabled: notification display will fail")
+	}
 	defer notifier.Close()
 	// 气泡通知需要一个隐藏的消息窗口：启动就建好，第一条通知到来时不必再等。
 	if aware, ok := notifier.(notify.NotifierEnsurer); ok {
@@ -445,6 +452,14 @@ func probe(logger *slog.Logger) error {
 		return fmt.Errorf("print probe result: %w", err)
 	}
 	return nil
+}
+
+type testFailNotifier struct {
+	notify.Notifier
+}
+
+func (t testFailNotifier) Show(context.Context, protocol.Notification) error {
+	return errors.New("test-injected notification display failure")
 }
 
 func newLogger(cfg config.Config, levelVar *slog.LevelVar) (*slog.Logger, func(), error) {

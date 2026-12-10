@@ -569,6 +569,9 @@ func TestStateAndFocus(t *testing.T) {
 	if code != http.StatusOK || body["active"] != true {
 		t.Fatalf("get state = %d %v", code, body)
 	}
+	if explicit := obj(body, "explicitState"); explicit["state"] != "meeting" || explicit["note"] != "客户电话" {
+		t.Errorf("explicitState = %v", explicit)
+	}
 
 	code, body = h.call(http.MethodDelete, "/api/v1/state", nil)
 	if code != http.StatusOK || num(body, "cleared") != 1 {

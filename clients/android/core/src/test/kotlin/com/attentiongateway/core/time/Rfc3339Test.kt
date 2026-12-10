@@ -1,5 +1,7 @@
 package com.attentiongateway.core.time
 
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -23,6 +25,24 @@ class Rfc3339Test {
         assertEquals(
             Rfc3339.parseMillis("2026-12-06T12:00:00Z"),
             Rfc3339.parseMillis("2026-12-06T20:00:00+08:00"),
+        )
+    }
+
+    @Test
+    fun `UTC 跨天跨月边界在本地时区保持正确日期`() {
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val day = Rfc3339.parseMillis("2026-12-31T15:59:59Z")
+        val month = Rfc3339.parseMillis("2027-01-31T15:59:59Z")
+
+        assertEquals(1_798_732_799_000, day)
+        assertEquals(1_801_411_199_000, month)
+        assertEquals(
+            "2026-12-31T23:59:59",
+            Instant.ofEpochMilli(day!!).atZone(shanghai).toLocalDateTime().toString(),
+        )
+        assertEquals(
+            "2027-01-31T23:59:59",
+            Instant.ofEpochMilli(month!!).atZone(shanghai).toLocalDateTime().toString(),
         )
     }
 

@@ -62,7 +62,7 @@ function extractGoStruct(rel, typeName) {
 function goJsonFields(rel, typeName) {
   const body = extractGoStruct(rel, typeName);
   const out = [];
-  const re = /`json:"([^"]+)"`/g;
+  const re = /`[^`]*json:"([^"]+)"/g;
   let m;
   while ((m = re.exec(body))) {
     const name = m[1].split(',')[0];
@@ -258,6 +258,10 @@ const serverCreateNotificationFields = goJsonFields('server/internal/api/handler
 const serverFocusFields = goJsonFields('server/internal/api/handlers_control.go', 'startFocusRequest');
 const serverNotificationDTOFields = goJsonFields('server/internal/api/dto.go', 'notificationDTO');
 const serverPullResponseFields = goJsonFields('server/internal/api/dto.go', 'pullResponse');
+const serverAgentDTOFields = goJsonFields('server/internal/api/dto.go', 'agentDTO');
+const serverMessageDTOFields = goJsonFields('server/internal/api/dto.go', 'messageDTO');
+const presenceUserStatusFields = goJsonFields('server/internal/presence/types.go', 'UserStatus');
+const mcpTypes = 'server/internal/mcp/types.go';
 
 const storeConsts = goConstMap('server/internal/store/notifications.go');
 const notifyConsts = goConstMap('server/internal/notify/types.go');
@@ -282,7 +286,7 @@ for (const ident of ['StateDelivered', 'StateRead', 'StateDismissed']) {
 if (ackService.includes('case "failed":')) ackStates.push('failed');
 sameSet(ackStates, ['delivered', 'read', 'dismissed', 'failed'], 'server ack states internal invariant');
 
-const mcpConsts = goConstMap('server/internal/mcp/types.go');
+const mcpConsts = goConstMap(mcpTypes);
 const presenceConsts = goConstMap('server/internal/presence/types.go');
 const userStateNames = ['StateDeepFocus', 'StateWorking', 'StateIdle', 'StateAway', 'StateMeeting', 'StateSleeping'];
 const notificationStateNames = [
@@ -312,6 +316,23 @@ check('MCP schemas and enums match server domain contract', () => {
   ]) {
     assert(schema.includes(needle), `server/internal/mcp/schema.go missing contract constraint: ${needle}`);
   }
+});
+
+check('MCP response structs match REST and domain response contracts', () => {
+  sameSet(goJsonFields(mcpTypes, 'Notification'), serverNotificationDTOFields, 'MCP Notification response fields');
+  sameSet(goJsonFields(mcpTypes, 'Agent'), serverAgentDTOFields, 'MCP Agent response fields');
+  sameSet(goJsonFields(mcpTypes, 'Message'), serverMessageDTOFields, 'MCP Message response fields');
+
+  sameSet(goJsonFields(mcpTypes, 'UserStatus'),
+    ['state', 'interruptibility', 'confidence', 'validUntil', 'estimatedFreeAt', 'reasons', 'source', 'asOf'],
+    'MCP UserStatus response fields');
+  sameSet(presenceUserStatusFields,
+    ['state', 'interruptibility', 'confidence', 'validUntil', 'estimatedFreeAt', 'reasons', 'source', 'computedAt'],
+    'REST presence UserStatus response fields');
+  sameSet(goJsonFields(mcpTypes, 'NotificationList'), ['notifications', 'count'], 'MCP NotificationList response fields');
+  sameSet(goJsonFields(mcpTypes, 'AgentList'), ['agents', 'count'], 'MCP AgentList response fields');
+  sameSet(goJsonFields(mcpTypes, 'Inbox'), ['agentId', 'messages', 'unreadCount'], 'MCP Inbox response fields');
+  sameSet(goJsonFields(mcpTypes, 'ClearUserStateOutput'), ['status'], 'MCP ClearUserStateOutput response fields');
 });
 
 const presenceEngine = read('server/internal/presence/engine.go');
@@ -427,6 +448,79 @@ check('WebUI request bodies use server field names', () => {
   assert(app.includes('durationSeconds: minutes * 60'), 'WebUI focus must send durationSeconds, not minutes');
   assert(!app.includes('deviceId=webui'), 'WebUI must not claim notifications using deviceId=webui');
   assert(!app.includes('/api/v1/notifications/pending'), 'WebUI must not call the claiming pending endpoint');
+});
+
+check('WebUI response field consumption matches server response bodies', () => {
+  const app = read('server/internal/webui/assets/app.js');
+
+  const breakpointHandler = extractGoFunction('server/internal/api/handlers_status.go', 'handleBreakpoint');
+  for (const field of ['status', 'window', 'nextPollAfterSeconds', 'serverTime']) {
+    assert(breakpointHandler.includes(`"${field}"`), `breakpoint response missing ${field}`);
+  }
+  assert(app.includes('pull.window'), 'WebUI must read breakpoint response field window');
+  assert(app.includes('pull.nextPollAfterSeconds'), 'WebUI must read breakpoint response field nextPollAfterSeconds');
+
+  for (const field of ['state', 'interruptibility', 'confidence', 'estimatedFreeAt', 'reasons', 'source', 'computedAt']) {
+    assert(presenceUserStatusFields.includes(field), `status response missing embedded ${field}`);
+  }
+  assert(app.includes('st.computedAt'), 'WebUI must read status response field computedAt');
+  assert(app.includes('st.estimatedFreeAt'), 'WebUI must read status response field estimatedFreeAt');
+
+  const listNotifications = extractGoFunction('server/internal/api/handlers_notifications.go', 'handleListNotifications');
+  assert(listNotifications.includes('"notifications": out'), 'notification list response missing notifications');
+  assert(listNotifications.includes('"count": len(out)'), 'notification list response missing count');
+  assert(app.includes('notes.notifications'), 'WebUI must read notification list response field notifications');
+
+  const stateHandler = extractGoFunction('server/internal/api/handlers_control.go', 'handleGetState');
+  assert(stateHandler.includes('"active":') && stateHandler.includes('"explicitState":'),
+    'state response must expose active plus explicitState');
+  assert(/resp\.active\s*===\s*true\s*&&\s*resp\.explicitState\s*\?\s*resp\.explicitState\s*:\s*null/.test(app),
+    'WebUI must read explicit state from explicitState when active is true');
+
+  const focusHandler = extractGoFunction('server/internal/api/handlers_control.go', 'handleGetFocus');
+  for (const field of ['active', 'timers', 'serverTime']) {
+    assert(focusHandler.includes(`"${field}"`), `focus response missing ${field}`);
+  }
+  assert(app.includes('resp.active'), 'WebUI must read focus response field active');
+
+  const devicesHandler = extractGoFunction('server/internal/api/handlers_status.go', 'handleDevices');
+  assert(devicesHandler.includes('"devices": out'), 'devices response missing devices');
+  assert(app.includes('devs.devices'), 'WebUI must read devices response field devices');
+
+  const agentsHandler = extractGoFunction('server/internal/api/handlers_control.go', 'handleListAgents');
+  assert(agentsHandler.includes('"agents": out'), 'agents response missing agents');
+  assert(app.includes('agents.agents'), 'WebUI must read agents response field agents');
+});
+
+check('REST query parameters match client usage', () => {
+  const pendingHandler = extractGoFunction('server/internal/api/handlers_notifications.go', 'handlePending');
+  assert(pendingHandler.includes('Query().Get("deviceId")'), 'pending endpoint must read deviceId query parameter');
+  assert(pendingHandler.includes('queryInt(r, "limit", 20, 100)'), 'pending endpoint must keep limit default/range 20/100');
+
+  const windowsClient = read('clients/windows/internal/api/client.go');
+  assert(windowsClient.includes('url.Values{"deviceId": []string{deviceID}}'),
+    'Windows pending request must use deviceId query parameter');
+  assert(windowsClient.includes('"/api/v1/notifications/pending"'), 'Windows pending path changed');
+
+  const androidPaths = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/ApiPaths.kt');
+  assert(androidPaths.includes('"/api/v1/notifications/pending?deviceId="'),
+    'Android pending request must use deviceId query parameter');
+  assert(androidPaths.includes('limit.coerceIn(1, 100)'), 'Android pending limit must stay within server range');
+
+  const listHandler = extractGoFunction('server/internal/api/handlers_notifications.go', 'handleListNotifications');
+  for (const param of ['state', 'priority', 'sourceAgent', 'limit']) {
+    assert(listHandler.includes(`q.Get("${param}")`) || listHandler.includes(`queryInt(r, "${param}"`),
+      `notification list endpoint must read ${param}`);
+  }
+  const app = read('server/internal/webui/assets/app.js');
+  assert(app.includes("'?state='") && app.includes('limit=50'), 'WebUI notification filters must use state/limit query parameters');
+});
+
+check('REST error envelope stays stable', () => {
+  sameSet(goJsonFields('server/internal/api/server.go', 'errorBody'), ['error'], 'REST error body fields');
+  sameSet(goJsonFields('server/internal/api/server.go', 'errorDetail'), ['code', 'message'], 'REST error detail fields');
+  assert(read('server/internal/api/doc.go').includes('{"error": {"code": "invalid_argument", "message": "..."}}'),
+    'REST error envelope documentation changed');
 });
 
 check('time fields use RFC3339 UTC end to end', () => {

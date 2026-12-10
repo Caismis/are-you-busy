@@ -24,7 +24,7 @@
 // # 依赖边界
 //
 // 本包只依赖 Backend 接口，不直接引用 store / presence / breakpoint / notify
-// 的具体类型。后端落地后写一个薄适配器实现 Backend 即可；接口注释里写明了
+// 的具体类型。生产实现是 NewServiceBackend 返回的薄适配器；接口注释里写明了
 // 每个方法期望的语义和错误约定。
 //
 // # 使用方式

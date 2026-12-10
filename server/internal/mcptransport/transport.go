@@ -51,7 +51,7 @@ type Config struct {
 
 	// Stateless 让每个请求用临时会话，不读也不写 Mcp-Session-Id。
 	//
-	// 首版固定为 true，理由是：首版不做主动唤醒（Agent 消息留在 Inbox 等
+	// 生产网关当前传 true，理由是：当前不做主动唤醒（Agent 消息留在 Inbox 等
 	// 它主动读），不需要维护长连接，也就不需要会话状态。
 	//
 	// 这与「撤销凭证何时生效」无关 —— 撤销生效靠的是 Lookup 在每个请求上

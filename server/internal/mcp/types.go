@@ -12,7 +12,8 @@ import (
 // UserState 是用户当前所处的状态。
 //
 // deep_focus / working / idle / away / meeting / sleeping 是可由 Agent 主动设置的状态；
-// unknown 只会出现在 get_user_status 的返回里，表示 Server 目前没有足够的信号判断。
+// unknown 是预留在 get_user_status 输出 schema 里的 output-only 取值，表示信号不足。
+// 当前 presence 引擎实际不会发出 unknown：信号不足时返回低置信度 idle，并在 reasons 里说明。
 type UserState string
 
 const (
@@ -34,7 +35,7 @@ var userStateValues = []any{
 }
 
 // settableUserStateValues 只包含 set_user_state 可设置的值。
-// unknown 是输出态（信号不足），不能作为输入态出现在该工具的 schema 里。
+// unknown 是预留输出态（信号不足），不能作为输入态出现在该工具的 schema 里。
 var settableUserStateValues = []any{
 	StateDeepFocus, StateWorking, StateIdle, StateAway, StateMeeting, StateSleeping,
 }
@@ -87,11 +88,11 @@ var statusSourceValues = []any{SourceInferred, SourceExplicit}
 // 字段语义见 docs/ARCHITECTURE.md。注意它不是 busy:true/false：
 // interruptibility 与 confidence 是连续值，validUntil 之后必须重新查询。
 type UserStatus struct {
-	State            UserState    `json:"state" jsonschema:"Current state of the user. One of deep_focus, working, idle, away, meeting, sleeping, or unknown when the server has too little signal."`
+	State            UserState    `json:"state" jsonschema:"Current state of the user. One of deep_focus, working, idle, away, meeting, sleeping, or the reserved output-only value unknown for insufficient signal. The current server may report low-confidence idle instead when signals are missing."`
 	Interruptibility float64      `json:"interruptibility" jsonschema:"How interruptible the user is right now, from 0.0 (do not disturb) to 1.0 (interrupt freely). Decide yourself whether to notify now or later."`
 	Confidence       float64      `json:"confidence" jsonschema:"Confidence in this judgement, from 0.0 to 1.0. Low values mean the underlying signals are missing, old, or contradictory."`
 	ValidUntil       time.Time    `json:"validUntil" jsonschema:"RFC3339 UTC time after which this judgement should be considered stale. Call get_user_status again before acting on it."`
-	EstimatedFreeAt  *time.Time   `json:"estimatedFreeAt" jsonschema:"RFC3339 UTC time when the user is expected to become interruptible again, or null when the server cannot estimate it. This is informational; the server does not schedule on your behalf."`
+	EstimatedFreeAt  *time.Time   `json:"estimatedFreeAt" jsonschema:"RFC3339 UTC time when the user is expected to become interruptible again, or null when the server cannot estimate it. This is informational; the server does not act on the estimate automatically."`
 	Reasons          []string     `json:"reasons" jsonschema:"Human-readable reasons behind the judgement, for example which app was in the foreground or that a focus timer is running. May be empty."`
 	Source           StatusSource `json:"source" jsonschema:"inferred when the status was derived from device signals, explicit when a user or agent set it directly."`
 	AsOf             *time.Time   `json:"asOf,omitempty" jsonschema:"RFC3339 UTC time when the status was computed. Absent if the backend did not provide it."`
@@ -127,9 +128,10 @@ type DeliveryPolicy string
 const (
 	// DeliveryImmediate 立即投递（仍受用户状态和客户端在线情况影响）。
 	DeliveryImmediate DeliveryPolicy = "immediate"
-	// DeliveryNextBreakpoint 等到用户出现自然间歇时投递，适合普通任务完成通知。
+	// DeliveryNextBreakpoint 等到用户出现自然间歇时投递，适合普通任务完成通知；
+	// low 有等待兜底，但兜底不能打断会议/专注/离开/睡眠。
 	DeliveryNextBreakpoint DeliveryPolicy = "next_breakpoint"
-	// DeliveryBatch 与其他通知合并成摘要投递，适合低优先级信息。
+	// DeliveryBatch 延迟到批量窗口一起投递，不合并内容，适合低价值信息。
 	DeliveryBatch DeliveryPolicy = "batch"
 )
 
@@ -196,7 +198,7 @@ type Notification struct {
 	State               NotificationState `json:"state" jsonschema:"Current lifecycle state: queued, scheduled, delivered, read, dismissed, expired, or cancelled."`
 	TargetDevice        string            `json:"targetDevice,omitempty" jsonschema:"Optional device id the notification is targeted at; empty means any device."`
 	DeliverAfter        *time.Time        `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time, if one was requested."`
-	ExpiresAt           *time.Time        `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification will not be delivered."`
+	ExpiresAt           *time.Time        `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC deadline for completing delivery. Queued or scheduled notifications expire after it; an actively delivered notification is not expired by this field alone."`
 	ScheduledFor        *time.Time        `json:"scheduledFor,omitempty" jsonschema:"RFC3339 UTC time the server currently plans to deliver it, if scheduled."`
 	DeliveredAt         *time.Time        `json:"deliveredAt,omitempty" jsonschema:"RFC3339 UTC time a device most recently claimed the notification for delivery."`
 	DeliveryConfirmedAt *time.Time        `json:"deliveryConfirmedAt,omitempty" jsonschema:"RFC3339 UTC time the client confirmed the delivery, if it has."`

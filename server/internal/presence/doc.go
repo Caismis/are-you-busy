@@ -11,8 +11,8 @@
 //  1. 主动设置的状态（ExplicitState）：用户或 Agent 显式声明，直接覆盖推断结果，source=explicit。
 //  2. 专注计时器（FocusTimer）：计时未结束时视为 deep_focus，estimatedFreeAt=计时结束时间。
 //  3. 原始信号推断（inferred）：
-//     - 任一台新鲜设备占用麦克风/摄像头 → meeting（最高优先，跨设备生效）；
-//     - 任一台新鲜且活跃的设备处于全屏 → deep_focus（保守原则：宁可少打扰）；
+//     - 任一台高权重设备占用麦克风/摄像头 → meeting（最高优先，跨设备生效）；
+//     - 任一台高权重且仍有活动的设备处于全屏，且仍有设备在场 → deep_focus（保守原则：宁可少打扰）；
 //     - 否则以"最活跃的在场设备"为主设备，采用其状态。
 //  4. 无有效信号：state=idle、confidence≈0.05、validUntil=now+60s，明确告知状态未知。
 //
@@ -47,6 +47,7 @@
 //	type Input struct { Now time.Time; Observations []Observation; Explicit *ExplicitState; Focus *FocusTimer }
 //	type Engine struct{ ... }
 //	func NewEngine(cfg Config) *Engine
+//	func (e *Engine) Config() Config
 //	func (e *Engine) Fuse(in Input) UserStatus
 //
 //	type SnapshotSource interface { Observations(ctx) ([]Observation, error);
@@ -57,6 +58,7 @@
 //	func NewService(src SnapshotSource, cfg Config) *Service
 //	func (s *Service) WithSink(sink SnapshotSink) *Service
 //	func (s *Service) WithClock(now func() time.Time) *Service
+//	func (s *Service) Engine() *Engine
 //	func (s *Service) Status(ctx context.Context) (UserStatus, error)
 //	func (s *Service) StatusReadOnly(ctx context.Context) (UserStatus, error)
 //	func (s *Service) ComputeAt(ctx context.Context, now time.Time) (UserStatus, error)

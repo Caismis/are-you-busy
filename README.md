@@ -23,7 +23,7 @@
 
 结果要么是通知堆成山你得自己翻，要么是重要的事被淹掉。
 
-**Are you busy?** 让 Agent 在打扰你之前先问一句——然后自己决定现在投、等一会儿，还是攒着一起说。
+**Are you busy?** 让 Agent 在打扰你之前先问一句——然后自己决定现在投、等一会儿，还是攒到批量窗口一起投。
 
 ## 怎么工作
 
@@ -48,7 +48,7 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 ### Breakpoint：不是勿扰模式
 
-不搞一刀切。server 找**自然间歇**——你解锁手机、切换应用、键鼠空闲几秒、专注计时器结束——在这些瞬间投递。
+不搞一刀切。server 找**自然间歇**——你解锁手机、切换应用、键鼠空闲一阵（默认 90 秒）、专注计时器结束——在这些瞬间投递。
 
 你专心写代码时通知在队列里等着，你一停下来喝水，攒下的一批通知就推过来了。
 
@@ -56,9 +56,9 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 | 策略 | 行为 |
 |---|---|
-| `immediate` | 立即投。但开会时除 `urgent` 外照样排队；睡着时连 `urgent` 也不打扰 |
-| `next_breakpoint` | 默认。等自然间歇 |
-| `batch` | 攒着一起说。窗口质量 ≥0.75 或等满 30 分钟兜底 |
+| `immediate` | 尽快投。`urgent/high/normal` 除开会/睡眠外不等 breakpoint；`low` 仍要求窗口质量 ≥0.35；睡着时连 `urgent` 也不打扰 |
+| `next_breakpoint` | 默认。等自然间歇；`low` 等满 30 分钟也会兜底，但兜底不打断会议/专注/离开/睡眠 |
+| `batch` | 攒到批量窗口一起投（不合并内容）。窗口质量 ≥0.75 或等满 30 分钟兜底；兜底不打断会议/专注/离开/睡眠 |
 
 `urgent` 能打断专注和通话，但不能打断睡眠；它专留给「等你审批」和真实故障。
 
@@ -75,7 +75,7 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 **通信（Mailbox）**
 `list_agents` · `send_message` · `get_inbox` · `ack_message`
 
-每个 Agent 有自己的收件箱。你对 Agent 说「两小时后提醒我」，它就调 `set_user_state` 设个计时器。
+每个 Agent 有自己的收件箱。提醒类通知用 `send_notification` 的 `deliverAfter`/`expiresAt` 表达时间与有效期；`set_user_state` 只用于显式覆盖当前用户状态，不是提醒计时器。
 
 ## 快速开始
 
@@ -169,7 +169,7 @@ go build -o agw-agent ./cmd/agw-agent
 
 ### 关于传输
 
-首版只提供**无状态** Streamable HTTP。选无状态是因为首版不做主动唤醒（Agent 消息留在 Inbox 等它主动 `get_inbox`），不需要维护长连接。
+当前生产网关只提供**无状态** Streamable HTTP。选无状态是因为当前不做主动唤醒（Agent 消息留在 Inbox 等它主动 `get_inbox`），不需要维护长连接。
 
 > 无状态不是撤销生效的原因。撤销生效靠的是逐请求检查凭证状态 —— MCP 授权规范要求同一逻辑会话里的每个 HTTP 请求都带授权，有状态会话同样必须逐请求校验。
 
@@ -202,23 +202,24 @@ docs/            架构约定
 
 **不在客户端做判断。** 手机上「打开微信」可能是工作也可能是闲聊。客户端只能粗分类，融合判断统一在 server，换算法不用升级客户端。
 
-**不为平台写补丁。** MCP Events 支持就用，不支持就退化成消息留在 Inbox 等 Agent 主动读。绝不写 webhook 适配器。
+**不为平台写补丁。** MCP Events 目前只是可选扩展点；未接入或目标不支持时，消息留在 Inbox 等 Agent 主动读。绝不写 webhook 适配器。
 
 **不跑 LLM。** server 里一个模型都没有。所有语义判断都在 Agent 那边。
 
 ## 已知缺口
 
-- **「合并摘要」第一版是空的。** `batch` 只做批量投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
+- **「合并摘要」当前未实现。** `batch` 只做批量延迟投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
 - **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装、进程恢复和真实 reboot（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
-- **MCP 层一个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤。单用户自托管够用。
+- **MCP 层仍有两个小限制**：`list_notifications` 的 `since` 是先取最近 500 条再后置过滤，极老的匹配可能被截断；`cancel_notification` 的 `reason` 当前接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 已是完整总数。
+- **WebUI 还不是完整管理台。** 已有测试通知、专注和取消操作，但通知筛选缺少 `dismissed` 快捷项，列表也还不展示 `deliveryConfirmedAt`/`dismissedAt` 等完整回执证据。
 - **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
 
 ## 验证情况
 
 | 部分 | 怎么验的 |
 |---|---|
-| Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
+| Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`scripts/windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹 |
 | Android 客户端 | 142+ 个 JVM 单测（含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
@@ -237,7 +238,8 @@ go test -race ./...
 go vet ./...
 
 # 性能基线：30 台设备状态融合；1000 条排队通知下 30 台设备同时拉取
-# 性能回归工作流用 count=5 的 median 做阈值判断（阈值约为实测 median 的 2 倍，避免共享 CI 噪声误报）
+# 性能回归默认 count=5 × 5 rounds，取各 round median 的最小值。
+# PR CI 先同机跑 merge-base baseline，再用 1.5x 相对阈值比较；手动/定时任务没有 baseline 时才用约 2x 的绝对阈值兜底
 go test ./internal/presence -run '^$' -bench BenchmarkPresenceFusion30Devices -benchtime=100x
 go test ./internal/notify -run '^$' -bench BenchmarkClaimDue1000Queued30Devices -benchtime=10x
 bash ../scripts/check-benchmarks.sh

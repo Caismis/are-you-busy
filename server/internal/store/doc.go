@@ -71,6 +71,8 @@
 //	func (s *Store) ClaimNotifications(ctx context.Context, now time.Time, deviceID string,
 //	                                    limit int, allow func(Notification) bool) ([]Notification, error)
 //	   // 事务内 select + update，原子领取并标记 delivered
+//	func (s *Store) ConfirmDelivered(ctx context.Context, id string, confirmedAt time.Time) (bool, error)
+//	func (s *Store) RecoverUnconfirmedDeliveries(ctx context.Context, now, cutoff time.Time, maxAttempts int) (int64, error)
 //
 //	// Agent
 //	type Agent struct { AgentID, Name, Platform, Description string; Capabilities []byte; CreatedAt, LastSeenAt time.Time }
@@ -100,6 +102,7 @@
 //	func (s *Store) CreateMessage(ctx context.Context, m Message) (Message, error)
 //	func (s *Store) GetMessage(ctx context.Context, id string) (*Message, error)
 //	func (s *Store) ListInbox(ctx context.Context, agentID string, unreadOnly bool, limit int) ([]Message, error)
+//	func (s *Store) CountUnreadInbox(ctx context.Context, agentID string) (int, error)
 //	func (s *Store) AckMessage(ctx context.Context, id string, now time.Time) (Message, error)
 //
 // 时间辅助：

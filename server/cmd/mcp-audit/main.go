@@ -1,5 +1,5 @@
-// MCP 层深度审查：真实客户端通过 stdio 连上去，逐项验证契约。
-// 用法：go run mcp-audit.go /path/to/agw
+// MCP 层深度审查：真实客户端通过 Streamable HTTP + Agent 凭证连上 /mcp，逐项验证契约。
+// 用法：go run ./cmd/mcp-audit /path/to/agw
 package main
 
 import (

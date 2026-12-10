@@ -59,9 +59,13 @@ Priority: use "urgent" only when the user must act for you to continue (approval
 real failure; it may interrupt deep focus. Use "normal" for ordinary task completion and
 "low" for information that can wait.
 deliveryPolicy: "immediate" delivers as soon as possible, "next_breakpoint" waits for a
-natural pause (good default for task completion), "batch" holds low-value updates for a later batch delivery; it does not merge their content.
-deliverAfter is an earliest time, not a guarantee; expiresAt drops the notification if it
-was never delivered. Returns the notification with its id and initial state; use
+natural pause (good default for task completion); low-priority items have a bounded fallback
+that still respects meeting, focus, absence, and sleep. "batch" holds notifications for later
+batch delivery; it does not merge their content.
+deliverAfter is an earliest time, not a guarantee. expiresAt is the deadline for completing
+delivery: if it passes while the notification is still queued or scheduled (including after
+lease recovery requeues it), the server marks it expired; an actively delivered notification
+is not expired by expiresAt alone. Returns the notification with its id and initial state; use
 get_notification or list_notifications to track delivery.`,
 		InputSchema:  sendNotificationInputSchema(),
 		OutputSchema: notificationOutputSchema(),
@@ -128,12 +132,12 @@ tags. Use the returned agentId values with send_message and get_inbox. Takes no 
 	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
 		Name:  "send_message",
 		Title: "Send agent message",
-		Description: `Send a message to another agent's mailbox. The message is persisted first; if the
-recipient supports MCP Events the server may wake it, otherwise it stays in the inbox until
-the recipient calls get_inbox. The server never guarantees that the other agent starts
-working immediately, and never runs the other agent itself. The sender is always the agent
-bound to your credential; do not pass agentId unless it equals your own id. Cannot send to
-yourself.`,
+		Description: `Send a message to another agent's mailbox. The message is always persisted first and
+stays in the inbox until the recipient calls get_inbox. Depending on server deployment, MCP
+Events wake-up may be wired as a best-effort extra, but it is never guaranteed; recipients
+must still poll. The server never guarantees that the other agent starts working immediately,
+and never runs the other agent itself. The sender is always the agent bound to your credential;
+do not pass agentId unless it equals your own id. Cannot send to yourself.`,
 		InputSchema:  sendMessageInputSchema(),
 		OutputSchema: messageOutputSchema(),
 		Annotations:  toolAnnotations("Send agent message", false, false, false, true),

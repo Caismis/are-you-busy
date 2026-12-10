@@ -50,7 +50,7 @@ data class PendingNotification(
     val body: String = "",
     /** 原始字符串，通过 [priorityValue] 转枚举；未知值按 normal 处理。 */
     val priority: String = NotificationPriority.NORMAL.wire,
-    /** immediate / next_breakpoint / batch。客户端不做策略判断，只用于日志与去重窗口。 */
+    /** immediate / next_breakpoint / batch。协议回显字段；客户端不做策略判断，当前仅随模型保留。 */
     val deliveryPolicy: String = "immediate",
     val category: String = "",
     /** 最早投递时间（RFC3339）；null 表示不限制。 */
@@ -83,7 +83,7 @@ enum class AckAction(val wire: String) {
     @SerialName("dismissed")
     DISMISSED("dismissed"),
 
-    /** 客户端放弃投递（过期 / 判重 / 权限缺失） */
+    /** 客户端本次无法完成投递（过期 / 权限缺失或通知通道不可用）；重复投递仍会补 delivered */
     @SerialName("failed")
     FAILED("failed");
 
@@ -99,8 +99,8 @@ enum class AckAction(val wire: String) {
  * server 的契约字段是 `state`（delivered / read / dismissed / failed）。
  * 这里的 `failed` 只是 ACK 结果值，不是 server 的 lifecycle state；
  * server 会据此退回 `queued` 重试，attempts 用尽后才进入 `expired`。
- * `notificationId` 与 `deviceId` 对 server 是冗余字段，会被忽略；保留它们是因为
- * 客户端 ack 走离线队列重传时需要稳定的关联键。
+ * `notificationId`、`deviceId` 与 `at` 对 server 是冗余字段，会被忽略；保留它们是因为
+ * 客户端 ack 走离线队列重传时需要稳定的关联键和本地发生时间。
  *
  * `@JsonNames("action")` 只用于解码升级前已经落在本地队列里的旧报文；新写出的报文一律是 `state`。
  */
@@ -114,7 +114,7 @@ data class NotificationAck(
     val action: AckAction,
     /** RFC3339 UTC，动作发生时刻 */
     val at: String,
-    /** 仅 action=failed 时有值，给后端排查用 */
+    /** 仅 FAILED 时有值，给后端排查用 */
     val error: String? = null,
 ) {
     fun toJson(): String = AgwJson.encodeToString(serializer(), this)

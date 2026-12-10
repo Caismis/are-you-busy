@@ -300,6 +300,42 @@ func TestBatchWaitDoesNotOverrideDeepFocus(t *testing.T) {
 	}
 }
 
+func TestLowNextBreakpointWaitFallback(t *testing.T) {
+	h := newHarness(t, t0)
+	h.record("win-1", "windows", t0.Add(-5*time.Second), workingJSON)
+	n := h.submit("低优先级完成提示", notify.PriorityLow, notify.PolicyNextBreakpoint, "")
+
+	res := h.pull("win-1", 20, t0)
+	if len(res.Notifications) != 0 {
+		t.Fatalf("low next_breakpoint delivered before fallback: %+v", res.Notifications)
+	}
+	h.advance(31 * time.Minute)
+	res = h.pull("win-1", 20, h.at())
+	if len(res.Notifications) != 1 || res.Notifications[0].ID != n.ID {
+		t.Fatalf("low next_breakpoint after wait = %+v, want delivered", res.Notifications)
+	}
+}
+
+func TestLowNextBreakpointWaitDoesNotOverrideDeepFocus(t *testing.T) {
+	h := newHarness(t, t0)
+	until := t0.Add(time.Hour)
+	if _, err := h.st.SetExplicitState(context.Background(), store.ExplicitState{
+		Agent: "user", State: string(presence.StateDeepFocus), Interruptibility: 0.05, Until: &until,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n := h.submit("深度专注时的低优先级提示", notify.PriorityLow, notify.PolicyNextBreakpoint, "")
+
+	h.advance(31 * time.Minute)
+	res := h.pull("win-1", 20, h.at())
+	if len(res.Notifications) != 0 {
+		t.Fatalf("low next_breakpoint wait overrode deep focus: %+v", res.Notifications)
+	}
+	if got, _ := h.ns.Get(context.Background(), n.ID); got.State != notify.StateQueued {
+		t.Errorf("state = %q, want queued", got.State)
+	}
+}
+
 func TestTargetDeviceRouting(t *testing.T) {
 	h := newHarness(t, t0)
 	h.record("win-1", "windows", t0.Add(-5*time.Second), idleJSON)

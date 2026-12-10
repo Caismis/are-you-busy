@@ -14,10 +14,10 @@ type SendNotificationInput struct {
 	Title          string         `json:"title" jsonschema:"Short, self-contained notification title. Required, 1-200 characters."`
 	Body           string         `json:"body,omitempty" jsonschema:"Optional notification body with details. Maximum 4000 characters."`
 	Priority       Priority       `json:"priority,omitempty" jsonschema:"urgent, high, normal (default), or low. Use urgent only for approval requests that block you or real failures."`
-	DeliveryPolicy DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"immediate, next_breakpoint (default), or batch. next_breakpoint waits for a natural pause in the user's work."`
+	DeliveryPolicy DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"immediate, next_breakpoint (default), or batch. next_breakpoint waits for a natural pause in the user's work; low-priority notifications may use a bounded fallback that still respects busy states."`
 	Category       string         `json:"category,omitempty" jsonschema:"Optional caller-defined category such as task_done, approval, or error. Maximum 64 characters."`
 	DeliverAfter   *time.Time     `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time. Past values are treated as due now. Omit for no constraint."`
-	ExpiresAt      *time.Time     `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC time after which the notification must not be delivered. Must be in the future."`
+	ExpiresAt      *time.Time     `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC deadline for completing delivery. Must be in the future. Queued or scheduled notifications expire after it; an actively delivered notification is not expired by this field alone."`
 	TargetDevice   string         `json:"targetDevice,omitempty" jsonschema:"Optional device id to target; empty means any of the user's devices."`
 	Metadata       map[string]any `json:"metadata,omitempty" jsonschema:"Optional JSON object with machine-readable context, echoed back unchanged. Maximum 8 KiB."`
 	AgentID        string         `json:"agentId,omitempty" jsonschema:"Optional. The source agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
@@ -47,14 +47,14 @@ type UpdateNotificationInput struct {
 	Priority       *Priority       `json:"priority,omitempty" jsonschema:"New priority: urgent, high, normal, or low."`
 	DeliveryPolicy *DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"New delivery policy: immediate, next_breakpoint, or batch."`
 	DeliverAfter   *time.Time      `json:"deliverAfter,omitempty" jsonschema:"New earliest delivery time, RFC3339 UTC."`
-	ExpiresAt      *time.Time      `json:"expiresAt,omitempty" jsonschema:"New expiry time, RFC3339 UTC. Must be in the future."`
+	ExpiresAt      *time.Time      `json:"expiresAt,omitempty" jsonschema:"New RFC3339 UTC deadline for completing delivery. Must be in the future."`
 	Metadata       map[string]any  `json:"metadata,omitempty" jsonschema:"New metadata object, up to 8 KiB. An empty object clears it."`
 }
 
 // CancelNotificationInput 是 cancel_notification 的参数。
 type CancelNotificationInput struct {
 	ID     string `json:"id" jsonschema:"Id of the queued or scheduled notification to cancel."`
-	Reason string `json:"reason,omitempty" jsonschema:"Optional reason for cancellation, stored for audit. Maximum 500 characters."`
+	Reason string `json:"reason,omitempty" jsonschema:"Optional reason for cancellation. Currently accepted for forward compatibility but not persisted; maximum 500 characters."`
 }
 
 // sendNotification 创建通知。

@@ -239,7 +239,8 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
   `{"notifications":[...],"status":{...},"window":{...},"nextPollAfterSeconds":N,"serverTime":"..."}`。
   客户端只取 `notifications` 和 `nextPollAfterSeconds`，并对纯数组等旧形态保留兼容解析。
   注意该接口 `deviceId` 必填（缺了会 400）。
-- `POST /api/v1/notifications/{id}/ack`：请求体只有 `{"state","error"}`，
+- `POST /api/v1/notifications/{id}/ack`：server 消费的契约字段是 `{"state","error"}`；
+  Windows 端请求只带这两个字段，其他客户端额外携带的本地重传字段会被 server 忽略。
   `state` ∈ `delivered` / `read` / `dismissed` / `failed`（ACK 结果值）。
   注意 `failed` 只是客户端上报的投递失败结果，不是 server 的 lifecycle state；
   server 会据此把通知退回 `queued` 重试，attempts 用尽后才进入 `expired`。

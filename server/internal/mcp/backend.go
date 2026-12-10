@@ -21,7 +21,7 @@ var (
 //
 // 这是一个窄接口（anti-corruption layer）：MCP 层不直接依赖 store / presence /
 // breakpoint / notify 的具体类型，后端可以写一个薄适配器把已有服务接上来。
-// 这样四个 Bot 可以并行开发，接口不一致时只需要改适配器。
+// 这样 MCP 契约和后端服务可以独立演进，接口不一致时只需要改适配器。
 //
 // 实现方需要保证：
 //   - 返回的时间一律是 UTC；
@@ -30,8 +30,7 @@ var (
 //   - 查询不到记录时返回包装了 ErrNotFound 的错误，状态冲突时返回 ErrConflict；
 //   - 并发安全。
 //
-// 如果后端暂时还没有对应实现，先在 server/internal/mcp 里用 mock 跑通测试，
-// 等 store / notify / presence 落地后补 adapter。
+// 生产实现是 backend_adapter.go 里的薄适配器；包内测试使用 mock 实现隔离传输与契约行为。
 type Backend interface {
 	// GetUserStatus 返回当前融合后的用户状态。它是观察操作，不应因为查询而写状态历史。
 	// 没有任何信号时也应返回一个低 confidence 的状态，而不是报错。

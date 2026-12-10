@@ -219,7 +219,7 @@ func (s *Service) validateUpdated(n *store.Notification) error {
 	return nil
 }
 
-// Cancel 取消一条尚未投递的通知。已取消时幂等返回。
+// Cancel 取消一条仍处于 queued/scheduled 的通知；租约恢复后重新排队的通知也可取消。已取消时幂等返回。
 func (s *Service) Cancel(ctx context.Context, id string) (store.Notification, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -294,8 +294,8 @@ func (s *Service) Ack(ctx context.Context, id string, in AckInput) (store.Notifi
 		if !expiredAfterClaim && (pendingWithoutClaim || !CanTransition(n.State, StateDelivered)) {
 			return store.Notification{}, fmt.Errorf("%w: %s -> delivered", ErrInvalidState, n.State)
 		}
-		// recovery 在 attempts 用尽后可能先把通知标成 expired；迟到的 delivered ACK
-		// 是客户端确实展示过的证据，比这个管理性 expired 更新，必须恢复成 delivered。
+		// recovery 的 attempts 耗尽或重排队后的 expiresAt 到期，都可能先把通知标成
+		// 管理性 expired；迟到的 delivered ACK 是客户端确实展示过的证据，必须恢复成 delivered。
 		n.State = StateDelivered
 		if n.DeliveredAt == nil {
 			n.DeliveredAt = &now
@@ -433,7 +433,7 @@ func (s *Service) RecoverUnconfirmedDeliveries(ctx context.Context, now time.Tim
 	return s.st.RecoverUnconfirmedDeliveries(ctx, now, now.Add(-deliveryConfirmationTimeout), maxAttempts)
 }
 
-// ExpireDue 把已过期且未投递的通知标记为 expired，返回条数。
+// ExpireDue 把 expiresAt 到期且仍处在 queued/scheduled 的通知标记为 expired，返回条数。
 func (s *Service) ExpireDue(ctx context.Context, now time.Time) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

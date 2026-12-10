@@ -97,7 +97,8 @@ var transitions = map[string]map[string]bool{
 	StateDelivered: {
 		StateRead:      true,
 		StateDismissed: true,
-		StateQueued:    true, // 投递失败，重试
+		StateQueued:    true, // 投递失败或领取后无确认，重试
+		StateExpired:   true, // 领取后无确认且 attempts 用尽
 	},
 	StateRead: {
 		StateDismissed: true,
@@ -129,7 +130,7 @@ func IsTerminal(state string) bool {
 	return false
 }
 
-// Pending 报告通知是否还未投递。
+// Pending 报告通知是否仍在 queued/scheduled 等待投递；这不等于从未被领取。
 func Pending(state string) bool {
 	return state == StateQueued || state == StateScheduled
 }

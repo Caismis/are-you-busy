@@ -31,7 +31,7 @@ data class NotificationChannelSpec(
  * 四个优先级对应的四个通道。
  *
  * 为什么分通道而不是一个通道：重要性一旦创建就不能改，而 `urgent`（Agent 在等审批）
- * 和 `low`（可以合并的闲聊）必须有不同的打扰强度；分通道后用户还能在系统设置里逐档静音。
+ * 和 `low`（可以稍后再看的资讯）必须有不同的打扰强度；分通道后用户还能在系统设置里逐档静音。
  */
 object NotificationChannels {
     val URGENT = NotificationChannelSpec(

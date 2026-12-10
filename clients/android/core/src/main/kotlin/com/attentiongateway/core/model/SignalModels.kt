@@ -6,10 +6,10 @@ import kotlinx.serialization.Serializable
 /**
  * 一次原始观测的 `signals` 对象，字段对齐 docs/ARCHITECTURE.md 的 RawSignal。
  *
- * **不确定点**：ARCHITECTURE.md 只列了 Windows 侧用到的 8 个字段。下面标了「Android 扩展」的
- * 字段是手机端确实能采到、且对判断有用（尤其使用频率），但 server 的 presence 引擎还没实现。
- * 处理方式：扩展字段一律可空，server 端即使不认识也不会报错（JSON 未知字段被忽略）。
- * 等后端 presence 落地后，如果确定了名字，这里跟着改；没确定前不要往 client 里加判断逻辑。
+ * **扩展字段边界**：ARCHITECTURE.md 只列了 Windows 侧用到的 8 个字段。下面标了「Android 扩展」的
+ * 字段是手机端确实能采到、且对判断有用（尤其使用频率）的补充事实；server 会把原始 payload 落库，
+ * 但当前 presence 融合尚未使用它们。处理方式：扩展字段一律可空，server 端即使不认识也不会报错
+ * （JSON 未知字段被忽略）。如果后端以后采用这些信号，应先统一协议命名；客户端仍不做状态判断。
  */
 @Serializable
 data class SignalPayload(

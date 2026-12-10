@@ -313,6 +313,15 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-verify.ps1 -ExePath pat
 脚本会先停止已运行的 `agw-agent*`，并临时备份/还原当前用户的 `config.json`；
 客户端日志会写到 `%TEMP%\agw-windows-verify-*.log`，失败时可直接查看。
 
+通知确认租约的端到端负例由 [`scripts/windows-lease-e2e.ps1`](../../scripts/windows-lease-e2e.ps1) 覆盖：
+真实 server + 真实 `agw-agent.exe` + 本地故障注入代理，逐项输出 PASS/FAIL。时间边界由
+[`scripts/time-e2e.ps1`](../../scripts/time-e2e.ps1) 覆盖。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
+powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
+```
+
 脚本没有覆盖、仍需人工确认的项：
 
 - MyGo 的 Direct3D 渲染观感：中文与 emoji（👁）字形、字体回退、深浅色跟随系统；

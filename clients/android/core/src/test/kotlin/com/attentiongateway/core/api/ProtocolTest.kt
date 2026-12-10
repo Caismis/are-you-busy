@@ -4,11 +4,16 @@ import com.attentiongateway.core.json.AgwJson
 import com.attentiongateway.core.model.AppCategory
 import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.PendingNotification
 import com.attentiongateway.core.model.RawSignal
 import com.attentiongateway.core.model.SignalPayload
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -98,6 +103,34 @@ class ProtocolTest {
     fun `pending 响应支持单条对象`() {
         val list = PendingNotificationsParser.parse("""{"id":"n1","title":"a"}""")
         assertEquals(1, list.size)
+    }
+
+    @Test
+    fun `通知 UTC 跨天跨月时间解析成正确瞬时`() {
+        val list = PendingNotificationsParser.parse(
+            """{"notifications":[{"id":"n-time","title":"a","deliverAfter":"2026-12-31T15:59:59Z","expiresAt":"2027-01-31T15:59:59Z","createdAt":"2026-12-31T15:59:59Z"}]}""",
+        )
+        val n = list.single()
+        assertEquals(1_798_732_799_000, n.deliverAfterMillis)
+        assertEquals(1_801_411_199_000, n.expiresAtMillis)
+        assertEquals(1_798_732_799_000, n.createdAtMillis)
+    }
+
+    @Test
+    fun `真实 server 时间响应用生产模型解析成正确本地时间`() {
+        val fixture = System.getenv("AGW_TIME_FIXTURE")
+        assumeTrue("fixture only exists when scripts/time-e2e.ps1 runs", fixture != null)
+        val expectedExpiresMillis = System.getenv("AGW_TIME_EXPECT_EXPIRES_MS")!!.toLong()
+        val expectedLocal = System.getenv("AGW_TIME_EXPECT_LOCAL")!!
+
+        val n = AgwJson.decodeFromString(PendingNotification.serializer(), File(fixture).readText())
+        assertEquals(expectedExpiresMillis, n.expiresAtMillis!!.toLong())
+        val local = Instant.ofEpochMilli(n.expiresAtMillis!!)
+            .atZone(ZoneId.of("Asia/Shanghai"))
+            .toLocalDateTime()
+            .toString()
+            .replace('T', ' ')
+        assertEquals(expectedLocal, local)
     }
 
     @Test

@@ -175,9 +175,9 @@ function renderWindow(win, pendingCount) {
 
 // renderExplicit 渲染主动设置的显式状态。
 //
-// /api/v1/state 返回 {"active": false} 或 {"active": {...}}。
+// /api/v1/state 返回 {"active": false} 或 {"active": true, "explicitState": {...}}。
 function renderExplicit(resp) {
-  const e = resp && resp.active && typeof resp.active === 'object' ? resp.active : null;
+  const e = resp && resp.active === true && resp.explicitState ? resp.explicitState : null;
   if (!e || !e.state) {
     $('explicit').innerHTML = '';
     return false;

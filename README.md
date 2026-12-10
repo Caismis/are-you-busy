@@ -99,10 +99,17 @@ bash scripts/verify-server.sh
 
 # 跨端契约一致性
 node scripts/check-contract.js
+
+# Windows 真机租约负例（真实 server + 真实 agw-agent）
+powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
+
+# 时区与跨天/跨月时间边界（真实 server + Windows 协议类型）
+powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 ```
 
-脚本会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
-`mcp-revoke-verify`（9 项）和 e2e，最后逐项输出 PASS/FAIL。
+`verify-server.sh` 会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
+`mcp-revoke-verify`（9 项）和 e2e，最后逐项输出 PASS/FAIL。租约脚本逐项输出 PASS/FAIL，
+约需要两分半钟，因为其中一项要真实等待两分钟确认租约过期；`time-e2e.ps1` 检测到 Java 17 时会把真实 server 响应交给 Android core 的生产模型再解析一次，没有 Java 时该项显式 SKIP。
 
 > **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
 > 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。
@@ -204,7 +211,7 @@ docs/            架构约定
 - **「合并摘要」第一版是空的。** `batch` 只做批量投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
 - **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装、进程恢复和真实 reboot（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
-- **MCP 层两个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤；未读总数最多统计 200 条。单用户自托管够用。
+- **MCP 层一个小限制**：`list_notifications` 的 `since` 过滤在适配器里做后置过滤。单用户自托管够用。
 - **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
 
 ## 验证情况
@@ -212,12 +219,13 @@ docs/            架构约定
 | 部分 | 怎么验的 |
 |---|---|
 | Server | 单测（含 `-race`）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
-| Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理 |
-| Android 客户端 | 142 个 JVM 单测 + API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
+| Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`scripts/windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹 |
+| Android 客户端 | 142+ 个 JVM 单测（含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
-| 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值 ↔ Windows / Android / WebUI 请求体 |
+| 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
+| 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |
 
-CI 每次 push 和 PR 都跑上面的单测、lint、构建、server 全链路验证和跨端契约检查。
+CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查；Windows 真机租约脚本和 time-e2e 脚本是本机验收入口。
 两个轻量性能回归阈值不拖慢每次 CI：只在 server 热路径相关 PR、手动触发或每周定时任务里运行。
 
 ## 开发

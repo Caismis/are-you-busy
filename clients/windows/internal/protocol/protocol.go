@@ -156,7 +156,8 @@ func DecodePending(data []byte) (PendingResult, error) {
 
 // AckRequest 是 POST /api/v1/notifications/{id}/ack 的请求体。
 //
-// 已与 server 的 ackRequest 对齐，只有两个字段：state 与 error。
+// 已与 server 的 ackRequest 对齐：server 只消费 state 与 error；其他客户端可能额外携带
+// 本地重传所需的冗余字段，server 会忽略它们。Windows 端只需要这两个字段。
 type AckRequest struct {
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`

@@ -75,6 +75,10 @@ are-you-busy/
 | `reasons` | string[] | 人类可读的依据，例如「Windows 前台为 IDE」「专注计时器剩余 31 分钟」 |
 | `source` | string | `inferred`（由信号推断）/ `explicit`（用户或 Agent 主动设置） |
 
+MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号不足」的预留取值；
+当前 presence 引擎实际不会发出它，而是退回低置信度的 `idle` 并在 `reasons` 里说明状态未知。
+`unknown` 不能作为 `set_user_state` 输入。
+
 ### 原始信号（RawSignal）
 
 客户端上报的原始观测，Server 不要求客户端做任何判断。
@@ -108,9 +112,9 @@ are-you-busy/
 | `sourceAgent` | 提交方 Agent 标识 |
 | `title` / `body` | 通知内容 |
 | `priority` | `urgent` / `high` / `normal` / `low` |
-| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（等自然间歇）/ `batch`（批量延迟投递，不合并内容） |
+| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（等自然间歇；`low` 有等待兜底，但不打断会议/专注/离开/睡眠）/ `batch`（批量延迟投递，不合并内容） |
 | `deliverAfter` | 最早投递时间，可为 null |
-| `expiresAt` | 过期时间，过期不再投递 |
+| `expiresAt` | 完成投递的截止时间；到期时仍在 `queued/scheduled` 就转 `expired`，`delivered` 状态不会仅因到期而过期 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
 | `deliveredAt` | 最近一次被设备领取的时间；租约恢复重新入队后保留，作为「确实领取过」的证据 |
 | `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示 server 还没收到确认（可能在租约内，也可能已重试/过期） |
@@ -170,12 +174,13 @@ Agent 的**唯一**入口是 `/mcp`。不提供 stdio：Agent 在另一台机器
 
 **已受理 ≠ 已送达**：`send_notification` 在通知持久化后才返回。Agent 下线不影响后续投递。
 
-**首版不做主动唤醒**：Agent 消息留在 Inbox 等它主动 `get_inbox`。
+**当前生产网关不做主动唤醒**：传输层使用无状态 Streamable HTTP，不接入 `Notifier`；
+Agent 消息留在 Inbox 等它主动 `get_inbox`。
 
-**MCP Events 是条件能力**：目标 Agent 支持就自动触发唤醒；不支持就消息留在 Inbox。
-绝不为不支持的平台写 webhook 补丁。
+**MCP Events 只保留为可选扩展点**：MCP 接口层允许未来实现 `Notifier` 做尽力而为唤醒；
+未接入、目标不支持或唤醒失败时，消息都留在 Inbox。绝不为不支持的平台写 webhook 补丁。
 
-**边界**：首版以私网自托管为边界，不承诺公网接入或仅支持 OAuth 的宿主。
+**边界**：当前版本以私网自托管为边界，不承诺公网接入或仅支持 OAuth 的宿主。
 
 ## 时间与时区
 

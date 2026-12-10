@@ -6,24 +6,33 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT/server"
+SERVER_DIR="${BENCH_SERVER_DIR:-$ROOT/server}"
+cd "$SERVER_DIR"
 
-# 2026-12-09 在本项目验收环境用同样命令测得 median：
-# presence 182394 ns/op，claim 24400821 ns/op。阈值按 2x 取整。
+# 2026-12-09 在本项目验收环境用 count=5 单轮 median 测得基线：
+# presence 182394 ns/op，claim 24400821 ns/op。绝对阈值按 2x 取整。
 # 同一代码在 GitHub hosted Runner 三次实际运行中已有 presence 116592–244320 ns/op、
 # claim 17.2–29.8 ms/op 的整批机器差异；这种差异在一批内很稳定，多跑几轮也不能消除。
-# 因此不能用 1.5x：它会把 Runner/ noisy neighbor 误报成回归。这个轻量门槛主要捕捉
-# 复杂度或 IO 退化造成的大幅变慢，不负责证明 20–30% 的微回归。机器稳定较慢时只调高
-# 环境变量，不要放宽到失去意义。
+# 因此绝对阈值只在没有同 Runner baseline 可用时作为兜底。PR CI 会先跑 merge-base
+# baseline，再在同一台 Runner 上跑当前代码，用相对阈值判断；这样快机器不会让绝对阈值
+# 失去意义，慢机器也不会把环境差异误报成回归。相对阈值默认 1.5x，仍然只捕捉明显退化，
+# 不负责证明 20–30% 的微回归。
 PRESENCE_MAX_NS="${PRESENCE_MAX_NS:-365000}"
 CLAIM_MAX_NS="${CLAIM_MAX_NS:-48810000}"
+COMPARE_FILE="${BENCH_COMPARE_FILE:-}"
+RESULTS_FILE="${BENCH_RESULTS_FILE:-}"
+RELATIVE_PERCENT="${BENCH_RELATIVE_PERCENT:-150}"
 COUNT="${BENCH_COUNT:-5}"
-ROUNDS="${BENCH_ROUNDS:-3}"
+ROUNDS="${BENCH_ROUNDS:-5}"
 case "$COUNT" in ''|*[!0-9]*) echo "BENCH_COUNT must be a positive integer" >&2; exit 2 ;; esac
 case "$ROUNDS" in ''|*[!0-9]*) echo "BENCH_ROUNDS must be a positive integer" >&2; exit 2 ;; esac
-if (( COUNT < 1 || ROUNDS < 1 )); then
-  echo "BENCH_COUNT and BENCH_ROUNDS must be positive" >&2
+case "$RELATIVE_PERCENT" in ''|*[!0-9]*) echo "BENCH_RELATIVE_PERCENT must be a positive integer" >&2; exit 2 ;; esac
+if (( COUNT < 1 || ROUNDS < 1 || RELATIVE_PERCENT < 100 )); then
+  echo "BENCH_COUNT/BENCH_ROUNDS must be positive and BENCH_RELATIVE_PERCENT must be >= 100" >&2
   exit 2
+fi
+if [[ -n "$RESULTS_FILE" ]]; then
+  : > "$RESULTS_FILE"
 fi
 
 median2_ns() {
@@ -47,7 +56,7 @@ format_ns() {
 
 run_bench() {
   local pkg="$1" bench="$2" benchtime="$3" max_ns="$4"
-  local out median round2 best2 round_medians round
+  local out median round2 best2 round_medians round base2 base_median ratio
   best2=""
   round_medians=""
   for ((round = 1; round <= ROUNDS; round++)); do
@@ -64,9 +73,25 @@ run_bench() {
   done
 
   median="$(format_ns "$best2")"
-  echo "$bench min-of-medians: ${median} ns/op (round medians:${round_medians}; threshold ${max_ns})"
-  if (( best2 > max_ns * 2 )); then
-    echo "FAIL $bench: min-of-medians ${median} ns/op exceeds threshold ${max_ns} ns/op" >&2
+  echo "$bench min-of-medians: ${median} ns/op (round medians:${round_medians})"
+  if [[ -n "$RESULTS_FILE" ]]; then
+    printf '%s %s\n' "$bench" "$best2" >> "$RESULTS_FILE"
+  fi
+
+  if [[ -n "$COMPARE_FILE" ]]; then
+    base2="$(awk -v bench="$bench" '$1 == bench { print $2; found=1 } END { if (!found) exit 1 }' "$COMPARE_FILE")" || {
+      echo "FAIL $bench: missing baseline row in $COMPARE_FILE" >&2
+      return 1
+    }
+    base_median="$(format_ns "$base2")"
+    ratio="$(awk -v cur="$best2" -v base="$base2" 'BEGIN { printf "%.2f", cur / base }')"
+    echo "$bench same-runner baseline: ${base_median} ns/op; ratio ${ratio}x; allowed ${RELATIVE_PERCENT}%"
+    if (( best2 * 100 > base2 * RELATIVE_PERCENT )); then
+      echo "FAIL $bench: same-runner regression ratio ${ratio}x exceeds ${RELATIVE_PERCENT}%" >&2
+      return 1
+    fi
+  elif (( max_ns > 0 && best2 > max_ns * 2 )); then
+    echo "FAIL $bench: min-of-medians ${median} ns/op exceeds absolute threshold ${max_ns} ns/op" >&2
     return 1
   fi
 }

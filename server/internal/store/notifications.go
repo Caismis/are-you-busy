@@ -287,7 +287,8 @@ func (s *Store) DeleteNotification(ctx context.Context, id string) error {
 	return nil
 }
 
-// ExpireNotifications 把已过期且尚未投递的通知标记为 expired，返回条数。
+// ExpireNotifications 把 expiresAt 到期且仍处在 queued/scheduled 的通知标记为 expired，返回条数。
+// 领取后因租约恢复回到 queued/scheduled 的通知也会在这里过期；state=delivered 不会仅因 expiresAt 到期而在这里过期。
 func (s *Store) ExpireNotifications(ctx context.Context, now time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE notifications SET state = 'expired', updated_at = ?
@@ -343,7 +344,7 @@ func (s *Store) RecoverUnconfirmedDeliveries(ctx context.Context, now, cutoff ti
 	var changed int64
 	for _, n := range candidates {
 		state := NotificationQueued
-		// delivered_at 保留原始领取时间。它是「确实领取过」的历史证据；只有 state=delivered
+		// delivered_at 保留最近一次领取时间。它是「确实领取过」的历史证据；只有 state=delivered
 		// 时恢复任务才读它，queued 状态下的旧值不会再次触发租约。
 		deliveredAt := formatTimePtr(n.DeliveredAt)
 		var scheduledFor any

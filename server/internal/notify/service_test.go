@@ -247,7 +247,7 @@ func TestUnconfirmedDeliveryIsRequeuedAfterAckTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.State != StateQueued || got.DeliveredAt == nil || got.LastError == "" {
-		t.Fatalf("recovered = %+v, want queued with original claim timestamp and timeout error", got)
+		t.Fatalf("recovered = %+v, want queued with preserved claim timestamp and timeout error", got)
 	}
 }
 
@@ -273,7 +273,7 @@ func TestLateReceiptAfterLeaseRequeueAndNaturalExpiryIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored.State != StateExpired || stored.DeliveredAt == nil {
-		t.Fatalf("setup = %+v, want expired with original claim timestamp", stored)
+		t.Fatalf("setup = %+v, want expired with preserved claim timestamp", stored)
 	}
 	now = expires.Add(2 * time.Second)
 	acked, err := svc.Ack(ctx, n.ID, AckInput{State: StateRead})
@@ -844,8 +844,9 @@ func TestNotificationStateMachineRandomSequences(t *testing.T) {
 }
 
 func TestTransitionHelpers(t *testing.T) {
-	if !CanTransition(StateQueued, StateDelivered) || !CanTransition(StateDelivered, StateRead) {
-		t.Error("expected normal transitions")
+	if !CanTransition(StateQueued, StateDelivered) || !CanTransition(StateDelivered, StateRead) ||
+		!CanTransition(StateDelivered, StateExpired) {
+		t.Error("expected normal and lease-expiry transitions")
 	}
 	if CanTransition(StateRead, StateDelivered) {
 		t.Error("read -> delivered must be illegal")

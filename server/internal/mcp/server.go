@@ -89,8 +89,8 @@ Recommended workflow:
 3. Use get_notification / list_notifications / update_notification /
    cancel_notification to track and correct what you sent.
 4. Check get_inbox for messages from the user or other agents, and call
-   ack_message after handling one. MCP Events wake-ups are best effort: if your
-   platform does not support them, messages simply wait in the inbox.
+   ack_message after handling one. Messages always wait in the inbox; MCP Events
+   wake-ups, when wired by a deployment, are only a best-effort extra.
 
 The server never runs an LLM and never judges message semantics. All decisions
 belong to you. Times are UTC RFC3339.`

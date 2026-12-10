@@ -206,7 +206,7 @@ func (b *ServiceBackend) UpdateNotification(ctx context.Context, id string, patc
 }
 
 func (b *ServiceBackend) CancelNotification(ctx context.Context, id string, reason string) (Notification, error) {
-	// store 的通知表没有取消原因字段；reason 仅用于 MCP 层审计语义，这里不落库。
+	// store 的通知表没有取消原因字段；reason 只是 schema 预留的兼容字段，这里不落库。
 	out, err := b.notify.Cancel(ctx, id)
 	if err != nil {
 		return Notification{}, adapterError(err)

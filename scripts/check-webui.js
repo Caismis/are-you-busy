@@ -18,7 +18,7 @@ if (failed) process.exit(1);
 
 const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
-// WebUI 是观察者：pending 会领取并把通知写成 delivered，首屏/刷新只能调用只读 breakpoint。
+// WebUI 的首屏/刷新是观察路径：pending 会领取并把通知写成 delivered，所以只能调用只读 breakpoint。
 if (app.includes('/api/v1/notifications/pending')) {
   fail('app.js must not call /api/v1/notifications/pending');
 }

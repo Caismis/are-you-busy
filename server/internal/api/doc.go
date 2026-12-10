@@ -29,6 +29,7 @@
 //	DELETE /api/v1/focus/{id}                取消专注计时器
 //	DELETE /api/v1/focus                     取消当前专注计时器
 //	GET    /api/v1/agents                    列出 Agent
+//	GET    /api/v1/agents/{id}               查询单个 Agent
 //	PUT    /api/v1/agents/{id}               注册/更新 Agent
 //	POST   /api/v1/messages                  发送 Mailbox 消息
 //	GET    /api/v1/messages                  查询收件箱（?agentId=&unread=true）

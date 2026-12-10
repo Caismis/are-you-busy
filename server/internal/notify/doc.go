@@ -6,17 +6,20 @@
 // # 优先级语义
 //
 //	urgent  用户审批阻塞了 Agent 的后续工作，或真实故障。可以打断专注状态。
-//	high    重要但不紧急；要等自然间歇，但排在 normal 之前。审批类通知建议用 high/urgent。
-//	normal  普通任务完成通知。等自然间歇投递。
-//	low     资讯/汇总类。适合 batch 合并，只在质量较高的窗口投递。
+//	high    重要但不紧急；投递排序排在 normal 之前。审批类通知建议用 high/urgent。
+//	normal  普通任务完成通知。
+//	low     资讯/汇总类。适合 batch 延迟投递；next_breakpoint/batch 的等待兜底仍不能打断会议/专注/离开/睡眠。
 //
 // 排序：urgent > high > normal > low，同优先级按创建时间升序（先来先投）。
 //
 // # 状态机
 //
+// 主路径如下；重试、租约恢复和迟到用户回执的额外边由 CanTransition 精确定义：
+//
 //	queued ──► scheduled ──► delivered ──► read ──► dismissed
-//	   │            │             │
-//	   │            │             └──► queued（投递失败或领取后无确认重试）
+//	   │            │             │  │
+//	   │            │             │  └──► expired（领取后无确认且 attempts 用尽）
+//	   │            │             └─────► queued（投递失败或领取后无确认重试）
 //	   └────────────┴──► cancelled / expired / dismissed
 //
 // delivered 可以直接进入 dismissed，不要求先经过 read。`confirmed` 不是 lifecycle state：
@@ -27,7 +30,7 @@
 // 但队列里从未被领取过的通知不接受 delivered/read/dismissed，防止客户端伪造投递证据。
 // cancelled、dismissed 是真正的终态；expired 在正常迁移里也是终态，唯一例外是：
 // 通知至少被领取过一次时，迟到的 delivered/read/dismissed 仍是用户可能已收到的证据，
-// 可以覆盖 attempts 用尽后形成的管理性 expired；从未投递就自然过期的通知仍拒绝这些 ACK。
+// 可以覆盖领取后形成的管理性 expired（attempts 用尽，或恢复重排队后 expiresAt 到期）；从未被领取就自然过期的通知仍拒绝这些 ACK。
 //
 // # 导出的类型与函数
 //

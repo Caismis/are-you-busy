@@ -222,6 +222,38 @@ func expireNotificationByFailedAcksE2E(t *testing.T, h *apiHarness, title string
 	return id
 }
 
+func TestNotificationLeaseRecoveryAttemptsExhaustionExpiresE2E(t *testing.T) {
+	h := newAPIHarness(t)
+	h.seedIdleDevice()
+	id := h.createUrgentNotification(t, "lease-attempts-exhausted")
+
+	for attempt := 1; attempt <= 5; attempt++ {
+		pulled := h.pullPending(t, 1)
+		if len(pulled) != 1 || str(pulled[0], "id") != id {
+			t.Fatalf("lease attempt %d pull = %v, want %s", attempt, pulled, id)
+		}
+		if got := num(pulled[0], "attempts"); got != float64(attempt) {
+			t.Fatalf("lease attempt %d attempts = %v", attempt, got)
+		}
+
+		// 每次都是「领取后客户端死亡」：不发任何 ACK，等确认租约到期后让真实调度器恢复。
+		h.advance(2*time.Minute + time.Second)
+		h.tick(t)
+	}
+
+	stored := h.getNotification(t, id)
+	requireNotificationState(t, stored, "expired")
+	if got := num(stored, "attempts"); got != 5 {
+		t.Fatalf("lease-expired attempts = %v, want 5", got)
+	}
+	if str(stored, "lastError") == "" {
+		t.Fatalf("lease exhaustion should explain expiry: %v", stored)
+	}
+	if pulled := h.pullPending(t, 10); len(pulled) != 0 {
+		t.Fatalf("lease-expired notification was pulled again: %v", pulled)
+	}
+}
+
 func TestNotificationAttemptsExhaustionExpiresE2E(t *testing.T) {
 	h := newAPIHarness(t)
 	h.seedIdleDevice()
@@ -250,6 +282,43 @@ func TestNotificationLateTrueAckOverridesAdministrativeExpiryE2E(t *testing.T) {
 	requireNotificationState(t, read, "read")
 	requireTimestamp(t, read, "readAt")
 	requireTimestamp(t, read, "deliveryConfirmedAt")
+}
+
+func TestNotificationLateAckOverridesPostRequeueExpiryE2E(t *testing.T) {
+	h := newAPIHarness(t)
+	h.seedIdleDevice()
+
+	code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+		"sourceAgent":    "state-machine-e2e",
+		"title":          "late-after-requeue-expiry",
+		"priority":       "urgent",
+		"deliveryPolicy": "immediate",
+		"targetDevice":   "win-1",
+		"expiresAt":      baseTime.Add(3 * time.Minute).Format(time.RFC3339Nano),
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create expiring notification = %d %v", code, body)
+	}
+	id := str(obj(body, "notification"), "id")
+
+	pulled := h.pullPending(t, 1)
+	if len(pulled) != 1 || str(pulled[0], "id") != id {
+		t.Fatalf("initial pull = %v, want expiring notification", pulled)
+	}
+
+	// 先因领取后无 ACK 被恢复重排队，再因 expiresAt 到期形成管理性 expired。
+	h.advance(2*time.Minute + time.Second)
+	h.tick(t)
+	h.advance(time.Minute)
+	h.tick(t)
+	stored := h.getNotification(t, id)
+	requireNotificationState(t, stored, "expired")
+	requireTimestamp(t, stored, "deliveredAt")
+
+	// 但客户端确实展示过，只是 ACK 晚到；真实证据必须覆盖这个管理性结论。
+	acked := h.ack(t, id, "delivered")
+	requireNotificationState(t, acked, "delivered")
+	requireTimestamp(t, acked, "deliveryConfirmedAt")
 }
 
 func TestNotificationCancelledTerminalE2E(t *testing.T) {

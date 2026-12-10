@@ -12,7 +12,7 @@
 // 强间歇（解锁、专注结束）会保持 HoldFor（默认 2 分钟）的窗口，
 // 避免客户端轮询间隔错过短暂的解锁瞬间。
 //
-// 通话中（meeting）、睡眠中（sleeping）、离开（away）时窗口关闭；
+// 通话中（meeting）、睡眠中（sleeping）、离开（away）、深度专注（deep_focus）时窗口关闭；
 // 但 urgent 优先级通知仍可投递；睡眠期间连 urgent 也不打扰（由 Scheduler 的门控决定）。
 //
 // # 导出的类型与函数
@@ -44,7 +44,7 @@
 //	func New(st *store.Store, ps *presence.Service, ns *notify.Service, cfg Config) *Scheduler
 //	func (s *Scheduler) WithClock(now func() time.Time) *Scheduler
 //	func (s *Scheduler) Evaluate(ctx context.Context, now time.Time) (Snapshot, error)
-//	func (s *Scheduler) Preview(ctx context.Context) (PullResult, error) // 只读，不领取通知也不写快照
+//	func (s *Scheduler) Preview(ctx context.Context, now time.Time) (PullResult, error) // 只读，不领取通知也不写快照
 //	func (s *Scheduler) Pull(ctx context.Context, deviceID string, limit int) (PullResult, error)
 //	func (s *Scheduler) PullAt(ctx context.Context, deviceID string, limit int, now time.Time) (PullResult, error)
 //	func (s *Scheduler) Tick(ctx context.Context, now time.Time) (Snapshot, error)
@@ -55,8 +55,9 @@
 // 门控规则（priority × deliveryPolicy）：
 //
 //	urgent  除睡眠外始终投递（可打断专注和通话；睡眠期间也不打扰）
-//	high    immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.35
+//	high    immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.35 或 interruptibility ≥ 0.55
 //	normal  immediate 时睡眠/会议除外立即投递；next_breakpoint 要求窗口质量 ≥ 0.55
-//	low     immediate 要求窗口质量 ≥ 0.35；next_breakpoint/batch 要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait
-//	batch   非 urgent 优先级统一要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait，但不能在会议/专注/离开期间兜底投递；urgent 仍按 urgent 处理
+//	low     immediate 要求窗口质量 ≥ 0.35；next_breakpoint 要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait，
+//	        但等待兜底不能在会议/专注/离开/睡眠期间投递
+//	batch   非 urgent 优先级统一要求窗口质量 ≥ 0.75 或已等待 BatchMaxWait，但不能在会议/专注/离开/睡眠期间兜底投递；urgent 仍按 urgent 处理
 package breakpoint

@@ -108,10 +108,16 @@ class NotificationDispatcher(private val context: Context) {
         manager?.cancel(notificationId, NOTIFICATION_ID_BASE)
     }
 
-    /** 当前仍在系统通知栏里的本应用通知 tag（tag 就是 server 通知 id）。 */
-    fun activeNotificationTags(): Set<String> = runCatching {
-        manager?.activeNotifications?.mapNotNull { it.tag }?.toSet() ?: emptySet()
-    }.getOrDefault(emptySet())
+    /**
+     * 当前仍在系统通知栏里的本应用通知 tag（tag 就是 server 通知 id）。
+     * null 表示读取失败/系统服务不可用；调用方必须把它和「确实没有活通知」区分开。
+     */
+    fun activeNotificationTags(): Set<String>? {
+        val notificationManager = manager ?: return null
+        return runCatching {
+            notificationManager.activeNotifications?.mapNotNull { it.tag }?.toSet() ?: emptySet()
+        }.getOrNull()
+    }
 
     fun cancelAll() {
         manager?.cancelAll()

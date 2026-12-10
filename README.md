@@ -241,7 +241,7 @@ docs/            架构约定
 |---|---|
 | Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹；`windows-crash-recovery.ps1` 覆盖 spool/config/delivery store 损坏恢复；`windows-accessibility-audit.ps1` 覆盖 UIA、键盘、Tab 与焦点环 |
-| Android 客户端 | 145 个 JVM 单测（144 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例 |
+| Android 客户端 | 150 个 JVM 单测（149 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例 |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |

@@ -124,28 +124,27 @@ class ReliabilityRunner(av.Runner):
                 observed.append(str(payload["observedAt"]))
         return observed
 
-    def inject_leading_ack_fillers(self, count: int) -> None:
-        # Outbox 一批最多发送 20 条 ACK。把 20 条注定 404 的 filler ACK 插到队首，
-        # 真实的 dismissed ACK 就会错过网络恢复后的第一批，从而让 server 租约重投
-        # 先于用户终态 ACK 到达客户端；这是确定性构造竞态，不是修改产品代码路径。
+    def remove_outbox_ack(self, notification_id: str, action: str) -> None:
+        # 在进程已停止时精确移除一条 ACK，模拟「用户动作已发生但 ACK 永远丢失」。
         snapshot = self.read_outbox()
-        now_ms = int(time.time() * 1000)
-        fillers: list[dict[str, Any]] = []
-        for index in range(count):
-            missing_id = f"agw-missing-{uuid.uuid4()}"
-            payload = {
-                "notificationId": missing_id,
-                "deviceId": self.device_id or "unknown-device",
-                "state": "delivered",
-                "at": utc_store_time(),
-            }
-            fillers.append({
-                "id": f"filler-{index}-{uuid.uuid4()}",
-                "kind": "ACK",
-                "createdAtMillis": now_ms,
-                "payload": json.dumps(payload, separators=(",", ":")),
-            })
-        snapshot["items"] = fillers + list(snapshot.get("items") or [])
+        kept: list[dict[str, Any]] = []
+        removed = False
+        for item in list(snapshot.get("items") or []):
+            is_match = False
+            if item.get("kind") == "ACK":
+                try:
+                    payload = json.loads(item.get("payload") or "{}")
+                    wire_action = payload.get("state") or payload.get("action")
+                    is_match = payload.get("notificationId") == notification_id and wire_action == action
+                except json.JSONDecodeError:
+                    pass
+            if is_match and not removed:
+                removed = True
+                continue
+            kept.append(item)
+        if not removed:
+            raise av.Failure(f"could not inject ACK loss; {action} ACK for {notification_id} was not in outbox")
+        snapshot["items"] = kept
         snapshot["nextAttemptAtMillis"] = 0
         self.write_app_bytes(
             self.app_path(OUTBOX_FILE),
@@ -311,6 +310,24 @@ class ReliabilityRunner(av.Runner):
                 return [x for x in raw.split("\n") if x.strip()]
         return []
 
+    def read_user_actions(self) -> dict[str, str]:
+        text = self.read_app_file(self.app_path(DELIVERED_PREFS))
+        if not text.strip():
+            return {}
+        root = ET.fromstring(text)
+        for node in root.iter("string"):
+            if node.get("name") != "user_actions":
+                continue
+            out: dict[str, str] = {}
+            for line in (node.text or "").split("\n"):
+                if "\t" not in line:
+                    continue
+                nid, action = line.split("\t", 1)
+                if nid.strip() and action.strip():
+                    out[nid] = action
+            return out
+        return {}
+
     def write_delivered_ids(self, ids: list[str]) -> None:
         joined = "&#10;".join(ids)
         xml = (
@@ -471,10 +488,10 @@ class ReliabilityRunner(av.Runner):
         if normal_elapsed > 20:
             raise av.Failure(f"normal network-recovery ACK/pull took {normal_elapsed:.1f}s, exceeding the 20s callback evidence bound")
 
-        # 第二阶段用刚补拉并真实展示的 race 通知制造更窄的竞态：用户离线划掉它后，
-        # server 因未确认重入队；队首 20 条 filler ACK 占满恢复后的第一批，
-        # 因此客户端会先看到租约重投，dismissed ACK 仍留在本地。此时必须按用户终态动作 suppress，
-        # 不能因为通知栏为空就按 force-stop 恢复逻辑再弹一次。
+        # 第二阶段用刚补拉并真实展示的 race 通知制造用户指出的竞态：用户离线划掉它，
+        # 随后 ACK 在本地被精确移除（模拟永远丢失），server 因未确认重入队。
+        # 通知栏此时为空，但持久化的 dismissed 用户动作必须优先于 activeNotifications：
+        # 不重弹，并应补发同一个 dismissed ACK 把 server 状态修正回来。
         self._network_disabled = True
         self.set_network_enabled(False)
         self.wait_network_unusable()
@@ -482,9 +499,14 @@ class ReliabilityRunner(av.Runner):
         time.sleep(2)
         if not self.outbox_ack(race_id, "dismissed"):
             raise av.Failure("offline race dismissal ACK was not queued locally")
+        persisted_action = self.read_user_actions().get(race_id)
+        if persisted_action != "dismissed":
+            raise av.Failure(f"dismissed user action was not durably persisted before ACK loss: {persisted_action}")
         self.mark_redeliverable(race_id)
         self.force_stop()
-        self.inject_leading_ack_fillers(20)
+        self.remove_outbox_ack(race_id, "dismissed")
+        if self.outbox_ack(race_id, "dismissed"):
+            raise av.Failure("ACK-loss fault injection failed; dismissed ACK is still in outbox")
         self.start_service_directly()
 
         self.clear_logcat()
@@ -492,12 +514,9 @@ class ReliabilityRunner(av.Runner):
         self.set_network_enabled(True)
         self._network_disabled = False
         race_network_line = self.wait_log_contains("网络恢复/切换：开始立即补发队列", timeout=12)
-        suppression_line = self.wait_log_contains(f"本地 read/dismissed ACK 尚未送达，抑制租约重投: {race_id}", timeout=12)
+        suppression_line = self.wait_log_contains(f"本地 dismissed 终态证据抑制租约重投，补发该 ACK: {race_id}", timeout=12)
         if race_title in self.notification_dump():
             raise av.Failure(f"dismissed notification reappeared after lease redelivery: {race_title}")
-
-        # 竞态已经验证；第二次 flush 只是为了把仍排在 filler 后面的真实 ACK 送完，不让用例等自然心跳。
-        self.force_poll_soon()
         race_final = self.wait_notification_state(race_id, "dismissed", timeout=20)
         if int(race_final.get("attempts") or 0) < 2:
             raise av.Failure(f"lease redelivery was not claimed before the terminal ACK; attempts={race_final.get('attempts')}")
@@ -505,8 +524,8 @@ class ReliabilityRunner(av.Runner):
         log_name = self.save_logcat("reliability-network-recovery.logcat.txt")
         return (
             "injected two radio outages: first proved the recovery callback itself replays an offline dismissal ACK and pulls an offline-created notification inside 20s; "
-            "then requeued the pulled notification server-side and inserted 20 leading filler ACKs so its lease retry reached the client before the real dismissal ACK; "
-            "asserted the terminal ACK suppressed re-showing; "
+            "then durably swiped the pulled notification, deleted that dismissed ACK locally to simulate permanent ACK loss, and requeued it server-side; "
+            "asserted persisted terminal user evidence suppressed re-showing and replayed a dismissed ACK; "
             f"evidence: callback log '{network_line.strip()[:80]}', race callback '{race_network_line.strip()[:80]}', suppression log '{suppression_line.strip()[:95]}', "
             f"normal elapsed={normal_elapsed:.1f}s, race elapsed={race_elapsed:.1f}s, control attempts={control.get('attempts')}, race attempts={race_final.get('attempts')}; log={log_name}"
         )

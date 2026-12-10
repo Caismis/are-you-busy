@@ -816,6 +816,7 @@ class MainActivity : AppCompatActivity() {
             action = AckAction.READ,
             at = Rfc3339.fromMillis(now),
         )
+        container.delivered.markUserHandled(id, AckAction.READ)
         container.outbox.use {
             it.enqueueAck(ack.toJson(), dedupeKey = "ack:$id:${AckAction.READ.wire}", nowMillis = now)
         }

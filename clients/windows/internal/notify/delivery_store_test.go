@@ -209,3 +209,123 @@ func TestPendingAckSurvivesWorkerRestart(t *testing.T) {
 		t.Fatalf("pending ack should be cleared after retry: %+v", pending)
 	}
 }
+
+type crashBeforeNetworkAcker struct{}
+
+func (crashBeforeNetworkAcker) AckNotification(context.Context, string, protocol.AckRequest) error {
+	panic("simulated process crash before network write")
+}
+
+func TestPendingAckIsPersistedBeforeNetworkCall(t *testing.T) {
+	store, path := openDeliveryStore(t, 10)
+	firstWorker, _, _, _ := newTestWorker(t, Options{
+		Source:        &fakeSource{lists: [][]protocol.Notification{{notif("n1", "normal")}}},
+		Acker:         crashBeforeNetworkAcker{},
+		Notifier:      &fakeNotifier{},
+		DeliveryStore: store,
+	})
+
+	panicked := false
+	func() {
+		defer func() { panicked = recover() != nil }()
+		_, _, _ = firstWorker.Poll(context.Background())
+	}()
+	if !panicked {
+		t.Fatal("test setup should crash inside the ACK network call")
+	}
+
+	reopened, err := OpenDeliveryStore(path, 10)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	if pending := reopened.PendingAcks(); pending["n1"].State != protocol.AckStateDelivered {
+		t.Fatalf("ACK intent was not persisted before the network call: %+v", pending)
+	}
+
+	recoveredAck := &fakeAcker{}
+	secondWorker, _, _, _ := newTestWorker(t, Options{
+		Source: &fakeSource{}, Acker: recoveredAck, Notifier: &fakeNotifier{}, DeliveryStore: reopened,
+	})
+	if _, _, err := secondWorker.Poll(context.Background()); err != nil {
+		t.Fatalf("restart Poll: %v", err)
+	}
+	if len(recoveredAck.acks) != 1 {
+		t.Fatalf("restart should compensate the persisted ACK once, got %+v", recoveredAck.acks)
+	}
+}
+
+func TestSuccessfulAckCrashBeforeOutboxClearRetriesOnce(t *testing.T) {
+	store, path := openDeliveryStore(t, 10)
+	// 这是「网络调用已经成功，但进程在清除 outbox 前崩溃」后的磁盘状态。
+	// 重启后重试一次是设计内行为；server 端按 notification id + state 幂等确认。
+	if err := store.MarkShown("n1", time.Now()); err != nil {
+		t.Fatalf("MarkShown: %v", err)
+	}
+	if err := store.SetPendingAck("n1", protocol.NewAck(protocol.AckStateDelivered, "")); err != nil {
+		t.Fatalf("SetPendingAck: %v", err)
+	}
+
+	reopened, err := OpenDeliveryStore(path, 10)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	// serverSide 已经收到崩溃前那次 ACK；同一个 fake 穿过「进程重启」，
+	// 用来观察重启后的补偿确实会重复调用一次 server。
+	serverSide := &fakeAcker{acks: []ackRecord{{ID: "n1", Req: protocol.NewAck(protocol.AckStateDelivered, "")}}}
+	worker, _, _, _ := newTestWorker(t, Options{
+		Source: &fakeSource{}, Acker: serverSide, Notifier: &fakeNotifier{}, DeliveryStore: reopened,
+	})
+	if _, _, err := worker.Poll(context.Background()); err != nil {
+		t.Fatalf("first restart Poll: %v", err)
+	}
+	if len(serverSide.acks) != 2 {
+		t.Fatalf("stale outbox entry should produce one idempotent duplicate ACK, got %+v", serverSide.acks)
+	}
+	if _, _, err := worker.Poll(context.Background()); err != nil {
+		t.Fatalf("second restart Poll: %v", err)
+	}
+	if len(serverSide.acks) != 2 {
+		t.Fatalf("idempotent retry must not loop, got %+v", serverSide.acks)
+	}
+	if !reopened.Contains("n1") {
+		t.Fatal("clearing only the stale ACK must not erase the shown record")
+	}
+}
+
+func TestFailedShowCanBeRedeliveredAfterWorkerRestart(t *testing.T) {
+	store, path := openDeliveryStore(t, 10)
+	failingNotifier := &fakeNotifier{failID: "n1"}
+	firstWorker, _, firstAck, _ := newTestWorker(t, Options{
+		Source:        &fakeSource{lists: [][]protocol.Notification{{notif("n1", "normal")}}},
+		Acker:         &fakeAcker{},
+		Notifier:      failingNotifier,
+		DeliveryStore: store,
+	})
+	if _, _, err := firstWorker.Poll(context.Background()); err == nil {
+		t.Fatal("first Poll should report the display failure")
+	}
+	if rec, ok := firstAck.last(); !ok || rec.Req.State != protocol.AckStateFailed {
+		t.Fatalf("display failure should be acked failed, got %v %+v", ok, rec)
+	}
+
+	reopened, err := OpenDeliveryStore(path, 10)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	if reopened.Contains("n1") {
+		t.Fatal("failed display must not persist a shown record")
+	}
+	secondNotifier := &fakeNotifier{}
+	secondWorker, _, _, _ := newTestWorker(t, Options{
+		Source:        &fakeSource{lists: [][]protocol.Notification{{notif("n1", "normal")}}},
+		Acker:         &fakeAcker{},
+		Notifier:      secondNotifier,
+		DeliveryStore: reopened,
+	})
+	if _, _, err := secondWorker.Poll(context.Background()); err != nil {
+		t.Fatalf("redelivery Poll: %v", err)
+	}
+	if len(secondNotifier.shown) != 1 {
+		t.Fatalf("server redelivery after restart should be able to show again, got %v", secondNotifier.shown)
+	}
+}

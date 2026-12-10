@@ -205,6 +205,17 @@ func (s *Store) GetMessage(ctx context.Context, id string) (*Message, error) {
 	return &m, nil
 }
 
+// CountUnreadInbox 统计某个 Agent 的未读消息总数。它不受页面 limit 影响，
+// 因为 MCP 的 unreadCount 合约是收件箱总数，不是当前页数量。
+func (s *Store) CountUnreadInbox(ctx context.Context, agentID string) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM messages WHERE to_agent = ? AND state = 'unread'`, agentID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("store: count unread inbox: %w", err)
+	}
+	return count, nil
+}
+
 // ListInbox 返回某个 Agent 的收件箱，最新的在前。
 func (s *Store) ListInbox(ctx context.Context, agentID string, unreadOnly bool, limit int) ([]Message, error) {
 	if limit <= 0 || limit > 200 {

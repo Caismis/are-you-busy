@@ -289,12 +289,11 @@ func (b *ServiceBackend) GetInbox(ctx context.Context, agentID string, unreadOnl
 	for _, m := range msgs {
 		out.Messages = append(out.Messages, toMCPMessage(m))
 	}
-	// 未读总数：单用户单进程规模下用未读列表计数，最多数到 200 条。
-	unread, err := b.store.ListInbox(ctx, agentID, true, 200)
+	unreadCount, err := b.store.CountUnreadInbox(ctx, agentID)
 	if err != nil {
 		return Inbox{}, adapterError(err)
 	}
-	out.UnreadCount = len(unread)
+	out.UnreadCount = unreadCount
 	return out, nil
 }
 

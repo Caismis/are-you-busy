@@ -33,6 +33,12 @@ var userStateValues = []any{
 	StateDeepFocus, StateWorking, StateIdle, StateAway, StateMeeting, StateSleeping, StateUnknown,
 }
 
+// settableUserStateValues 只包含 set_user_state 可设置的值。
+// unknown 是输出态（信号不足），不能作为输入态出现在该工具的 schema 里。
+var settableUserStateValues = []any{
+	StateDeepFocus, StateWorking, StateIdle, StateAway, StateMeeting, StateSleeping,
+}
+
 // settable 判断该状态能否通过 set_user_state 主动设置。
 func (s UserState) settable() bool {
 	for _, v := range userStates {

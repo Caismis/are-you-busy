@@ -117,6 +117,7 @@ func getUserStatusInputSchema() *jsonschema.Schema {
 
 func setUserStateInputSchema() *jsonschema.Schema {
 	s := mustSchema[SetUserStateInput]()
+	prop(s, "state").Enum = settableUserStateValues
 	withRange(prop(s, "interruptibility"), 0, 1)
 	withLength(prop(s, "note"), 0, maxNoteLen)
 	withAgentIDPattern(prop(s, "agentId"))

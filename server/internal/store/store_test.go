@@ -528,6 +528,10 @@ func TestAgentsAndMailbox(t *testing.T) {
 	if len(inbox) != 1 || inbox[0].ID != msg.ID {
 		t.Fatalf("inbox = %+v", inbox)
 	}
+	unreadCount, err := st.CountUnreadInbox(ctx, "grok")
+	if err != nil || unreadCount != 1 {
+		t.Fatalf("CountUnreadInbox = %d, %v; want 1", unreadCount, err)
+	}
 	acked, err := st.AckMessage(ctx, msg.ID, later)
 	if err != nil {
 		t.Fatal(err)

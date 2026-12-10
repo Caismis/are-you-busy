@@ -124,6 +124,27 @@ func TestServiceBackendNotifications(t *testing.T) {
 		"not found", "list_notifications")
 }
 
+func TestServiceBackendInboxUnreadCountIsTotalBeyondPageCap(t *testing.T) {
+	_, st, cs := newAdapterEnv(t)
+
+	// 超过旧实现的 200 条计数上限：unreadCount 必须是真实总数，而不是当前页或扫描上限。
+	for i := 0; i < 205; i++ {
+		if _, err := st.CreateMessage(context.Background(), store.Message{
+			FromAgent: "dot", ToAgent: "tester", Body: "queued handoff",
+		}); err != nil {
+			t.Fatalf("CreateMessage %d: %v", i, err)
+		}
+	}
+
+	inbox := decode[Inbox](t, callTool(t, cs, "get_inbox", map[string]any{"limit": 1}))
+	if len(inbox.Messages) != 1 {
+		t.Fatalf("page size = %d, want 1", len(inbox.Messages))
+	}
+	if inbox.UnreadCount != 205 {
+		t.Fatalf("unreadCount = %d, want total 205", inbox.UnreadCount)
+	}
+}
+
 func TestServiceBackendMailbox(t *testing.T) {
 	// 身份完全由凭证决定：tester 只能读/ack 自己的 Inbox，dot 的 Inbox 读不到。
 	_, st, cs := newAdapterEnv(t)

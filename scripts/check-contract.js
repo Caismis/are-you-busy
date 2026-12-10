@@ -96,6 +96,10 @@ function resolveConst(map, name, external) {
   throw new Error(`cannot resolve Go constant ${name}`);
 }
 
+function constValues(map, names, external) {
+  return names.map((name) => resolveConst(map, name, external));
+}
+
 function extractGoFunction(rel, name) {
   const lines = read(rel).split(/\r?\n/);
   const start = lines.findIndex((line) => line.startsWith('func ') && line.includes(` ${name}(`));
@@ -252,6 +256,8 @@ const serverCoreSignalFields = goJsonFields('server/internal/presence/types.go',
 const serverAckFields = goJsonFields('server/internal/api/handlers_notifications.go', 'ackRequest');
 const serverCreateNotificationFields = goJsonFields('server/internal/api/handlers_notifications.go', 'createNotificationRequest');
 const serverFocusFields = goJsonFields('server/internal/api/handlers_control.go', 'startFocusRequest');
+const serverNotificationDTOFields = goJsonFields('server/internal/api/dto.go', 'notificationDTO');
+const serverPullResponseFields = goJsonFields('server/internal/api/dto.go', 'pullResponse');
 
 const storeConsts = goConstMap('server/internal/store/notifications.go');
 const notifyConsts = goConstMap('server/internal/notify/types.go');
@@ -275,6 +281,38 @@ for (const ident of ['StateDelivered', 'StateRead', 'StateDismissed']) {
 }
 if (ackService.includes('case "failed":')) ackStates.push('failed');
 sameSet(ackStates, ['delivered', 'read', 'dismissed', 'failed'], 'server ack states internal invariant');
+
+const mcpConsts = goConstMap('server/internal/mcp/types.go');
+const presenceConsts = goConstMap('server/internal/presence/types.go');
+const userStateNames = ['StateDeepFocus', 'StateWorking', 'StateIdle', 'StateAway', 'StateMeeting', 'StateSleeping'];
+const notificationStateNames = [
+  'NotificationQueued', 'NotificationScheduled', 'NotificationDelivered',
+  'NotificationRead', 'NotificationDismissed', 'NotificationExpired', 'NotificationCancelled',
+];
+
+check('MCP schemas and enums match server domain contract', () => {
+  sameSet(constValues(mcpConsts, ['PriorityUrgent', 'PriorityHigh', 'PriorityNormal', 'PriorityLow']), priorities,
+    'MCP priority values');
+  sameSet(constValues(mcpConsts, ['DeliveryImmediate', 'DeliveryNextBreakpoint', 'DeliveryBatch']), policies,
+    'MCP delivery policy values');
+  sameSet(constValues(mcpConsts, notificationStateNames), constValues(storeConsts, notificationStateNames),
+    'MCP notification state values');
+  sameSet(constValues(mcpConsts, userStateNames), constValues(presenceConsts, userStateNames),
+    'MCP settable user state values');
+
+  const schema = read('server/internal/mcp/schema.go');
+  for (const needle of [
+    'withRange(prop(s, "interruptibility"), 0, 1)',
+    'withLength(prop(s, "title"), 1, maxTitleLen)',
+    'withLength(prop(s, "body"), 0, maxBodyLen)',
+    'withDefault(prop(s, "priority"), PriorityNormal)',
+    'withDefault(prop(s, "deliveryPolicy"), DeliveryNextBreakpoint)',
+    'withLimit(prop(s, "limit"))',
+    'prop(s, "state").Enum = settableUserStateValues',
+  ]) {
+    assert(schema.includes(needle), `server/internal/mcp/schema.go missing contract constraint: ${needle}`);
+  }
+});
 
 const presenceEngine = read('server/internal/presence/engine.go');
 const categories = [];
@@ -325,6 +363,17 @@ check('Windows enum values match server', () => {
   assert(goConstString(src, 'PlatformWindows') === 'windows', 'Windows platform must serialize as windows');
 });
 
+check('Windows notification response fields match server DTO', () => {
+  const winNotificationFields = goJsonFields(winProtocol, 'Notification');
+  subset(winNotificationFields, serverNotificationDTOFields, 'Windows notification response fields');
+
+  const src = read(winProtocol);
+  for (const field of ['notifications', 'nextPollAfterSeconds']) {
+    assert(src.includes(`json:"${field}"`), `Windows pending decoder missing ${field}`);
+    assert(serverPullResponseFields.includes(field), `server pullResponse missing ${field}`);
+  }
+});
+
 // ---------- Android client ----------
 
 const androidSignals = 'clients/android/core/src/main/kotlin/com/attentiongateway/core/model/SignalModels.kt';
@@ -360,6 +409,15 @@ check('Android enum values match server', () => {
   sameSet(kotlinEnumSerials(androidCategoriesFile, 'AppCategory'), categories, 'Android app category values');
 });
 
+check('Android notification response fields match server DTO', () => {
+  const fields = kotlinConstructorFields(androidNotifications, 'PendingNotification');
+  subset(fields, serverNotificationDTOFields, 'Android pending notification response fields');
+
+  const parser = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/AgwProtocol.kt');
+  assert(parser.includes('"notifications"'), 'Android pending parser missing notifications wrapper key');
+  assert(serverPullResponseFields.includes('notifications'), 'server pullResponse missing notifications');
+});
+
 // ---------- WebUI ----------
 
 check('WebUI request bodies use server field names', () => {
@@ -368,6 +426,21 @@ check('WebUI request bodies use server field names', () => {
   subset(jsRequestBodyKeys(app, "api('/api/v1/notifications',"), serverCreateNotificationFields, 'WebUI create notification request');
   assert(app.includes('durationSeconds: minutes * 60'), 'WebUI focus must send durationSeconds, not minutes');
   assert(!app.includes('deviceId=webui'), 'WebUI must not claim notifications using deviceId=webui');
+});
+
+check('time fields use RFC3339 UTC end to end', () => {
+  const storeSrc = read('server/internal/store/store.go');
+  assert(storeSrc.includes('const timeLayout = "2006-01-02T15:04:05.000000Z07:00"'),
+    'server store timeLayout changed; notification times may no longer be sortable fixed-width RFC3339');
+  assert(storeSrc.includes('return t.UTC().Format(timeLayout)'), 'server store must serialize times in UTC');
+
+  const winSrc = read(winProtocol);
+  assert(winSrc.includes('ObservedAt: observedAt.UTC()'), 'Windows signals must be normalized to UTC before upload');
+  assert(goJsonFields(winProtocol, 'Notification').includes('expiresAt'), 'Windows must parse notification expiresAt');
+
+  const androidTime = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/time/Rfc3339.kt');
+  assert(androidTime.includes('Instant.ofEpochMilli'), 'Android RFC3339 writer must use UTC Instant');
+  assert(androidTime.includes('OffsetDateTime.parse'), 'Android RFC3339 parser should tolerate offset-form RFC3339 input');
 });
 
 check('WebUI enum values and defaults match server', () => {

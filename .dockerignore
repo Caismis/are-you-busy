@@ -1,0 +1,9 @@
+# Server image only needs the Go module under server/.
+# Keeping the context small avoids uploading Android/Windows build artifacts.
+*
+!server/**
+server/data
+server/agw
+server/agw-agent
+server/agw.exe
+server/agw-agent.exe

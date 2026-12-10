@@ -27,6 +27,10 @@ ROUNDS="${BENCH_ROUNDS:-5}"
 case "$COUNT" in ''|*[!0-9]*) echo "BENCH_COUNT must be a positive integer" >&2; exit 2 ;; esac
 case "$ROUNDS" in ''|*[!0-9]*) echo "BENCH_ROUNDS must be a positive integer" >&2; exit 2 ;; esac
 case "$RELATIVE_PERCENT" in ''|*[!0-9]*) echo "BENCH_RELATIVE_PERCENT must be a positive integer" >&2; exit 2 ;; esac
+# Bash arithmetic treats leading zeroes as octal; canonicalize before numeric use.
+COUNT=$((10#$COUNT))
+ROUNDS=$((10#$ROUNDS))
+RELATIVE_PERCENT=$((10#$RELATIVE_PERCENT))
 if (( COUNT < 1 || ROUNDS < 1 || RELATIVE_PERCENT < 100 )); then
   echo "BENCH_COUNT/BENCH_ROUNDS must be positive and BENCH_RELATIVE_PERCENT must be >= 100" >&2
   exit 2

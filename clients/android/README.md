@@ -51,7 +51,7 @@ clients/android/
 
 当前状态：
 
-- `:core`：**117 个 JVM 单测，116 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
+- `:core`：**120 个 JVM 单测，119 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
   连接测试判定、token 加密降级）。
 - `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个 debug 单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
@@ -199,7 +199,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队。
    重复投递时，本地持久化缓存只在对应系统通知仍活着的时候抑制再次弹出并补确认 ACK；
    `force-stop` 会把应用通知从系统通知栏清掉，此时重投会恢复展示一次，否则 server 虽认为已确认、用户却什么都看不到。
-   但如果本地已持久化 `read`/`dismissed` 用户动作，用户终态证据优先；即使 ACK 丢失、通知栏为空，server 因租约重投时也不会再把这条通知弹出来，并会补发同一个终态 ACK 修正 server 状态。终态证据不参与 512 容量淘汰；它只由真实用户动作产生，避免已处理通知因缓存淘汰或 ACK 丢失重弹。
+   但如果本地已持久化 `read`/`dismissed` 用户动作，用户终态证据优先；即使 ACK 丢失、通知栏为空，server 因租约重投时也不会再把这条通知弹出来，并会补发同一个终态 ACK 修正 server 状态。终态证据不参与 512 容量淘汰；它只由真实用户动作产生，避免已处理通知因缓存淘汰或 ACK 丢失重弹。`MainActivity` 是 exported launcher，notification id extra 不可信，所以真实通知点击会带由 bearer token 派生、按通知 id 计算的本地鉴权 token；没有有效 token 的伪造 read 会被丢弃；合法用户终态动作本身不参与 512 条 delivered 缓存淘汰。
 5. ACK 入队后会立刻尝试 flush；失败后的周期性重试仍走本地省电退避，不像 Windows 那样把待确认 ACK 的下限压到 5 秒。
    这是有意取舍：手机锁屏时激进重试会耗电；server 租约会重新入队，重复投递会补确认，
    即使 attempts 先耗尽、或恢复重排队后 `expiresAt` 到期形成管理性 `expired`，迟到的 `delivered`/`read`/`dismissed` ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。

@@ -14,6 +14,7 @@ import com.attentiongateway.android.ui.MainActivity
 import com.attentiongateway.core.notify.AppImportance
 import com.attentiongateway.core.notify.NotificationChannelSpec
 import com.attentiongateway.core.notify.NotificationChannels
+import com.attentiongateway.core.notify.NotificationIntentTokens
 import com.attentiongateway.core.notify.ShowRequest
 
 /**
@@ -27,7 +28,10 @@ import com.attentiongateway.core.notify.ShowRequest
  * 已知限制：样式只有 BigTextStyle，通知里的按钮只有「打开」。这是刻意的最小实现——
  * 多按钮（稍后提醒 / 直接回复）需要 server 侧的语义支持，现在没有。
  */
-class NotificationDispatcher(private val context: Context) {
+class NotificationDispatcher(
+    private val context: Context,
+    private val intentSecret: () -> String,
+) {
 
     private val manager: NotificationManager? =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -37,11 +41,13 @@ class NotificationDispatcher(private val context: Context) {
         val n = request.notification
         val spec = request.channel
         val notificationId = requestCode(n.id)
+        val authToken = NotificationIntentTokens.tokenFor(intentSecret(), n.id)
         val contentIntent = PendingIntent.getActivity(
             context,
             notificationId,
             Intent(context, MainActivity::class.java).apply {
                 putExtra(EXTRA_NOTIFICATION_ID, n.id)
+                if (authToken != null) putExtra(EXTRA_NOTIFICATION_AUTH, authToken)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -165,6 +171,7 @@ class NotificationDispatcher(private val context: Context) {
         const val FG_NOTIFICATION_ID = 1001
         const val CHANNEL_SERVICE = "agw_service"
         const val EXTRA_NOTIFICATION_ID = "agw_notification_id"
+        const val EXTRA_NOTIFICATION_AUTH = "agw_notification_auth"
 
         /** 用 tag=通知 id 隔离，id 位固定；这样 cancel(tag) 能精确取消单条。 */
         private const val NOTIFICATION_ID_BASE = 2001

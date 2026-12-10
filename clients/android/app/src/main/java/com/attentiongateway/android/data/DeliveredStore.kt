@@ -36,7 +36,7 @@ class DeliveredStore(context: Context) {
     /** 记录用户已经明确处理过这条通知；即使 ACK 丢失，也不能把同一 id 再弹出来。 */
     fun markUserHandled(id: String, action: AckAction) = synchronized(lock) {
         if (id.isBlank() || (action != AckAction.READ && action != AckAction.DISMISSED)) return@synchronized
-        // 用户动作本身证明这条通知确实展示过；同时确保 delivered cache 里有它。
+        // 用户动作比最初展示更新，把它移到 LRU 末尾；终态动作本身不参与容量淘汰。
         cache.markDelivered(id)
         userActions[id] = action.wire
         persistLocked()

@@ -47,7 +47,7 @@ class ReliabilityRunner(av.Runner):
     def clear_logcat(self) -> None:
         self.adb_cmd("logcat", "-c", check=False)
 
-    def logcat_lines(self, tags: tuple[str, ...] = ("AgwService", "AgwOutbox", "SharedPreferencesImpl", "AndroidRuntime")) -> list[str]:
+    def logcat_lines(self, tags: tuple[str, ...] = ("AgwService", "AgwOutbox", "AgwMain", "SharedPreferencesImpl", "AndroidRuntime")) -> list[str]:
         out = self.adb_cmd("logcat", "-d", "-v", "threadtime", timeout=20, check=False)
         return [line for line in out.splitlines() if any(tag in line for tag in tags)]
 
@@ -60,7 +60,7 @@ class ReliabilityRunner(av.Runner):
     def wait_log_contains(self, needle: str, timeout: float = 10) -> str:
         deadline = time.time() + timeout
         while time.time() < deadline:
-            for line in self.logcat_lines(("AgwService", "AgwOutbox", "SharedPreferencesImpl", "AndroidRuntime")):
+            for line in self.logcat_lines(("AgwService", "AgwOutbox", "AgwMain", "SharedPreferencesImpl", "AndroidRuntime")):
                 if needle in line:
                     return line
             time.sleep(0.5)
@@ -476,6 +476,23 @@ class ReliabilityRunner(av.Runner):
         if race_offline_state not in ("queued", "scheduled"):
             raise av.Failure(f"race notification moved while network was off: {race_offline_state}")
 
+        # 安全负例：MainActivity 必须是 exported launcher，因此其他应用/adb shell 都能伪造
+        # notification id extra。race 此刻从未在本机展示，且外部调用者没有通知点击 token；
+        # 伪造 read 不得沉淀成终态证据，也不得入队 ACK，否则第一次真实投递会被本地证据压制。
+        self.shell(
+            "am start -n "
+            f"{PKG}/com.attentiongateway.android.ui.MainActivity --es agw_notification_id {race_id}",
+            check=False,
+        )
+        forged_line = self.wait_log_contains(
+            f"ignoring notification read without valid auth: {race_id}",
+            timeout=6,
+        )
+        if self.read_user_actions().get(race_id):
+            raise av.Failure("forged read for an unshown notification was persisted as terminal evidence")
+        if self.outbox_ack(race_id, "read"):
+            raise av.Failure("forged read for an unshown notification was queued as an ACK")
+
         self.clear_logcat()
         started = time.time()
         self.set_network_enabled(True)
@@ -526,9 +543,31 @@ class ReliabilityRunner(av.Runner):
             "injected two radio outages: first proved the recovery callback itself replays an offline dismissal ACK and pulls an offline-created notification inside 20s; "
             "then durably swiped the pulled notification, deleted that dismissed ACK locally to simulate permanent ACK loss, and requeued it server-side; "
             "asserted persisted terminal user evidence suppressed re-showing and replayed a dismissed ACK; "
-            f"evidence: callback log '{network_line.strip()[:80]}', race callback '{race_network_line.strip()[:80]}', suppression log '{suppression_line.strip()[:95]}', "
+            f"evidence: forged-read rejection '{forged_line.strip()[:70]}', callback log '{network_line.strip()[:80]}', race callback '{race_network_line.strip()[:80]}', suppression log '{suppression_line.strip()[:95]}', "
             f"normal elapsed={normal_elapsed:.1f}s, race elapsed={race_elapsed:.1f}s, control attempts={control.get('attempts')}, race attempts={race_final.get('attempts')}; log={log_name}"
         )
+
+
+    def click_notification_verified(self, title: str, notification_id: str) -> None:
+        # 真实点开通知（不是直接伪造 am start extra），验证通知里的鉴权 token 能走通 read 路径。
+        for attempt in range(3):
+            self.expand_notifications()
+            try:
+                node = self.wait_text(title, timeout=5)
+                self.tap_node(node)
+            except av.Failure:
+                if attempt == 2:
+                    raise
+                continue
+            deadline = time.time() + 4
+            while time.time() < deadline:
+                if self.read_user_actions().get(notification_id) == "read":
+                    return
+                # auto-cancel 可能随后触发 dismissed delete intent 并覆盖 read；日志证明点击 read 路径已经走通。
+                if any(f"已记录 read: {notification_id}" in line for line in self.logcat_lines(("AgwMain",))):
+                    return
+                time.sleep(0.3)
+        raise av.Failure(f"real notification click did not persist read user action for {notification_id}")
 
     # ---------- 3. corrupted persistence self-heal ----------
 
@@ -677,6 +716,10 @@ class ReliabilityRunner(av.Runner):
         if any(f"重复投递被本地持久化去重抑制，补发 delivered ACK: {cap_out_id}" in line for line in lines):
             raise av.Failure("oldest 513th-boundary id was incorrectly retained/suppressed")
 
+        # 正向安全边界：伪造 extra 必须失败，但真实通知点击携带的 token 必须能持久化 read。
+        # cap_out 此时仍活着且没有任何用户终态动作，正好覆盖真实点击路径。
+        self.click_notification_verified(cap_out_title, cap_out_id)
+
         delivered_ids = self.read_delivered_ids()
         if len(delivered_ids) != 512:
             raise av.Failure(f"delivered cache size after insertion is {len(delivered_ids)}, expected capacity 512")
@@ -685,7 +728,7 @@ class ReliabilityRunner(av.Runner):
         log_name = self.save_logcat("reliability-dedupe-boundaries.logcat.txt")
         return (
             "injected lease-exhausted expiry for a notification that had really been shown, then redelivered that expired id plus a 513-entry persisted LRU cache; "
-            "asserted the expired id and id at positions 512/513 suppress live duplicates, the oldest entry is evicted at capacity 512 and is re-shown exactly once, final cache size stays 512; "
+            "asserted the expired id and id at positions 512/513 suppress live duplicates, the oldest entry is evicted at capacity 512 and is re-shown exactly once, a real click on that notification persists read through the auth-token path, final cache size stays 512; "
             f"evidence: expired attempts={expired_redelivered.get('attempts')}, cap-in attempts={cap_in_item.get('attempts')}, cap-out attempts={cap_out_item.get('attempts')}, "
             f"cacheSize={len(delivered_ids)}; log={log_name}"
         )

@@ -812,7 +812,7 @@ class MainActivity : AppCompatActivity() {
         val presentedAuth = intent.getStringExtra(NotificationDispatcher.EXTRA_NOTIFICATION_AUTH)
         intent.removeExtra(NotificationDispatcher.EXTRA_NOTIFICATION_ID)
         intent.removeExtra(NotificationDispatcher.EXTRA_NOTIFICATION_AUTH)
-        if (!NotificationIntentTokens.matches(container.settings.token, id, presentedAuth)) {
+        if (!NotificationIntentTokens.matches(container.settings.notificationIntentSecret, id, presentedAuth)) {
             Log.w(TAG, "ignoring notification read without valid auth: $id")
             return
         }

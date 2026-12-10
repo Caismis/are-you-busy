@@ -289,7 +289,7 @@ func (p *Panel) statusBar(b *binder) {
 			}).Label(T(lang, MsgTest)).
 				Disabled(func() bool { return b.testing.Get() }).
 				OnClick(func() { p.Test(p.Draft()) })
-			ui.PrimaryButton(T(lang, MsgSave)).Style(stPrimaryButton).OnClick(func() { _ = p.Save() })
+			ui.PrimaryButton(T(lang, MsgSave)).Label(T(lang, MsgSave)).Style(stPrimaryButton).OnClick(func() { _ = p.Save() })
 		})
 	})
 }
@@ -387,7 +387,7 @@ func (p *Panel) dangerCard() {
 				ui.Text(T(lang, MsgResetDefaultsDesc)).Style(stGroupDesc)
 			})
 			ui.Row().Style(s.Grow(1), s.Justify(s.End), s.Align(s.Center)).Children(func() {
-				ui.Button(T(lang, MsgResetDefaults)).Style(stDangerButton).OnClick(func() { p.ConfirmReset() })
+				ui.Button(T(lang, MsgResetDefaults)).Label(T(lang, MsgResetDefaults)).Style(stDangerButton).OnClick(func() { p.ConfirmReset() })
 			})
 		})
 	})

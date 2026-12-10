@@ -95,7 +95,13 @@ go build -o agw ./cmd/agw
 ### 验证 server 全链路
 
 ```bash
+# 另开一个终端并回到仓库根目录；如果快速开始的 ./agw 还在运行，先停止它。
+cd ..
+
 bash scripts/verify-server.sh
+
+# 真实 Agent 从零接入验收（默认使用 README 的 127.0.0.1:8787）
+bash scripts/mcp-agent-onboarding.sh
 
 # 跨端契约一致性
 node scripts/check-contract.js
@@ -108,8 +114,13 @@ powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 ```
 
 `verify-server.sh` 会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
-`mcp-revoke-verify`（9 项）和 e2e，最后逐项输出 PASS/FAIL。租约脚本逐项输出 PASS/FAIL，
-约需要两分半钟，因为其中一项要真实等待两分钟确认租约过期；`time-e2e.ps1` 检测到 Java 17 时会把真实 server 响应交给 Android core 的生产模型再解析一次，没有 Java 时该项显式 SKIP。
+`mcp-revoke-verify`（9 项）和 e2e，最后逐项输出 PASS/FAIL。`mcp-agent-onboarding.sh` 按本文「接入 Agent」
+的命令原样构建 `agw`/`agw-agent`、签发 `my-agent`、写入同形状的 MCP 客户端配置，再由真实 Go MCP
+Streamable HTTP 客户端依次调用 `get_user_status`、`send_notification`、`get_notification`、`get_inbox`、
+`send_message`，最后用 `./agw-agent revoke my-agent` 撤销并确认下一次调用被 401 拒绝；它使用临时 SQLite
+数据库，默认占用 README 的 8787 端口（已被占用时可设 `AGW_ONBOARDING_PORT` 换端口）。
+租约脚本逐项输出 PASS/FAIL，约需要两分半钟，因为其中一项要真实等待两分钟确认租约过期；`time-e2e.ps1`
+检测到 Java 17 时会把真实 server 响应交给 Android core 的生产模型再解析一次，没有 Java 时该项显式 SKIP。
 
 > **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
 > 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。

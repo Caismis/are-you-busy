@@ -167,7 +167,7 @@ func LoadAll(args []string, out io.Writer) (LoadResult, error) {
 		}
 	}
 	if out != nil && res.FileErr != nil {
-		fmt.Fprintf(out, "config: ignoring %s: %v\n", path, res.FileErr)
+		fmt.Fprintf(out, "%v; ignoring file and falling back to defaults/env/flags\n", res.FileErr)
 	}
 
 	// 先套文件值，再套环境变量，最后解析 flag；flag 的默认值就是当前合并结果，

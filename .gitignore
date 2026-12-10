@@ -4,6 +4,8 @@
 /agw.exe
 /agw-agent
 /agw-agent.exe
+/server/agw
+/server/agw-agent
 /bin/
 /dist/
 *.exe

@@ -1556,9 +1556,12 @@ class Runner:
         except Exception:
             pass
         try:
-            raw_mode = (self._night_mode or "").lower()
-            mode = "yes" if "yes" in raw_mode else "no" if "no" in raw_mode else "auto"
-            self.shell(f"cmd uimode night {mode}", check=False)
+            # 只有主题检查真的读取过原值才恢复；读取失败/未运行主题检查时不能把用户设备改成 auto。
+            if self._night_mode is not None:
+                raw_mode = self._night_mode.lower()
+                mode = "yes" if "yes" in raw_mode else "no" if "no" in raw_mode else "auto" if "auto" in raw_mode else None
+                if mode:
+                    self.shell(f"cmd uimode night {mode}", check=False)
         except Exception:
             pass
         self.stop_server()

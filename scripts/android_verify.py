@@ -570,6 +570,16 @@ class Runner:
         raise Failure(f"notification not present in system notification manager: {text}")
 
     def expand_notifications(self) -> None:
+        # 长负例跑证期间屏幕可能超时熄灭； dumpsys 仍能证明通知在系统里，
+        # 但 input tap 不会落到通知上。只在需要时唤醒/划开无凭据 keyguard。
+        power = self.shell("dumpsys power", check=False)
+        if "mWakefulness=Awake" not in power:
+            self.shell("input keyevent 224", check=False)  # KEYCODE_WAKEUP
+            time.sleep(0.5)
+        trust = self.shell("dumpsys trust", check=False)
+        if "deviceLocked=1" in trust:
+            self.shell("input keyevent 82", check=False)  # KEYCODE_MENU: dismiss swipe keyguard
+            time.sleep(0.5)
         self.shell("cmd statusbar expand-notifications", check=False)
         time.sleep(1.0)
 

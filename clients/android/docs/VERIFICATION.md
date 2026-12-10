@@ -81,7 +81,7 @@ export AGW_TOKEN=<网关访问凭证>
 | 正常通知展示并 ack delivered | 已自动化 | `E2E urgent delivery and user swipe dismissal` 的前半段同时检查系统通知栏 |
 | 用户划掉通知后 ack dismissed | 已自动化 | 同一项实际展开通知栏并滑动 |
 | 关闭通知权限后 failed/requeue，恢复权限后 delivered | 已自动化 | `E2E permission denial requeues and grant delivers` |
-| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据，物理机 SKIP 避免误伤用户网络 |
+| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据。脚本先用 warmup 通知刷新 poll watermark，再离线划掉它并要求 dismissed ACK 留在本地 outbox；恢复后 20 秒内该 ACK 必须送达、下一条通知必须 delivered，因此验证的是网络恢复回调的补发/补拉，而不是碰巧等到自然轮询；物理机 SKIP 避免误伤用户网络 |
 | server 停机/恢复不静默丢通知 | 已自动化 | `E2E server outage does not silently lose notification` |
 | 领取后设备死亡/无任何 ACK | 已自动化 | `E2E claim-without-ACK recovery`；脚本用托管 server 数据库做故障注入，把一次 claim 回写成 `delivery_confirmed_at` 为空且超时，随后必须看到重新入队/再领取/客户端确认。server 另有单元测试覆盖达到最大 attempts 后 expired |
 | urgent 立即进入可投递 vs normal 等 breakpoint | 已自动化 | `E2E urgent immediate vs normal breakpoint`；用显式 deep_focus 关闭窗口，再用真实 Android 切应用打开 breakpoint。Android 拉取本身文档化为亮屏 60 秒一轮，所以“立即”指 server 侧不再等待 breakpoint，不承诺秒级 push |

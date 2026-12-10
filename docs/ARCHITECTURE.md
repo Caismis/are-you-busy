@@ -136,10 +136,16 @@ are-you-busy/
 | `GET` | `/api/v1/breakpoint` | 只读查看当前投递窗口（不领取通知） |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
 
+`GET /api/v1/status`、`GET /api/v1/breakpoint` 和 MCP `get_user_status` 这类观察接口必须保持纯只读：
+不能因为被 WebUI、客户端或 Agent 查询就写通知状态或 presence 历史快照；快照只允许由后台调度或真实状态变更路径写入。
+
 `pending` 领取会先原子写入 `delivered`/`attempts`，客户端展示后再 ACK 确认。若领取后两分钟没有任何 ACK，
 后台调度器会把它当作「领取后丢失」重新入队；attempts 用尽才进入 `expired`，避免崩溃或重启造成静默丢失。
 只有这条通知至少被领取过一次，迟到的 `delivered`/`read`/`dismissed` ACK 才可能代表用户真实看过；
 它们可以覆盖领取后的管理性 `expired`。从未被领取过的通知不接受这些回执，避免客户端伪造投递证据。
+`cancelled` 和 `dismissed` 是严格终态；`expired` 在正常迁移里也是终态，唯一例外就是上一句所说的
+「已领取后产生的管理性 expired 可被迟到真实回执覆盖」。ACK 里的 `failed` 不是 lifecycle state，
+它只是投递失败结果：server 据此退回 `queued` 重试，attempts 用尽后进入 `expired`。
 
 认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
 

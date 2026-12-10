@@ -62,13 +62,28 @@ func (s *Service) Observations(ctx context.Context) ([]Observation, error) {
 	return s.src.Observations(ctx)
 }
 
-// Status 用当前时间计算用户状态。
+// Status 用当前时间计算用户状态，并按节流策略保存状态快照。
 func (s *Service) Status(ctx context.Context) (UserStatus, error) {
 	return s.ComputeAt(ctx, s.now())
 }
 
-// ComputeAt 用指定时间计算用户状态。
+// StatusReadOnly 用当前时间计算用户状态，但保证不写状态快照。
+func (s *Service) StatusReadOnly(ctx context.Context) (UserStatus, error) {
+	return s.ComputeReadOnlyAt(ctx, s.now())
+}
+
+// ComputeAt 用指定时间计算用户状态，并按节流策略保存状态快照。
 func (s *Service) ComputeAt(ctx context.Context, now time.Time) (UserStatus, error) {
+	return s.computeAt(ctx, now, true)
+}
+
+// ComputeReadOnlyAt 用指定时间计算用户状态，但保证不写状态快照。
+// 它供 breakpoint preview 这类观察接口使用；只读端点不能因为被打开就产生历史写入。
+func (s *Service) ComputeReadOnlyAt(ctx context.Context, now time.Time) (UserStatus, error) {
+	return s.computeAt(ctx, now, false)
+}
+
+func (s *Service) computeAt(ctx context.Context, now time.Time, saveSnapshot bool) (UserStatus, error) {
 	now = now.UTC()
 	obs, err := s.src.Observations(ctx)
 	if err != nil {
@@ -85,7 +100,7 @@ func (s *Service) ComputeAt(ctx context.Context, now time.Time) (UserStatus, err
 	st := s.engine.Fuse(Input{Now: now, Observations: obs, Explicit: exp, Focus: focus})
 
 	// 快照落库：状态变化或距上次超过 60s 才写，避免每次查询都产生写入。
-	if s.sink != nil && s.shouldSave(st, now) {
+	if saveSnapshot && s.sink != nil && s.shouldSave(st, now) {
 		if err := s.sink.SaveStatus(ctx, st); err == nil {
 			s.mu.Lock()
 			s.lastSaved = st

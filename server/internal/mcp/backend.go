@@ -33,15 +33,12 @@ var (
 // 如果后端暂时还没有对应实现，先在 server/internal/mcp 里用 mock 跑通测试，
 // 等 store / notify / presence 落地后补 adapter。
 type Backend interface {
-	// GetUserStatus 返回当前融合后的用户状态。
-	//
-	// 期望签名等价于 presence.Service.Status(ctx) (presence.UserStatus, error)。
-	// 没有任何信号时也应返回一个 state=unknown、低 confidence 的状态，而不是报错。
+	// GetUserStatus 返回当前融合后的用户状态。它是观察操作，不应因为查询而写状态历史。
+	// 没有任何信号时也应返回一个低 confidence 的状态，而不是报错。
 	GetUserStatus(ctx context.Context) (UserStatus, error)
 
 	// SetExplicitState 写入一条显式状态（会覆盖此前的显式状态），并返回重新融合后的状态。
-	//
-	// 期望签名等价于 presence.Service.SetExplicit(ctx, presence.ExplicitState) (presence.UserStatus, error)。
+	// 真实状态变更路径可以写状态历史快照。
 	SetExplicitState(ctx context.Context, in ExplicitState) (UserStatus, error)
 
 	// ClearExplicitState 清除所有显式状态，并返回重新融合后的状态。

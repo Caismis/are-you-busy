@@ -6,11 +6,12 @@
 // # 对外契约端点（ARCHITECTURE.md）
 //
 //	POST /api/v1/signals                    上报原始信号（单个对象或数组，支持批量）
-//	GET  /api/v1/status                     查询当前融合状态
+//	GET  /api/v1/status                     查询当前融合状态（只读；不写历史快照）
 //	GET  /api/v1/notifications/pending      拉取待投递通知（?deviceId=&limit=）
 //	POST /api/v1/notifications/{id}/ack     上报投递结果（state=delivered/read/dismissed/failed，必填）
 //
 // pending 领取会先写 delivered/attempts；客户端 ACK 才写 delivery_confirmed_at。两分钟无 ACK 会重新入队。
+// ACK 的 state 是投递结果输入；failed 不是 lifecycle state，只会触发 queued 重试或 expired。
 //
 // # 内部端点（供 WebUI / 调试使用）
 //
@@ -32,7 +33,7 @@
 //	POST   /api/v1/messages                  发送 Mailbox 消息
 //	GET    /api/v1/messages                  查询收件箱（?agentId=&unread=true）
 //	POST   /api/v1/messages/{id}/ack         标记消息已读
-//	GET    /api/v1/breakpoint                查询当前投递窗口（只读，不领取通知）
+//	GET    /api/v1/breakpoint                查询当前投递窗口（纯只读：不领取通知，也不写状态快照）
 //	GET    /api/v1/devices                   列出设备
 //
 // # 错误格式

@@ -47,7 +47,17 @@ func NewServiceBackend(st *store.Store, ps *presence.Service, ns *notify.Service
 // ---------------------------------------------------------------------------
 
 func (b *ServiceBackend) GetUserStatus(ctx context.Context) (UserStatus, error) {
-	u, err := b.presence.Status(ctx)
+	return b.userStatus(ctx, false)
+}
+
+func (b *ServiceBackend) userStatus(ctx context.Context, saveSnapshot bool) (UserStatus, error) {
+	var u presence.UserStatus
+	var err error
+	if saveSnapshot {
+		u, err = b.presence.Status(ctx)
+	} else {
+		u, err = b.presence.StatusReadOnly(ctx)
+	}
 	if err != nil {
 		return UserStatus{}, err
 	}
@@ -71,14 +81,14 @@ func (b *ServiceBackend) SetExplicitState(ctx context.Context, in ExplicitState)
 	if err != nil {
 		return UserStatus{}, err
 	}
-	return b.GetUserStatus(ctx)
+	return b.userStatus(ctx, true)
 }
 
 func (b *ServiceBackend) ClearExplicitState(ctx context.Context) (UserStatus, error) {
 	if _, err := b.store.ClearExplicitState(ctx, b.now()); err != nil {
 		return UserStatus{}, err
 	}
-	return b.GetUserStatus(ctx)
+	return b.userStatus(ctx, true)
 }
 
 func toMCPUserStatus(u presence.UserStatus) UserStatus {

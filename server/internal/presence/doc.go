@@ -58,7 +58,9 @@
 //	func (s *Service) WithSink(sink SnapshotSink) *Service
 //	func (s *Service) WithClock(now func() time.Time) *Service
 //	func (s *Service) Status(ctx context.Context) (UserStatus, error)
+//	func (s *Service) StatusReadOnly(ctx context.Context) (UserStatus, error)
 //	func (s *Service) ComputeAt(ctx context.Context, now time.Time) (UserStatus, error)
+//	func (s *Service) ComputeReadOnlyAt(ctx context.Context, now time.Time) (UserStatus, error)
 //	func (s *Service) Observations(ctx context.Context) ([]Observation, error) // 供 breakpoint 使用
 //
 //	type StoreSource struct{ St *store.Store }   // store → presence 的适配器

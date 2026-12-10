@@ -97,6 +97,8 @@ enum class AckAction(val wire: String) {
  * `POST /api/v1/notifications/{id}/ack` 的请求体。
  *
  * server 的契约字段是 `state`（delivered / read / dismissed / failed）。
+ * 这里的 `failed` 只是 ACK 结果值，不是 server 的 lifecycle state；
+ * server 会据此退回 `queued` 重试，attempts 用尽后才进入 `expired`。
  * `notificationId` 与 `deviceId` 对 server 是冗余字段，会被忽略；保留它们是因为
  * 客户端 ack 走离线队列重传时需要稳定的关联键。
  *

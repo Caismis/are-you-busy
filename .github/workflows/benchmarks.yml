@@ -1,0 +1,45 @@
+name: Benchmarks
+
+on:
+  pull_request:
+    paths:
+      - 'server/internal/presence/**'
+      - 'server/internal/notify/**'
+      - 'server/internal/store/**'
+      - 'server/go.mod'
+      - 'server/go.sum'
+      - 'scripts/check-benchmarks.sh'
+      - '.github/workflows/benchmarks.yml'
+  workflow_dispatch:
+  schedule:
+    # 每周一 04:23 UTC 跑一次，捕捉依赖或环境造成的缓慢漂移；日常 PR 不背这个成本。
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+env:
+  # This repository uses SHA-256 object IDs. actions/checkout initializes an empty
+  # repository before fetching, so git-init must know the object format up front.
+  GIT_DEFAULT_HASH: sha256
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression-thresholds:
+    name: benchmark regression thresholds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: server/go.sum
+
+      - name: fixed-count medians against regression thresholds
+        run: bash scripts/check-benchmarks.sh

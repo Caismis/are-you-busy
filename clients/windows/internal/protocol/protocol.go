@@ -21,11 +21,11 @@ const (
 	PriorityLow    = "low"
 )
 
-// 通知投递状态，客户端 ack 时使用。
+// 通知投递结果的 ACK 值。
 //
-// 已与 server/internal/notify 的状态机对齐：delivered / read / dismissed / failed。
-// failed 会让 server 把通知退回队列稍后重投（超过最大尝试次数才过期），
-// 用于「弹窗失败」——比直接 ack delivered 更不容易丢通知。
+// delivered / read / dismissed 是 server lifecycle state；failed 只是 ACK 输入，
+// 不会作为通知状态落库。server 收到 failed 后把通知退回 queued 重试
+// （超过最大尝试次数才进入 expired）。用于「弹窗失败」——比直接 ack delivered 更不容易丢通知。
 const (
 	AckStateDelivered = "delivered"
 	AckStateRead      = "read"

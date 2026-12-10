@@ -240,7 +240,9 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
   客户端只取 `notifications` 和 `nextPollAfterSeconds`，并对纯数组等旧形态保留兼容解析。
   注意该接口 `deviceId` 必填（缺了会 400）。
 - `POST /api/v1/notifications/{id}/ack`：请求体只有 `{"state","error"}`，
-  `state` ∈ `delivered` / `read` / `dismissed` / `failed`（server 状态机）。
+  `state` ∈ `delivered` / `read` / `dismissed` / `failed`（ACK 结果值）。
+  注意 `failed` 只是客户端上报的投递失败结果，不是 server 的 lifecycle state；
+  server 会据此把通知退回 `queued` 重试，attempts 用尽后才进入 `expired`。
 - 认证：`Authorization: Bearer <AGW_TOKEN>`，server 强制要求非空 token。
 - 时间一律 UTC RFC3339。客户端发送的 `observedAt` 用 UTC；server 拒绝超前 5 分钟以上的时间戳。
 

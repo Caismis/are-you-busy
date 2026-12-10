@@ -22,7 +22,9 @@ func newAdapterEnv(t *testing.T) (*ServiceBackend, *store.Store, *sdkmcp.ClientS
 	st.SetClock(func() time.Time { return fixedNow })
 
 	clock := func() time.Time { return fixedNow }
-	ps := presence.NewService(&presence.StoreSource{St: st}, presence.DefaultConfig()).WithClock(clock)
+	ps := presence.NewService(&presence.StoreSource{St: st}, presence.DefaultConfig()).
+		WithSink(presence.StoreSink{St: st}).
+		WithClock(clock)
 	ns := notify.New(st).WithClock(clock)
 	backend, err := NewServiceBackend(st, ps, ns)
 	if err != nil {
@@ -34,7 +36,15 @@ func newAdapterEnv(t *testing.T) (*ServiceBackend, *store.Store, *sdkmcp.ClientS
 }
 
 func TestServiceBackendStatus(t *testing.T) {
-	_, _, cs := newAdapterEnv(t)
+	_, st, cs := newAdapterEnv(t)
+	countSnapshots := func() int {
+		t.Helper()
+		var n int
+		if err := st.DB().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM status_snapshots`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
 
 	initial := decode[UserStatus](t, callTool(t, cs, "get_user_status", nil))
 	if initial.Source != SourceInferred {
@@ -43,6 +53,9 @@ func TestServiceBackendStatus(t *testing.T) {
 	if initial.Reasons == nil {
 		t.Errorf("reasons must not be null")
 	}
+	if got := countSnapshots(); got != 0 {
+		t.Fatalf("read-only get_user_status wrote snapshots: %d", got)
+	}
 
 	set := decode[UserStatus](t, callTool(t, cs, "set_user_state", map[string]any{
 		"state": "meeting",
@@ -50,6 +63,9 @@ func TestServiceBackendStatus(t *testing.T) {
 	}))
 	if set.State != StateMeeting || set.Source != SourceExplicit {
 		t.Errorf("explicit status = %+v", set)
+	}
+	if got := countSnapshots(); got != 1 {
+		t.Fatalf("explicit state mutation should save one snapshot, got %d", got)
 	}
 
 	cleared := decode[ClearUserStateOutput](t, callTool(t, cs, "clear_user_state", nil))

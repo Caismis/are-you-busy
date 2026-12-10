@@ -1,7 +1,12 @@
 package com.attentiongateway.core.notify
 
+import com.attentiongateway.core.json.AgwJson
+import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.NotificationPriority
 import com.attentiongateway.core.model.PendingNotification
+import com.attentiongateway.core.outbox.OutboxItem
+import com.attentiongateway.core.outbox.OutboxKind
 
 /**
  * 通知重要性，数值对齐 Android 的 NotificationManager.IMPORTANCE_*。
@@ -168,6 +173,25 @@ object DeliveryPlanner {
             alreadyDelivered = already,
         )
     }
+}
+
+/**
+ * 本地已经记录 `read`/`dismissed`、但还在 outbox 里等待上传的通知 id。
+ *
+ * server 在 ACK 到达前可能按租约重投同一条通知；这些 id 不能再走 force-stop 的
+ * 「通知栏已经空了，所以恢复展示一次」逻辑。用户的终态动作比 server 的重投新，
+ * 排队中的 ACK 会把 server 状态修正回来，重弹只会制造一条用户已经处理掉的重复通知。
+ */
+fun pendingTerminalUserAckIds(items: List<OutboxItem>): Set<String> {
+    val ids = mutableSetOf<String>()
+    for (item in items) {
+        if (item.kind != OutboxKind.ACK) continue
+        val ack = runCatching { AgwJson.decodeFromString(NotificationAck.serializer(), item.payload) }.getOrNull() ?: continue
+        if ((ack.action == AckAction.READ || ack.action == AckAction.DISMISSED) && ack.notificationId.isNotBlank()) {
+            ids += ack.notificationId
+        }
+    }
+    return ids
 }
 
 /**

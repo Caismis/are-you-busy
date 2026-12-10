@@ -23,6 +23,7 @@ import com.attentiongateway.core.model.AckAction
 import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.RawSignal
 import com.attentiongateway.core.notify.DeliveryPlanner
+import com.attentiongateway.core.notify.pendingTerminalUserAckIds
 import com.attentiongateway.core.outbox.OutboxKind
 import com.attentiongateway.core.time.Rfc3339
 import kotlinx.coroutines.CoroutineScope
@@ -320,9 +321,15 @@ class SignalService : Service() {
                 val planNow = System.currentTimeMillis()
                 val persistedDelivered = container.delivered.snapshot()
                 val activeNotificationTags = container.dispatcher.activeNotificationTags()
+                val terminalUserAckIds = container.outbox.use { pendingTerminalUserAckIds(it.items()) }
+                val suppressedTerminal = result.value.filter { it.id in terminalUserAckIds }
+                val pending = result.value.filterNot { it.id in terminalUserAckIds }
+                if (suppressedTerminal.isNotEmpty()) {
+                    Log.d(TAG, "本地 read/dismissed ACK 尚未送达，抑制租约重投: ${suppressedTerminal.joinToString(",") { it.id }}")
+                }
                 val plan = DeliveryPlanner.plan(
                     nowMillis = planNow,
-                    pending = result.value,
+                    pending = pending,
                     // force-stop 会把应用通知从系统通知栏清掉。此时持久化 id 不能再 suppress，
                     // 否则 server 认为已确认但用户什么都看不到；只有仍在通知栏里的 id 才用于去重。
                     alreadyDelivered = persistedDelivered.intersect(activeNotificationTags),

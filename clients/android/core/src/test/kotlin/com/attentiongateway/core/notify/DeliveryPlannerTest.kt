@@ -1,7 +1,11 @@
 package com.attentiongateway.core.notify
 
+import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.NotificationPriority
 import com.attentiongateway.core.model.PendingNotification
+import com.attentiongateway.core.outbox.OutboxItem
+import com.attentiongateway.core.outbox.OutboxKind
 import com.attentiongateway.core.time.Rfc3339
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -133,6 +137,40 @@ class DeliveryPlannerTest {
             alreadyDelivered = emptySet(),
         )
         assertTrue(plan.isEmpty)
+    }
+
+    @Test
+    fun `未送达的用户终态 ACK 会抑制租约重投`() {
+        fun ackItem(id: String, action: AckAction, payload: String? = null) = OutboxItem(
+            id = "item-$id-${action.wire}",
+            kind = OutboxKind.ACK,
+            createdAtMillis = now,
+            payload = payload ?: NotificationAck(id, "device-1", action, Rfc3339.fromMillis(now)).toJson(),
+        )
+        val legacyDismissed = """{"notificationId":"n-legacy","deviceId":"device-1","action":"dismissed","at":"${Rfc3339.fromMillis(now)}"}"""
+        val items = listOf(
+            ackItem("n-dismissed", AckAction.DISMISSED),
+            ackItem("n-read", AckAction.READ),
+            ackItem("n-legacy", AckAction.DISMISSED, legacyDismissed),
+            ackItem("n-delivered", AckAction.DELIVERED),
+            ackItem("n-failed", AckAction.FAILED),
+            OutboxItem("signal-1", OutboxKind.SIGNAL, now, "{}"),
+            OutboxItem("bad-ack", OutboxKind.ACK, now, "{broken"),
+        )
+
+        val terminalIds = pendingTerminalUserAckIds(items)
+        assertEquals(setOf("n-dismissed", "n-read", "n-legacy"), terminalIds)
+
+        val serverPending = listOf(
+            notification("n-dismissed"),
+            notification("n-read"),
+            notification("n-legacy"),
+            notification("n-delivered"),
+            notification("n-failed"),
+        )
+        val visiblePending = serverPending.filterNot { it.id in terminalIds }
+        val plan = DeliveryPlanner.plan(nowMillis = now, pending = visiblePending, alreadyDelivered = emptySet())
+        assertEquals(listOf("n-delivered", "n-failed"), plan.toShow.map { it.notification.id })
     }
 
     @Test

@@ -199,11 +199,12 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队。
    重复投递时，本地持久化缓存只在对应系统通知仍活着的时候抑制再次弹出并补确认 ACK；
    `force-stop` 会把应用通知从系统通知栏清掉，此时重投会恢复展示一次，否则 server 虽认为已确认、用户却什么都看不到。
+   但如果本地 outbox 里已有尚未送达的 `read`/`dismissed` ACK，用户终态动作优先；server 因租约重投时不会再把这条通知弹出来，排队 ACK 会把 server 状态修正回来。
 5. ACK 入队后会立刻尝试 flush；失败后的周期性重试仍走本地省电退避，不像 Windows 那样把待确认 ACK 的下限压到 5 秒。
    这是有意取舍：手机锁屏时激进重试会耗电；server 租约会重新入队，重复投递会补确认，
    即使 attempts 先耗尽、或恢复重排队后 `expiresAt` 到期形成管理性 `expired`，迟到的 `delivered`/`read`/`dismissed` ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。
    作为移动端更合适的优化，网络恢复/切换回调会把队列的下一次重试提前到当前时刻、立刻补发并强制拉一次通知；
-   它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。
+   它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。网络恢复时若一批 20 条 ACK 已满、真实 `dismissed` ACK 还没发出，租约重投也会被这条本地终态 ACK 抑制。
 
 仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 

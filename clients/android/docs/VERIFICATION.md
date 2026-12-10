@@ -50,7 +50,7 @@ export AGW_TOKEN=<网关访问凭证>
 它必须使用可 `adb root` 的 emulator 和脚本托管的真实 server，因为它要读写应用私有持久化文件、真实 `am force-stop`，并直接改 SQLite 制造租约/重复投递场景；因此不接受外部 server，也会拒绝 `--server-url`/`--app-server-url`（后者否则可能把 emulator 指到 live gateway）。它不绕过生产的 20 秒心跳/60 秒通知轮询 watermark，完整一轮通常是几分钟到十几分钟。每项输出 `PASS/FAIL`，日志和 `android-reliability-results.json` 写入 artifacts：
 
 1. **force-stop 恢复**：先让通知真实展示并确认，再注入 server 重复投递；`am force-stop` 会清掉系统通知栏，所以第一次重投必须恢复展示一次，通知仍活着时的第二次重投必须被持久化去重 suppress。这里按用户要求显式重启服务来验证持久化恢复；这不声称 force-stop 后 Android 会自动复活应用（平台仍要求用户重新打开）。随后离线划掉通知，验证同一条 ACK 和杀进程前采集信号在第二次 force-stop/restart 后仍在 outbox，并由网络恢复回调送出。
-2. **网络恢复 ACK 补发**：同时关闭 Wi-Fi/移动数据后真实划掉一条通知，确认 ACK 只留在本地 outbox 且 server 状态不变；恢复网络后必须看到网络回调日志，ACK 与下一条通知补拉要在 20 秒内完成，不能靠自然 60 秒轮询碰巧通过。
+2. **网络恢复 ACK 补发**：同时关闭 Wi-Fi/移动数据后真实划掉一条通知，确认 ACK 只留在本地 outbox 且 server 状态不变；再注入 server 重入队和队首 20 条 filler ACK，确定性制造「租约重投先于 dismissed ACK」。恢复网络后必须看到网络回调日志和本地终态 ACK 抑制重投日志，已划掉通知不得重弹；ACK 与下一条通知补拉要在 20 秒内完成，不能靠自然 60 秒轮询碰巧通过。
 3. **持久化损坏自愈**：先断网让 outbox 真实积压至少一条 signal，再把 `files/outbox.json` 和 `shared_prefs/agw_delivered.xml` 都截成半截，重启后不崩溃、损坏 outbox 被隔离成 `.corrupt` 并重建，损坏的 SharedPreferences 由 Android 丢弃后重建；未确认通知不能靠本地缓存静默消失，必须由 server 租约重新投递并确认。
 4. **去重边界**：真实展示三条边界通知；其中一条注入「最后一次领取未确认且 attempts 耗尽」，让 server 的真实租约恢复任务把它转成 `expired`，再模拟同 id 的迟到重复投递。随后注入 513 条持久化 id。容量 512 恢复时应只淘汰最旧一条：仍在缓存中的 expired id 和另一条不得重弹，最旧一条允许重投一次，最终缓存仍保持 512 条。
 
@@ -101,7 +101,7 @@ export AGW_TOKEN=<网关访问凭证>
 | 正常通知展示并 ack delivered | 已自动化 | `E2E urgent delivery and user swipe dismissal` 的前半段同时检查系统通知栏 |
 | 用户划掉通知后 ack dismissed | 已自动化 | 同一项实际展开通知栏并滑动 |
 | 关闭通知权限后 failed/requeue，恢复权限后 delivered | 已自动化 | `E2E permission denial requeues and grant delivers` |
-| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据。脚本先用 warmup 通知刷新 poll watermark，再离线划掉它并要求 dismissed ACK 留在本地 outbox；恢复后 20 秒内该 ACK 必须送达、下一条通知必须 delivered，因此验证的是网络恢复回调的补发/补拉，而不是碰巧等到自然轮询；物理机 SKIP 避免误伤用户网络 |
+| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据。脚本先用 warmup 通知刷新 poll watermark，再离线划掉它并要求 dismissed ACK 留在本地 outbox；恢复后 20 秒内该 ACK 必须送达、下一条通知必须 delivered，因此验证的是网络恢复回调的补发/补拉，而不是碰巧等到自然轮询；`scripts/android-reliability.sh` 还会注入 server 重入队 + 队首 20 条 filler ACK，确定性制造「租约重投先于 dismissed ACK」，断言本地终态 ACK 会抑制重弹；物理机 SKIP 避免误伤用户网络 |
 | server 停机/恢复不静默丢通知 | 已自动化 | `E2E server outage does not silently lose notification` |
 | 领取后设备死亡/无任何 ACK | 已自动化 | `E2E claim-without-ACK recovery`；脚本用托管 server 数据库做故障注入，把一次 claim 回写成 `delivery_confirmed_at` 为空且超时，随后必须看到重新入队/再领取/客户端确认。server 另有真实 HTTP API 端到端测试覆盖达到最大 attempts 后 expired、终态边界和迟到 ACK 例外 |
 | urgent 立即进入可投递 vs normal 等 breakpoint | 已自动化 | `E2E urgent immediate vs normal breakpoint`；用显式 deep_focus 关闭窗口，再用真实 Android 切应用打开 breakpoint。Android 拉取本身文档化为亮屏 60 秒一轮，所以“立即”指 server 侧不再等待 breakpoint，不承诺秒级 push |

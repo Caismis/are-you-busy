@@ -124,6 +124,34 @@ class ReliabilityRunner(av.Runner):
                 observed.append(str(payload["observedAt"]))
         return observed
 
+    def inject_leading_ack_fillers(self, count: int) -> None:
+        # Outbox 一批最多发送 20 条 ACK。把 20 条注定 404 的 filler ACK 插到队首，
+        # 真实的 dismissed ACK 就会错过网络恢复后的第一批，从而让 server 租约重投
+        # 先于用户终态 ACK 到达客户端；这是确定性构造竞态，不是修改产品代码路径。
+        snapshot = self.read_outbox()
+        now_ms = int(time.time() * 1000)
+        fillers: list[dict[str, Any]] = []
+        for index in range(count):
+            missing_id = f"agw-missing-{uuid.uuid4()}"
+            payload = {
+                "notificationId": missing_id,
+                "deviceId": self.device_id or "unknown-device",
+                "state": "delivered",
+                "at": utc_store_time(),
+            }
+            fillers.append({
+                "id": f"filler-{index}-{uuid.uuid4()}",
+                "kind": "ACK",
+                "createdAtMillis": now_ms,
+                "payload": json.dumps(payload, separators=(",", ":")),
+            })
+        snapshot["items"] = fillers + list(snapshot.get("items") or [])
+        snapshot["nextAttemptAtMillis"] = 0
+        self.write_app_bytes(
+            self.app_path(OUTBOX_FILE),
+            json.dumps(snapshot, separators=(",", ":")).encode(),
+        )
+
     def db_connect(self) -> sqlite3.Connection:
         if self.args.server_url:
             raise av.Failure("requires managed server database fault injection; use without --server-url")
@@ -406,47 +434,81 @@ class ReliabilityRunner(av.Runner):
 
     def reliability_network_ack_replay(self) -> str:
         self.ensure_network_enabled()
-        warmup_title = f"AGW-REL-NET-WARM-{av.now_ms()}"
-        warmup_id = self.create_notification(warmup_title)
+        control_title = f"AGW-REL-NET-CONTROL-{av.now_ms()}"
+        control_id = self.create_notification(control_title)
         self.force_poll_soon()
-        self.wait_notification_state(warmup_id, "delivered", timeout=CLAIM_TIMEOUT)
-        self.wait_notification_shade_contains(warmup_title, timeout=8)
+        self.wait_notification_state(control_id, "delivered", timeout=CLAIM_TIMEOUT)
+        self.wait_notification_shade_contains(control_title, timeout=8)
 
         self._network_disabled = True
         self.set_network_enabled(False)
         self.wait_network_unusable()
-        self.dismiss_notification_verified(warmup_title, warmup_id)
+        self.dismiss_notification_verified(control_title, control_id)
         time.sleep(2)
-        if not self.outbox_ack(warmup_id, "dismissed"):
-            raise av.Failure("offline dismissal ACK was not queued locally")
-        offline_state = self.notification(warmup_id).get("state")
+        if not self.outbox_ack(control_id, "dismissed"):
+            raise av.Failure("offline control dismissal ACK was not queued locally")
+        offline_state = self.notification(control_id).get("state")
         if offline_state != "delivered":
-            raise av.Failure(f"offline ACK reached server before network recovery: {offline_state}")
+            raise av.Failure(f"offline control ACK reached server before network recovery: {offline_state}")
 
-        new_title = f"AGW-REL-NET-NEW-{av.now_ms()}"
-        new_id = self.create_notification(new_title)
+        race_title = f"AGW-REL-NET-RACE-{av.now_ms()}"
+        race_id = self.create_notification(race_title)
         self.force_poll_soon()
         time.sleep(6)
-        new_offline_state = self.notification(new_id).get("state")
-        if new_offline_state not in ("queued", "scheduled"):
-            raise av.Failure(f"new notification moved while network was off: {new_offline_state}")
+        race_offline_state = self.notification(race_id).get("state")
+        if race_offline_state not in ("queued", "scheduled"):
+            raise av.Failure(f"race notification moved while network was off: {race_offline_state}")
 
         self.clear_logcat()
         started = time.time()
         self.set_network_enabled(True)
         self._network_disabled = False
         network_line = self.wait_log_contains("网络恢复/切换：开始立即补发队列", timeout=12)
-        warm = self.wait_notification_state(warmup_id, "dismissed", timeout=20)
-        new_item = self.wait_notification_state(new_id, "delivered", timeout=20)
-        self.wait_notification_shade_contains(new_title, timeout=8)
-        elapsed = time.time() - started
-        if elapsed > 20:
-            raise av.Failure(f"network-recovery ACK/pull took {elapsed:.1f}s, exceeding the 20s callback evidence bound")
+        control = self.wait_notification_state(control_id, "dismissed", timeout=20)
+        self.wait_notification_state(race_id, "delivered", timeout=20)
+        self.wait_notification_shade_contains(race_title, timeout=8)
+        normal_elapsed = time.time() - started
+        if normal_elapsed > 20:
+            raise av.Failure(f"normal network-recovery ACK/pull took {normal_elapsed:.1f}s, exceeding the 20s callback evidence bound")
+
+        # 第二阶段用刚补拉并真实展示的 race 通知制造更窄的竞态：用户离线划掉它后，
+        # server 因未确认重入队；队首 20 条 filler ACK 占满恢复后的第一批，
+        # 因此客户端会先看到租约重投，dismissed ACK 仍留在本地。此时必须按用户终态动作 suppress，
+        # 不能因为通知栏为空就按 force-stop 恢复逻辑再弹一次。
+        self._network_disabled = True
+        self.set_network_enabled(False)
+        self.wait_network_unusable()
+        self.dismiss_notification_verified(race_title, race_id)
+        time.sleep(2)
+        if not self.outbox_ack(race_id, "dismissed"):
+            raise av.Failure("offline race dismissal ACK was not queued locally")
+        self.mark_redeliverable(race_id)
+        self.force_stop()
+        self.inject_leading_ack_fillers(20)
+        self.start_service_directly()
+
+        self.clear_logcat()
+        race_started = time.time()
+        self.set_network_enabled(True)
+        self._network_disabled = False
+        race_network_line = self.wait_log_contains("网络恢复/切换：开始立即补发队列", timeout=12)
+        suppression_line = self.wait_log_contains(f"本地 read/dismissed ACK 尚未送达，抑制租约重投: {race_id}", timeout=12)
+        if race_title in self.notification_dump():
+            raise av.Failure(f"dismissed notification reappeared after lease redelivery: {race_title}")
+
+        # 竞态已经验证；第二次 flush 只是为了把仍排在 filler 后面的真实 ACK 送完，不让用例等自然心跳。
+        self.force_poll_soon()
+        race_final = self.wait_notification_state(race_id, "dismissed", timeout=20)
+        if int(race_final.get("attempts") or 0) < 2:
+            raise av.Failure(f"lease redelivery was not claimed before the terminal ACK; attempts={race_final.get('attempts')}")
+        race_elapsed = time.time() - race_started
         log_name = self.save_logcat("reliability-network-recovery.logcat.txt")
         return (
-            "injected radio outage, swiped warmup offline, created a second notification offline; asserted server stayed unchanged offline, "
-            "then ACK replay and forced pull completed inside the fresh 60s poll watermark without manual flush; "
-            f"evidence: callback log '{network_line.strip()[:115]}', elapsed={elapsed:.1f}s, warm attempts={warm.get('attempts')}, new attempts={new_item.get('attempts')}; log={log_name}"
+            "injected two radio outages: first proved the recovery callback itself replays an offline dismissal ACK and pulls an offline-created notification inside 20s; "
+            "then requeued the pulled notification server-side and inserted 20 leading filler ACKs so its lease retry reached the client before the real dismissal ACK; "
+            "asserted the terminal ACK suppressed re-showing; "
+            f"evidence: callback log '{network_line.strip()[:80]}', race callback '{race_network_line.strip()[:80]}', suppression log '{suppression_line.strip()[:95]}', "
+            f"normal elapsed={normal_elapsed:.1f}s, race elapsed={race_elapsed:.1f}s, control attempts={control.get('attempts')}, race attempts={race_final.get('attempts')}; log={log_name}"
         )
 
     # ---------- 3. corrupted persistence self-heal ----------

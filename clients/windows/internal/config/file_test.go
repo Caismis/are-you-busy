@@ -175,8 +175,8 @@ func TestLoadBrokenFileFallsBackToDefaults(t *testing.T) {
 	if res.FileErr == nil {
 		t.Fatal("FileErr = nil, want warning")
 	}
-	if !strings.Contains(buf.String(), "config: ignoring") {
-		t.Errorf("warning not printed: %q", buf.String())
+	if !strings.Contains(buf.String(), "ignoring file and falling back to defaults/env/flags") || !strings.Contains(buf.String(), path) {
+		t.Errorf("readable fallback warning not printed: %q", buf.String())
 	}
 	if res.Config.ServerURL != Default().ServerURL {
 		t.Errorf("ServerURL = %q, want default", res.Config.ServerURL)

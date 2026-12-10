@@ -36,7 +36,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27'
-          cache-dependency-path: server/go.sum
+          cache-dependency-path: |
+            server/go.sum
+            scripts/mcp-onboarding-client/go.sum
 
       - name: gofmt
         run: |
@@ -58,6 +60,10 @@ jobs:
 
       - name: end-to-end verification
         run: bash ../scripts/verify-server.sh
+
+      - name: real Agent onboarding acceptance
+        run: bash scripts/mcp-agent-onboarding.sh
+        working-directory: ${{ github.workspace }}
 
   windows-client:
     name: windows-client / Go

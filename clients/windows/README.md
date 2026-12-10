@@ -315,18 +315,30 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-verify.ps1 -ExePath pat
 客户端日志会写到 `%TEMP%\agw-windows-verify-*.log`，失败时可直接查看。
 
 通知确认租约的端到端负例由 [`scripts/windows-lease-e2e.ps1`](../../scripts/windows-lease-e2e.ps1) 覆盖：
-真实 server + 真实 `agw-agent.exe` + 本地故障注入代理，逐项输出 PASS/FAIL。时间边界由
-[`scripts/time-e2e.ps1`](../../scripts/time-e2e.ps1) 覆盖。
+真实 server + 真实 `agw-agent.exe` + 本地故障注入代理，逐项输出 PASS/FAIL。崩溃恢复负例由
+[`scripts/windows-crash-recovery.ps1`](../../scripts/windows-crash-recovery.ps1) 覆盖：spool 半截写入硬杀、
+非法 config.json、截断 delivery store。时间边界由 [`scripts/time-e2e.ps1`](../../scripts/time-e2e.ps1) 覆盖。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 ```
 
+设置窗口可访问性由 [`scripts/windows-accessibility-audit.ps1`](../../scripts/windows-accessibility-audit.ps1) 自动验收：
+UIA Name/ControlType、键盘可达性、Tab 顺序、方向键操作分段组、浅色/深色焦点环像素。运行方式：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
+```
+
+AutomationId 的 MyGo 框架限制，以及 100%/125%/150%/200% DPI 中文字形、Narrator/NVDA 实际朗读等
+不能可靠自动化的人工验收清单，见 [`ACCESSIBILITY.md`](ACCESSIBILITY.md)。
+
 脚本没有覆盖、仍需人工确认的项：
 
-- MyGo 的 Direct3D 渲染观感：中文与 emoji（👁）字形、字体回退、深浅色跟随系统；
-- 高分屏 / 多显示器下的字号、缩放与清晰度，窗口跨屏拖动；
-- 键盘：Tab 顺序、`Ctrl+S`、Esc 关闭；屏幕阅读器读出的控件名称是否合理；
+- MyGo 的 Direct3D 渲染观感：emoji（👁）字形、字体回退；
+- 高分屏 / 多显示器下的字号、缩放与清晰度，窗口跨屏拖动（DPI 清单见 `ACCESSIBILITY.md`）；
+- `Ctrl+S`、Esc 关闭；Narrator/NVDA 实际朗读效果；
 - 连接真实 server 后的托盘气泡通知、通知点击 ack `read`；
 - arm64 exe 的实际执行（x64 机器只能验证它是合法 AArch64 PE）。

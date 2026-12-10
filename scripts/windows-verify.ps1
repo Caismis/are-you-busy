@@ -68,6 +68,7 @@ public static class TrayProbe {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
   [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
@@ -185,6 +186,7 @@ public static class TrayProbe {
           }
         }
         uint ownerPid = 0;
+        bool ownerWindowAlive = false;
         uint iconUid = 0;
         long hwnd = 0;
         if (dataPtr > 0) {
@@ -198,6 +200,7 @@ public static class TrayProbe {
               uint upid;
               GetWindowThreadProcessId((IntPtr)hwnd, out upid);
               ownerPid = upid;
+              ownerWindowAlive = IsWindow((IntPtr)hwnd);
             }
           }
         }
@@ -235,7 +238,7 @@ public static class TrayProbe {
             bottom = top + BitConverter.ToInt32(rect, 12) - BitConverter.ToInt32(rect, 4);
           }
         }
-        lines.Add(source + "|" + i + "|" + (attention ? 1 : 0) + "|" + (settings ? 1 : 0) + "|" + ownerPid + "|" + left + "|" + top + "|" + right + "|" + bottom + "|" + Escape(text));
+        lines.Add(source + "|" + i + "|" + (attention ? 1 : 0) + "|" + (settings ? 1 : 0) + "|" + ownerPid + "|" + (ownerWindowAlive ? 1 : 0) + "|" + left + "|" + top + "|" + right + "|" + bottom + "|" + Escape(text));
       }
     } finally {
       VirtualFreeEx(proc, remote, UIntPtr.Zero, MEM_RELEASE);
@@ -287,19 +290,20 @@ function Open-TrayOverflow {
 function Parse-TrayButtons {
     $buttons = @()
     foreach ($line in [TrayProbe]::GetButtons()) {
-        $parts = $line -split '\|', 10
-        if ($parts.Count -lt 10) { continue }
+        $parts = $line -split '\|', 11
+        if ($parts.Count -lt 11) { continue }
         $buttons += [pscustomobject]@{
             Source = $parts[0]
             Index = [int]$parts[1]
             Attention = $parts[2] -eq '1'
             Settings = $parts[3] -eq '1'
             OwnerPid = [int]$parts[4]
-            Left = [int]$parts[5]
-            Top = [int]$parts[6]
-            Right = [int]$parts[7]
-            Bottom = [int]$parts[8]
-            Text = $parts[9]
+            OwnerWindowAlive = $parts[5] -eq '1'
+            Left = [int]$parts[6]
+            Top = [int]$parts[7]
+            Right = [int]$parts[8]
+            Bottom = [int]$parts[9]
+            Text = $parts[10]
         }
     }
     return $buttons
@@ -411,7 +415,9 @@ try {
     $trayDeadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $trayDeadline) {
         Open-TrayOverflow
-        $trayButtons = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $proc.Id })
+        # Crash tests can leave stale notification icons behind and Windows may reuse their PID.
+        # Only a tray entry whose owner HWND still exists belongs to this live process.
+        $trayButtons = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $proc.Id -and $_.OwnerWindowAlive })
         $settingsButtons = @($trayButtons | Where-Object { $_.Settings -and ($_.Right -gt $_.Left) -and ($_.Bottom -gt $_.Top) })
         if ($settingsButtons.Count -ge 1) { break }
         Start-Sleep -Milliseconds 300

@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/attention-gateway/client-windows/internal/protocol"
 )
@@ -24,10 +26,11 @@ type Spool struct {
 	path string
 	max  int
 
-	mu     sync.Mutex
-	items  []protocol.Signal
-	file   *os.File
-	closed bool
+	mu         sync.Mutex
+	items      []protocol.Signal
+	file       *os.File
+	closed     bool
+	writeCount int
 }
 
 // Open 打开（或创建）缓存文件，并把已有内容载入内存。
@@ -167,7 +170,20 @@ func (s *Spool) Add(sig protocol.Signal) error {
 	if err != nil {
 		return fmt.Errorf("spool: marshal: %w", err)
 	}
-	if _, err := s.file.Write(append(line, '\n')); err != nil {
+	buf := append(line, '\n')
+	s.writeCount++
+	if crashWrite, crashAfter := testCrashInjection(); crashWrite == s.writeCount && crashAfter > 0 && crashAfter < len(buf) {
+		// 端到端断电负例专用：显式设置 AGW_TEST_SPOOL_CRASH_* 时，先把第 N 次追加写成
+		// 半截 JSONL 并 flush，然后停在进程内等待外部硬杀。正常路径不携带任何行为差异。
+		if _, err := s.file.Write(buf[:crashAfter]); err != nil {
+			return fmt.Errorf("spool: append crash-injected partial line: %w", err)
+		}
+		_ = s.file.Sync()
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+	if _, err := s.file.Write(buf); err != nil {
 		return fmt.Errorf("spool: append: %w", err)
 	}
 	s.items = append(s.items, sig)
@@ -178,6 +194,12 @@ func (s *Spool) Add(sig protocol.Signal) error {
 		return s.rewriteAndReopen()
 	}
 	return nil
+}
+
+func testCrashInjection() (writeNumber, afterBytes int) {
+	writeNumber, _ = strconv.Atoi(os.Getenv("AGW_TEST_SPOOL_CRASH_ON_WRITE"))
+	afterBytes, _ = strconv.Atoi(os.Getenv("AGW_TEST_SPOOL_CRASH_AFTER_BYTES"))
+	return writeNumber, afterBytes
 }
 
 // Pending 返回当前缓存的所有信号（最旧的在前）。

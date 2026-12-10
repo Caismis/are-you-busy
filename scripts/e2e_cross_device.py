@@ -444,6 +444,94 @@ class Harness:
             raise RuntimeError(f"status deviceCount mismatch: {status.get('deviceCount')} vs {len(devices)}")
         return "both clients are online and server fused status counts the same devices", {"devices": body, "status": status}
 
+    def webui_probe(self, expected_state):
+        spec = {
+            "url": self.base + "/ui/", "token": self.device_token,
+            "expectedState": expected_state, "timeoutMs": 20000,
+        }
+        if self.args.cdp:
+            spec["cdp"] = self.args.cdp
+        if self.args.chrome_path:
+            spec["chromePath"] = self.args.chrome_path
+        spec_path = self.artifacts / ("webui-probe-" + expected_state + ".json")
+        spec_path.write_text(json.dumps(spec), encoding="utf-8")
+        out = run_cmd(["node", str(ROOT / "scripts/webui-cross-device-probe.js"), spec_path], timeout=40)
+        return json.loads(out)
+
+    def fusion_state_step(self):
+        # The physical Windows machine cannot be coerced into reliable mic usage and the
+        # ATD emulator has no real video app. These two additional probe devices use the
+        # same production /api/v1/signals contract while the real clients remain online;
+        # they are not mocks of the server or MCP/WebUI consumers.
+        fusion_windows = self.windows_device + "-fusion-probe"
+        fusion_android = self.android_device + "-fusion-probe"
+        observed = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        payload = [
+            {"deviceId": fusion_windows, "platform": "windows", "observedAt": observed, "signals": {
+                "screenLocked": False, "fullscreen": False, "idleSeconds": 1, "inputActive": True,
+                "foregroundApp": "Teams.exe", "foregroundCategory": "communication",
+                "micInUse": True, "cameraInUse": False,
+            }},
+            {"deviceId": fusion_android, "platform": "android", "observedAt": observed, "signals": {
+                "screenLocked": False, "screenOn": True, "fullscreen": False, "idleSeconds": 1,
+                "inputActive": True, "foregroundApp": "video-player", "foregroundCategory": "entertainment",
+                "micInUse": False, "cameraInUse": False,
+            }},
+        ]
+        started = time.time()
+        accepted = self.api("POST", "/api/v1/signals", payload, expect=(202,))
+        if accepted.get("accepted") != 2:
+            raise RuntimeError(f"controlled contradiction signals not accepted: {accepted}")
+
+        rest = self.api("GET", "/api/v1/status")
+        bp = self.api("GET", "/api/v1/breakpoint")
+        out = run_cmd([self.mcp_exe, "status-pair", "-config-a", self.config_a, "-config-b", self.config_b], timeout=30)
+        (self.artifacts / "mcp-status-pair.log").write_text(out, encoding="utf-8")
+        m = re.search(r"STATUS_PAIR_EVIDENCE_JSON (\{.*\})\s*$", out, re.S)
+        if not m:
+            raise RuntimeError("MCP status-pair helper did not emit evidence JSON; see mcp-status-pair.log")
+        pair = json.loads(m.group(1))
+        webui = self.webui_probe("meeting")
+        read_seconds = time.time() - started
+
+        fields = ["state", "source", "interruptibility"]
+        rows = {}
+        for label, obj in [
+            ("rest", rest), ("breakpoint", bp.get("status", {})),
+            ("agentA", pair.get("statusA", {})), ("agentB", pair.get("statusB", {})),
+        ]:
+            rows[label] = {k: obj.get(k) for k in fields}
+        expected = {"state": "meeting", "source": "inferred", "interruptibility": 0.04}
+        bad = {k: v for k, v in rows.items() if v != expected}
+        if bad:
+            raise RuntimeError(f"inferred fusion mismatch; expected={expected} bad={bad} all={rows}")
+        if "s-meeting" not in webui.get("bodyClass", ""):
+            raise RuntimeError(f"WebUI does not show the same inferred meeting state: {webui}")
+        reasons = rest.get("reasons", [])
+        if not any("差异" in r for r in reasons):
+            raise RuntimeError(f"fusion did not report the cross-device disagreement: {reasons}")
+
+        devices = self.api("GET", "/api/v1/devices").get("devices", [])
+        byid = {d.get("deviceId"): d for d in devices}
+
+        def embedded_signal(device_id):
+            raw = byid.get(device_id, {}).get("signal", {})
+            return json.loads(raw) if isinstance(raw, str) else raw
+        win_signal = embedded_signal(fusion_windows)
+        android_signal = embedded_signal(fusion_android)
+        if win_signal.get("micInUse") is not True or android_signal.get("foregroundCategory") != "entertainment":
+            raise RuntimeError(f"controlled device evidence mismatch: {win_signal} / {android_signal}")
+        if read_seconds > 15:
+            raise RuntimeError(f"consumer reads were not part of the same fusion episode: {read_seconds:.1f}s")
+        return "conflicting Windows/Android signals fuse once and REST, breakpoint, two MCP agents and WebUI agree", {
+            "controlledProbeDevices": [fusion_windows, fusion_android],
+            "readWindowSeconds": read_seconds,
+            "statusViews": rows,
+            "webui": webui,
+            "reasons": reasons,
+            "realClientsStillPresent": self.windows_device in byid and self.android_device in byid,
+        }
+
     def mcp_step(self):
         prefix = "cross-device " + ts()
         out = run_cmd([self.mcp_exe, "cross-device", "-config-a", self.config_a, "-config-b", self.config_b,
@@ -524,18 +612,7 @@ class Harness:
         return "REST status, breakpoint read model, and both MCP agents observe the same fused explicit state", rows
 
     def webui_step(self):
-        spec = {
-            "url": self.base + "/ui/", "token": self.device_token,
-            "expectedState": "meeting", "timeoutMs": 20000,
-        }
-        if self.args.cdp:
-            spec["cdp"] = self.args.cdp
-        if self.args.chrome_path:
-            spec["chromePath"] = self.args.chrome_path
-        spec_path = self.artifacts / "webui-probe-spec.json"
-        spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        out = run_cmd(["node", str(ROOT / "scripts/webui-cross-device-probe.js"), spec_path], timeout=40)
-        evidence = json.loads(out)
+        evidence = self.webui_probe("meeting")
         if "s-meeting" not in evidence.get("bodyClass", ""):
             raise RuntimeError(f"WebUI body class does not show meeting: {evidence}")
         haystack = evidence.get("devicesText", "") + evidence.get("notesText", "")
@@ -560,6 +637,7 @@ class Harness:
             self.step("start real Windows agent", self.start_windows_step)
             self.step("boot/configure real Android emulator client", self.android_step)
             self.step("Windows and Android signals reach the same server", self.devices_step)
+            self.step("conflicting device signals fuse to one consistent state", self.fusion_state_step)
             self.step("MCP agents perform cross-device actions", self.mcp_step)
             self.step("targeted notifications reach correct devices", self.notification_step)
             self.step("fused explicit state is consistent across REST and MCP", self.state_step)

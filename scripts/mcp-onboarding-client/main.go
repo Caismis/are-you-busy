@@ -42,11 +42,35 @@ func fail(format string, args ...any) {
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: mcp-onboarding-client <exercise|expect-unauthorized|cross-device> ...")
+		fmt.Fprintln(os.Stderr, "usage: mcp-onboarding-client <exercise|expect-unauthorized|cross-device|status-pair> ...")
 		os.Exit(2)
 	}
 	mode := os.Args[1]
-	if mode == "cross-device" {
+	if mode == "status-pair" {
+		fs := flag.NewFlagSet(mode, flag.ContinueOnError)
+		configA := fs.String("config-a", "", "README-shaped MCP client config JSON for agent A")
+		configB := fs.String("config-b", "", "README-shaped MCP client config JSON for agent B")
+		if err := fs.Parse(os.Args[2:]); err != nil {
+			os.Exit(2)
+		}
+		if *configA == "" || *configB == "" {
+			fmt.Fprintln(os.Stderr, "-config-a and -config-b are required")
+			os.Exit(2)
+		}
+		cfgA, err := readConfig(*configA)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL read agent A config: %v\n", err)
+			os.Exit(1)
+		}
+		cfgB, err := readConfig(*configB)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL read agent B config: %v\n", err)
+			os.Exit(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		statusPair(ctx, cfgA, cfgB)
+	} else if mode == "cross-device" {
 		fs := flag.NewFlagSet(mode, flag.ContinueOnError)
 		configA := fs.String("config-a", "", "README-shaped MCP client config JSON for agent A")
 		configB := fs.String("config-b", "", "README-shaped MCP client config JSON for agent B")
@@ -243,6 +267,32 @@ func mustCallCross(ctx context.Context, sess *sdkmcp.ClientSession, name string,
 	}
 	pass("call %s", name)
 	return out
+}
+
+func statusPair(ctx context.Context, cfgA, cfgB clientConfig) {
+	evidence := map[string]any{}
+	defer func() {
+		raw, _ := json.MarshalIndent(evidence, "", "  ")
+		fmt.Println("STATUS_PAIR_EVIDENCE_JSON " + string(raw))
+	}()
+
+	sessA, err := connect(ctx, cfgA)
+	if err != nil {
+		fail("connect agent A to /mcp: %v", err)
+		return
+	}
+	defer sessA.Close()
+	pass("connect agent A to /mcp")
+	sessB, err := connect(ctx, cfgB)
+	if err != nil {
+		fail("connect agent B to /mcp: %v", err)
+		return
+	}
+	defer sessB.Close()
+	pass("connect agent B to /mcp")
+
+	evidence["statusA"] = mustCallCross(ctx, sessA, "get_user_status", map[string]any{})
+	evidence["statusB"] = mustCallCross(ctx, sessB, "get_user_status", map[string]any{})
 }
 
 func crossDevice(ctx context.Context, cfgA, cfgB clientConfig, agentA, agentB, androidDevice, windowsDevice, titlePrefix string) {

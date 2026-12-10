@@ -648,7 +648,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--serial", default=None)
     p.add_argument("--server-url", default=None, help="external servers are rejected; managed DB fault injection is required")
     p.add_argument("--external-server-is-test", action="store_true")
-    p.add_argument("--app-server-url", default=None)
+    p.add_argument("--app-server-url", default=None, help="rejected; the emulator URL is derived from the managed test server")
     p.add_argument("--token", default=None)
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--artifacts", default=str(ROOT / "artifacts/android-reliability"))
@@ -661,8 +661,11 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     global PKG
     args = parse_args()
-    if args.server_url:
-        raise SystemExit("android-reliability requires a managed server because it injects SQLite lease/expiry faults; omit --server-url")
+    if args.server_url or args.app_server_url:
+        raise SystemExit(
+            "android-reliability requires a managed server because it injects SQLite lease/expiry faults; "
+            "omit --server-url/--app-server-url so the emulator cannot be pointed at a live gateway"
+        )
     apk = Path(args.apk).resolve()
     if not apk.exists():
         raise SystemExit(f"APK not found: {apk}; build it first or pass --apk")

@@ -47,7 +47,7 @@ export AGW_TOKEN=<网关访问凭证>
 ./scripts/android-reliability.sh --artifacts artifacts/android-reliability
 ```
 
-它必须使用可 `adb root` 的 emulator 和脚本托管的真实 server，因为它要读写应用私有持久化文件、真实 `am force-stop`，并直接改 SQLite 制造租约/重复投递场景；因此不接受外部 server。它不绕过生产的 20 秒心跳/60 秒通知轮询 watermark，完整一轮通常是几分钟到十几分钟。每项输出 `PASS/FAIL`，日志和 `android-reliability-results.json` 写入 artifacts：
+它必须使用可 `adb root` 的 emulator 和脚本托管的真实 server，因为它要读写应用私有持久化文件、真实 `am force-stop`，并直接改 SQLite 制造租约/重复投递场景；因此不接受外部 server，也会拒绝 `--server-url`/`--app-server-url`（后者否则可能把 emulator 指到 live gateway）。它不绕过生产的 20 秒心跳/60 秒通知轮询 watermark，完整一轮通常是几分钟到十几分钟。每项输出 `PASS/FAIL`，日志和 `android-reliability-results.json` 写入 artifacts：
 
 1. **force-stop 恢复**：先让通知真实展示并确认，再注入 server 重复投递；`am force-stop` 会清掉系统通知栏，所以第一次重投必须恢复展示一次，通知仍活着时的第二次重投必须被持久化去重 suppress。这里按用户要求显式重启服务来验证持久化恢复；这不声称 force-stop 后 Android 会自动复活应用（平台仍要求用户重新打开）。随后离线划掉通知，验证同一条 ACK 和杀进程前采集信号在第二次 force-stop/restart 后仍在 outbox，并由网络恢复回调送出。
 2. **网络恢复 ACK 补发**：同时关闭 Wi-Fi/移动数据后真实划掉一条通知，确认 ACK 只留在本地 outbox 且 server 状态不变；恢复网络后必须看到网络回调日志，ACK 与下一条通知补拉要在 20 秒内完成，不能靠自然 60 秒轮询碰巧通过。

@@ -112,12 +112,12 @@ MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号
 | `sourceAgent` | 提交方 Agent 标识 |
 | `title` / `body` | 通知内容 |
 | `priority` | `urgent` / `high` / `normal` / `low` |
-| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（等自然间歇；`low` 有等待兜底，但不打断会议/专注/离开/睡眠）/ `batch`（批量延迟投递，不合并内容） |
+| `deliveryPolicy` | `immediate`（立即）/ `next_breakpoint`（非 `urgent` 等自然间歇；`low` 有等待兜底，但不打断会议/专注/离开/睡眠）/ `batch`（非 `urgent` 批量延迟投递，不合并内容）。`urgent` 不受后两种等待约束，`deliverAfter` 到期后除睡眠外立即投递 |
 | `deliverAfter` | 最早投递时间，可为 null |
 | `expiresAt` | 完成投递的截止时间；到期时仍在 `queued/scheduled` 就转 `expired`，`delivered` 状态不会仅因到期而过期 |
 | `state` | `queued` / `scheduled` / `delivered` / `read` / `dismissed` / `expired` / `cancelled` |
 | `deliveredAt` | 最近一次被设备领取的时间；租约恢复重新入队后保留，作为「确实领取过」的证据 |
-| `deliveryConfirmedAt` | 客户端确认收到本次领取的时间；空表示 server 还没收到确认（可能在租约内，也可能已重试/过期） |
+| `deliveryConfirmedAt` | 客户端确认收到投递的时间；协议不按 attempt 区分。空表示 server 还没收到确认（可能在租约内，也可能已重试/过期） |
 | `createdAt` / `updatedAt` | UTC |
 
 注意：`confirmed` **不是**独立 lifecycle state。确认是与 `delivered/read/dismissed` 正交的回执事实：

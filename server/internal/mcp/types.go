@@ -129,9 +129,10 @@ const (
 	// DeliveryImmediate 立即投递（仍受用户状态和客户端在线情况影响）。
 	DeliveryImmediate DeliveryPolicy = "immediate"
 	// DeliveryNextBreakpoint 等到用户出现自然间歇时投递，适合普通任务完成通知；
-	// low 有等待兜底，但兜底不能打断会议/专注/离开/睡眠。
+	// low 有等待兜底，但兜底不能打断会议/专注/离开/睡眠。urgent 优先级会绕过这个等待。
 	DeliveryNextBreakpoint DeliveryPolicy = "next_breakpoint"
-	// DeliveryBatch 延迟到批量窗口一起投递，不合并内容，适合低价值信息。
+	// DeliveryBatch 把非 urgent 通知延迟到批量窗口一起投递，不合并内容，适合低价值信息；
+	// urgent 优先级会绕过这个等待。
 	DeliveryBatch DeliveryPolicy = "batch"
 )
 

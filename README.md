@@ -54,13 +54,15 @@ Server 把多台设备的信号融合成一个状态交给 Agent：
 
 ### 三个投递策略
 
+所有通知都先受 `deliverAfter` / `expiresAt` 约束；下表说的是已经到投递时间后的策略门控。
+
 | 策略 | 行为 |
 |---|---|
 | `immediate` | 尽快投。`urgent` 只有睡眠会硬拦；`high/normal` 除开会/睡眠外不等 breakpoint；`low` 仍要求窗口质量 ≥0.35 |
-| `next_breakpoint` | 默认。等自然间歇；`low` 等满 30 分钟也会兜底，但兜底不打断会议/专注/离开/睡眠 |
-| `batch` | 攒到批量窗口一起投（不合并内容）。窗口质量 ≥0.75 或等满 30 分钟兜底；兜底不打断会议/专注/离开/睡眠 |
+| `next_breakpoint` | 默认。非 `urgent` 等自然间歇；`low` 等满 30 分钟也会兜底，但兜底不打断会议/专注/离开/睡眠 |
+| `batch` | 非 `urgent` 攒到批量窗口一起投（不合并内容）。窗口质量 ≥0.75 或等满 30 分钟兜底；兜底不打断会议/专注/离开/睡眠 |
 
-`urgent` 能打断专注和通话，但不能打断睡眠；它专留给「等你审批」和真实故障。
+`urgent` 不受 `next_breakpoint` / `batch` 的等待约束：它能打断专注和通话，但不能打断睡眠；它专留给「等你审批」和真实故障。
 
 **Agent 决定要不要等，server 决定等的时候具体哪一刻投。**
 
@@ -226,10 +228,10 @@ docs/            架构约定
 
 ## 已知缺口
 
-- **「合并摘要」当前未实现。** `batch` 只做批量延迟投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
+- **「合并摘要」当前未实现。** `batch` 只做非 `urgent` 通知的批量延迟投递，不合并内容——合并成一句人话是语义活儿，按 No LLM 原则留给 Agent。
 - **Android 国产 ROM 保活仍需真机验收。** stock API 34 模拟器已覆盖前台服务、电池豁免、JobScheduler 看门狗排程/执行、覆盖安装、进程恢复和真实 reboot（见 [VERIFICATION.md](clients/android/docs/VERIFICATION.md)）；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
-- **MCP 层仍有两个小限制**：`list_notifications` 先按 store 的优先级/`createdAt` 顺序取 500 个候选，再应用 `since`、重排和 `limit`，候选窗口外的匹配可能被截断；`cancel_notification` 的 `reason` 当前接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 已是完整总数。
+- **MCP 层仍有两个小限制**：`list_notifications` 先按 store 的优先级降序/`createdAt` 升序取 500 个候选，再应用 `since`、按 `createdAt` 降序重排和 `limit`，候选窗口外的匹配可能被截断；`cancel_notification` 的 `reason` 当前接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 已是完整总数。
 - **WebUI 还不是完整管理台。** 已有测试通知、专注和取消操作，但通知筛选缺少 `dismissed` 快捷项，列表也还不展示 `deliveryConfirmedAt`/`dismissedAt` 等完整回执证据。
 - **Windows 客户端仍是 console subsystem**，双击运行会带一个黑色控制台窗口。改成 `windowsgui` 会丢掉命令行输出和日志排查能力，所以保留现状。
 

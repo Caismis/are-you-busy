@@ -60,8 +60,9 @@ real failure; it may interrupt deep focus. Use "normal" for ordinary task comple
 "low" for information that can wait.
 deliveryPolicy: "immediate" delivers as soon as possible, "next_breakpoint" waits for a
 natural pause (good default for task completion); low-priority items have a bounded fallback
-that still respects meeting, focus, absence, and sleep. "batch" holds notifications for later
-batch delivery; it does not merge their content.
+that still respects meeting, focus, absence, and sleep. "batch" holds non-urgent notifications
+for later batch delivery; it does not merge their content. An urgent priority overrides the
+waiting semantics of next_breakpoint/batch once deliverAfter permits delivery; sleep still hard-blocks it.
 deliverAfter is an earliest time, not a guarantee. expiresAt is the deadline for completing
 delivery: if it passes while the notification is still queued or scheduled (including after
 lease recovery requeues it), the server marks it expired; an actively delivered notification
@@ -87,11 +88,12 @@ list_notifications when you do not know the id.`,
 		Name:  "list_notifications",
 		Title: "List notifications",
 		Description: `List notifications, newest first within the returned candidate window, optionally
-filtered by state, sourceAgent, priority, and createdAt >= since. The backend first reads up
-to 500 store-ordered candidates before applying since/limit, so matches outside that window
-can be omitted. Use it to find notification ids, check what is still queued, or review what
-was delivered. limit defaults to 20 and is capped at 100. States: queued, scheduled,
-delivered, read, dismissed, expired, cancelled.`,
+filtered by state, sourceAgent, priority, and createdAt >= since. The backend applies
+state/sourceAgent/priority in the store, reads up to 500 candidates in store order (higher
+priority first, then oldest createdAt), and only then applies since/limit, so matches outside
+that window can be omitted. Use it to find notification ids, check what is still queued, or
+review what was delivered. limit defaults to 20 and is capped at 100. States: queued,
+scheduled, delivered, read, dismissed, expired, cancelled.`,
 		InputSchema:  listNotificationsInputSchema(),
 		OutputSchema: notificationListOutputSchema(),
 		Annotations:  toolAnnotations("List notifications", true, false, true, false),
@@ -115,7 +117,8 @@ replacement instead. Use cancel_notification to stop delivery entirely.`,
 		Title: "Cancel notification",
 		Description: `Cancel a queued or scheduled notification so it will not be delivered. Already cancelled
 notifications are returned unchanged (idempotent). Delivered, read, dismissed, and expired
-notifications cannot be cancelled; inspect them with get_notification instead.`,
+notifications cannot be cancelled; inspect them with get_notification instead. The optional
+reason is accepted for forward compatibility but is not persisted.`,
 		InputSchema:  cancelNotificationInputSchema(),
 		OutputSchema: notificationOutputSchema(),
 		Annotations:  toolAnnotations("Cancel notification", false, true, true, false),

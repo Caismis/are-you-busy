@@ -121,8 +121,8 @@ healthz 失败就不再测 status——避免把「地址写错了」显示成�
 `BAD_URL` / `HEALTH_FAILED` / `UNAUTHORIZED` / `STATUS_BAD_STATUS` / `STATUS_FAILED` / `OK`。
 401/403 单独归类为「认证失败」，因为这是最常见的配置错误。
 
-测试在协程里跑，不阻塞 UI；超时 6 秒（比心跳客户端的 15 秒短——用户点了按钮在等）。
-使用**已保存的**地址和 token；「修改」对话框保存后，主界面按钮测的就是当前生效配置。
+测试在协程里跑，不阻塞 UI；单次连接/读取超时 6 秒、单次调用上限 12 秒（比心跳客户端的 15 秒读取超时短——用户点了按钮在等），healthz 与 status 两步顺序执行。
+主界面按钮使用**已保存的**地址和 token；「修改」对话框保存后，测的就是当前生效配置。
 
 ## token 加密存储
 
@@ -169,7 +169,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 ```
 每次心跳：
   采集 → 组装 RawSignal → 入队并落盘（先落盘再发，进程被杀不丢）
-       → 尝试批量发送（成功删除 / 网络失败退避 / 4xx 毒数据丢弃）
+       → 尝试批量发送（成功删除 / 网络失败退避 / 契约错误或明确不可重试 4xx 毒数据丢弃）
        → 按需拉 pending 通知 → 弹系统通知 → 入队 delivered ack
        → 按 HeartbeatPolicy 计算下次间隔（20s / 60s / 300s，失败指数退避）
 ```

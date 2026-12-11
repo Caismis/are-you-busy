@@ -53,6 +53,9 @@ func ClassifyError(err error) ErrorKind {
 	if errors.As(err, &recordErr) {
 		return ErrTLS
 	}
+	if isConnectionRefusedError(err) {
+		return ErrConnectionRefused
+	}
 	msg := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "econnrefused"):

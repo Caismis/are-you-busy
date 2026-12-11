@@ -64,6 +64,14 @@ const (
 	MsgStatusSpoolEmpty   MsgKey = "status.spoolEmpty"
 	MsgStatusConnecting   MsgKey = "status.connecting"
 
+	// 托盘摘要。
+	MsgTrayTitle        MsgKey = "tray.title"
+	MsgTrayUnconfigured MsgKey = "tray.unconfigured"
+	MsgTrayDisconnected MsgKey = "tray.disconnected"
+	MsgTrayStale        MsgKey = "tray.stale"
+	MsgTrayOK           MsgKey = "tray.ok"
+	MsgTrayLastReport   MsgKey = "tray.lastReport"
+
 	// 分组标题与说明。
 	MsgGroupConnection    MsgKey = "group.connection"
 	MsgGroupConnectionDsc MsgKey = "group.connectionDesc"
@@ -172,6 +180,12 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgStatusSpool:        "本地缓存 %d 条",
 		MsgStatusSpoolEmpty:   "缓存为空",
 		MsgStatusConnecting:   "测试中…",
+		MsgTrayTitle:          "注意力网关",
+		MsgTrayUnconfigured:   "未配置",
+		MsgTrayDisconnected:   "连不上网关",
+		MsgTrayStale:          "已连接，最近未上报",
+		MsgTrayOK:             "已连接，上报正常",
+		MsgTrayLastReport:     "最近上报",
 
 		MsgGroupConnection:    "连接",
 		MsgGroupConnectionDsc: "客户端把这些信号发到哪个网关，用什么凭证，以什么身份出现。",
@@ -268,6 +282,12 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgStatusSpool:        "%d queued locally",
 		MsgStatusSpoolEmpty:   "nothing queued",
 		MsgStatusConnecting:   "Testing…",
+		MsgTrayTitle:          "Attention Gateway",
+		MsgTrayUnconfigured:   "Not configured",
+		MsgTrayDisconnected:   "Gateway unreachable",
+		MsgTrayStale:          "Connected, no recent report",
+		MsgTrayOK:             "Connected, reporting normally",
+		MsgTrayLastReport:     "Last report",
 
 		MsgGroupConnection:    "Connection",
 		MsgGroupConnectionDsc: "Where signals go, with which credential, and as which device.",

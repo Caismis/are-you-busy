@@ -3,7 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Windows release version label (defaults to dev-<sha>)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -105,10 +112,39 @@ jobs:
       - name: cross-compile arm64
         run: GOOS=windows GOARCH=arm64 go build -o dist/agw-agent-windows-arm64.exe ./cmd/agw-agent
 
+      - name: resolve release version
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          INPUT_RELEASE_VERSION: ${{ github.event.inputs.release_version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version="$GITHUB_REF_NAME"
+          elif [ -n "$INPUT_RELEASE_VERSION" ]; then
+            version="$INPUT_RELEASE_VERSION"
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: build distributable Windows release zip
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        run: ./scripts/build-windows-release.ps1 -Version $env:RELEASE_VERSION -OutDir artifacts/windows-release
+
       - uses: actions/upload-artifact@v4
         with:
           name: agw-agent-windows
           path: clients/windows/dist/agw-agent-windows-*.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        with:
+          name: agw-agent-windows-release
+          path: |
+            artifacts/windows-release/*.zip
+            artifacts/windows-release/*.sha256
           if-no-files-found: error
 
   android:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 type timeoutTestError struct{}
@@ -34,6 +35,25 @@ func TestClassifyErrorCommonNetworkFailures(t *testing.T) {
 	}
 	if got := ClassifyError(context.DeadlineExceeded); got != ErrTimeout {
 		t.Errorf("context deadline = %q, want timeout", got)
+	}
+}
+
+func TestClassifyErrorRealRefusedConnection(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("cannot allocate loopback port: %v", err)
+	}
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Skip("closed loopback port accepted a connection")
+	}
+	if got := ClassifyError(err); got != ErrConnectionRefused {
+		t.Fatalf("ClassifyError(real refused connection) = %q, want %q: %v", got, ErrConnectionRefused, err)
 	}
 }
 

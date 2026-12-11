@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -224,21 +223,7 @@ func StatusLine(lang Lang, st Status, now time.Time) (conclusion string, detail 
 		verdict = T(lang, MsgStatusWaiting)
 	}
 
-	last := T(lang, MsgStatusNever)
-	if !st.LastReport.IsZero() {
-		d := now.Sub(st.LastReport)
-		if d < 0 {
-			d = 0
-		}
-		switch {
-		case d < time.Minute:
-			last = T(lang, MsgStatusLastReportS, strconv.Itoa(int(d.Seconds())))
-		case d < time.Hour:
-			last = T(lang, MsgStatusLastReportM, strconv.Itoa(int(d.Minutes())))
-		default:
-			last = T(lang, MsgStatusLastReportH, strconv.Itoa(int(d.Hours())))
-		}
-	}
+	last := lastReportText(lang, st.LastReport, now)
 
 	if st.Devices > 0 {
 		detail = T(lang, MsgStatusDetail, deviceCountText(lang, st.Devices), last)

@@ -34,10 +34,11 @@ func (s Stats) Connected() bool { return s.connected }
 // 调用 Apply 构造新 Client 并原子替换。旧 Client 上正在进行的请求
 // 会安全跑完（http.Client 本身可并发使用），新请求走新配置。
 type Dynamic struct {
-	mu        sync.RWMutex
-	client    *Client
-	userAgent string
-	stats     Stats
+	mu            sync.RWMutex
+	client        *Client
+	userAgent     string
+	stats         Stats
+	onStatsChange func()
 }
 
 // NewDynamic 构造 Dynamic，并记录 User-Agent 以便重建时保持一致。
@@ -58,7 +59,16 @@ func (d *Dynamic) Apply(baseURL, token, deviceID string, timeout time.Duration) 
 	d.mu.Lock()
 	d.client = c
 	d.mu.Unlock()
+	d.emitStatsChange()
 	return nil
+}
+
+// SetOnStatsChange 注册通信结果/设备数变化回调（例如托盘状态刷新）。
+// 回调不在锁内执行；动态客户端的 worker goroutine 可以安全调用它。
+func (d *Dynamic) SetOnStatsChange(fn func()) {
+	d.mu.Lock()
+	d.onStatsChange = fn
+	d.mu.Unlock()
 }
 
 // Stats 返回最近一次通信结果。
@@ -98,6 +108,7 @@ func (d *Dynamic) SetDeviceCount(n int) {
 	d.mu.Lock()
 	d.stats.Devices = n
 	d.mu.Unlock()
+	d.emitStatsChange()
 }
 
 // PostSignal 上报一条原始信号。
@@ -137,14 +148,24 @@ func (d *Dynamic) current() *Client {
 func (d *Dynamic) record(err error) {
 	now := time.Now()
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if err == nil {
 		d.stats.LastSuccess = now
 		d.stats.LastError = ""
 		d.stats.connected = true
-		return
+	} else {
+		d.stats.LastErrorAt = now
+		d.stats.LastError = err.Error()
+		d.stats.connected = false
 	}
-	d.stats.LastErrorAt = now
-	d.stats.LastError = err.Error()
-	d.stats.connected = false
+	d.mu.Unlock()
+	d.emitStatsChange()
+}
+
+func (d *Dynamic) emitStatsChange() {
+	d.mu.RLock()
+	fn := d.onStatsChange
+	d.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }

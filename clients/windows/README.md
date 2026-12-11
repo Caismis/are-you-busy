@@ -26,6 +26,26 @@ arm64 产物已确认是合法的 AArch64 PE（`PE32+ executable ... Aarch64`，
 但不能在 x64 Windows 上运行。arm64 的最终行为仍需要 ARM64 Windows 设备按
 `scripts/windows-verify.ps1` 验收。
 
+
+## 可分发 zip
+
+不需要在终端用户机器上安装 Go。仓库根目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows-release.ps1
+```
+
+产物在 `artifacts/windows-release/`：`agw-agent-windows-<version>.zip` 内含 amd64/arm64 两份 exe、
+极简 `README.txt` 和可选 `install.ps1`。`install.ps1` 只把适合当前架构的 exe 复制到
+`%APPDATA%\attention-gateway\bin\agw-agent.exe`；加 `-Startup` 时会写入当前用户的登录自启注册表项。
+它不会替你填 server/token，首次仍需运行 `agw-agent.exe -show-settings` 并保存配置。
+
+CI 的 `windows-client` job 每次都会验证这个 zip 能构建；打 `v*` tag 或手动触发 workflow 时上传
+`agw-agent-windows-release` artifact。本机可用
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1` 实测 zip 解压、
+安装、配置并向真实 server 收到一条已确认投递的通知。当前没有做代码签名：Windows SmartScreen/Smart App Control
+可能提示未知发布者，这是 unsigned release 的预期行为，zip 内 README 也明确写出，不能把它当成网络或配置故障。
+
 ## 运行
 
 ```powershell
@@ -102,6 +122,9 @@ setx AGW_SERVER_URL "https://agw.example.com"
 - **语言**：状态条里的「中文 | English」即时切换，下次保存时持久化。
 - **关闭窗口**只是隐藏：客户端继续在托盘里上报；托盘左键/右键都能打开设置窗口
   （已存在时激活到前台），右键菜单里有「立即检查待发通知」和「退出」。
+- **托盘 tooltip**直接显示连接状态、最近上报时间、本地缓存待发条数；连上/断开/上报成功会主动刷新，
+  5 秒周期刷新做兜底。状态也用不同图标形状表示：实心圆=正常、三角=连不上、方框=未配置、
+  菱形=已连接但久未上报、圆环=等待首次通信；具体文字以 tooltip 为准。
 - **跟随系统深浅色**：所有颜色都用 `s.LightDark` 成对定义。
 
 启动时加 `-show-settings` 直接打开设置窗口；`-no-gui` 完全不启动图形界面。

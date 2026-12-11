@@ -132,6 +132,13 @@ node scripts/check-contract.js
 powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-tray-status-audit.ps1
+
+# 构建 Windows 可分发 zip（amd64 + arm64 + README.txt + install.ps1）
+powershell -ExecutionPolicy Bypass -File scripts\build-windows-release.ps1
+
+# 实测 zip 解压/安装/配置，并验证真实 server 收到已确认投递
+powershell -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1
 
 # 时区与跨天/跨月时间边界（真实 server + Windows 协议类型）
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1

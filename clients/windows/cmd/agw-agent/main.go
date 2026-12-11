@@ -293,6 +293,15 @@ func startGUI(
 	panel := settings.NewPanel(settings.PanelOptions{Controller: controller, Logger: logger})
 	host := settings.NewHost(panel, logger, notifyTrayMenu(logger, worker))
 
+	// 托盘状态不能只启动时算一次：通信结果和每次成功上报都会立即刷新；
+	// 同时把设置面板 Touch 投递到 UI 线程，避免绕过 MyGo reactive graph 的线程约束。
+	refreshStatusUI := func() {
+		host.RefreshTray()
+		panel.Post(panel.Touch)
+	}
+	client.SetOnStatsChange(refreshStatusUI)
+	rep.SetOnReport(func(time.Time) { refreshStatusUI() })
+
 	// 桌面端在 WhenReady 里打开设置窗口；托盘一直在，关闭窗口即可隐藏。
 	if store.Get().ShowSettings || !hasTray(host) {
 		mygo.App.WhenReady(host.Open)
@@ -352,6 +361,8 @@ func statusRefresh(ctx context.Context, logger *slog.Logger, host *settings.Host
 				// 会和 UI 帧并发改 graph，真机上表现为间歇性 Context 栈 panic。
 				panel := host.Panel()
 				panel.Post(panel.Touch)
+				// 周期刷新同时兜底更新托盘 tooltip（覆盖久未上报、手动保存配置等非事件路径）。
+				host.RefreshTray()
 			}
 		}
 	}()

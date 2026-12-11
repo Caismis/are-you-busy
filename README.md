@@ -97,6 +97,7 @@ go build -o agw ./cmd/agw
 ### 第一次收到一条通知
 
 网关地址就是客户端能访问到这个 server 的 `http://<服务器IP>:8787`；`AGW_TOKEN` 是 **Windows / Android / WebUI 共用的设备凭证**。
+server 用源码或 Docker Compose 启动都可以；客户端只需要知道同一个网关地址和设备凭证。
 它和后面签发的 Agent MCP 凭证是两套东西，不能混用。
 
 最少路径：

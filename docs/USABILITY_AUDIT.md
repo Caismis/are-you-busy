@@ -11,7 +11,7 @@
 
 ## 总结论
 
-系统已经从「能跑」接近「可自托管使用」，但还不是「开箱即用」。最大的可用性问题不是某条文案，而是 **没有正式安装产物和首次运行向导**：Windows/Android 都要求用户先理解构建、网关地址、设备 token、客户端权限四件事。server 启动和连接测试本身已经比较清晰。
+系统已经从「能跑」接近「可自托管使用」，但还不是「开箱即用」。server 已经有 Docker Compose 部署路径，镜像内也带有 `agw-agent`；最大的可用性问题不是某条文案，而是 **客户端没有正式安装产物，Android/Windows 都缺少首次运行向导**：用户仍要理解网关地址、设备 token、客户端权限和安装/构建方式。server 启动和连接测试本身已经比较清晰。
 
 本轮已直接修掉的浅层问题：
 
@@ -48,12 +48,12 @@
 |---|---|---|
 | 1 | clone 仓库并进入 `server/` | 对非开发者已有门槛；没有二进制 release |
 | 2 | 设置 `AGW_TOKEN` 和 `AGW_TZ` | `AGW_TOKEN` 现在说明较清楚；`AGW_TZ` 有启动警告和 README 醒目提示 |
-| 3 | `go build -o agw ./cmd/agw` | 需要 Go 工具链 |
-| 4 | 启动 `./agw` | 缺 token 会明确退出；端口占用只会得到 Go/HTTP 技术错误 |
+| 3 | 二选一：`go build -o agw ./cmd/agw`，或按 `docs/DEPLOYMENT.md` 写 `.env` 后 `docker compose up -d --build` | 源码路径需要 Go；容器路径需要 Docker/Compose。容器镜像同时带有 `agw-agent`，后续签 Agent 凭证不用再装 Go |
+| 4 | 启动 `./agw`，或确认 compose 服务 healthy | 缺 token 会明确退出；端口占用只会得到 Go/HTTP/Docker 技术错误 |
 | 5 | 打开 `http://<服务器IP>:8787/ui/` | 用户必须理解「服务器 IP」是客户端能访问的地址，不一定是 `127.0.0.1` |
 | 6 | 在 WebUI 输入 token | 原 HTML `prompt` 可用但简陋；现在已经明确要填设备 token |
 
-公共最短路径是 **6 个必要操作**。文档已经能把自托管用户带到这里，但还不是非开发者友好。
+公共最短路径：源码运行约 **6 个必要操作**；Docker Compose 路径通常约 **5 个必要操作**（少了本机 Go 构建）。文档已经能把自托管用户带到这里，但还不是非开发者友好。
 
 ### 1.2 Windows 到「收到第一条通知」
 
@@ -99,7 +99,7 @@ Android 最短路径约 **15 个操作**，其中 7–8 步对非开发者是硬
 5. `send_notification` 的 priority 和 deliveryPolicy 决定「要不要等」，server 只决定等待时哪一刻投。
 6. 撤销凭证只阻止新请求，不取消已受理通知。
 
-接入操作本身约 **5 步**：构建/找到 `agw-agent` → `issue` → 复制 token → 写 MCP client JSON → 重启 Agent 客户端。README 现在已经明确两类 token 不通用。剩余卡点是 MCP 客户端配置格式因 Agent 产品而异，仓库只能给通用 JSON 示例。
+接入操作本身约 **5 步**：找到/执行 `agw-agent` → `issue` → 复制 token → 写 MCP client JSON → 重启 Agent 客户端。若 server 用 compose 部署，镜像内已经有 `/usr/local/bin/agw-agent`，可以 `docker compose exec` 直接签发，不需要宿主机 Go。README 和部署文档已经明确两类 token 不通用。剩余卡点是 MCP 客户端配置格式因 Agent 产品而异，仓库只能给通用 JSON 示例。
 
 ## 2. 错误信息可读性审计
 

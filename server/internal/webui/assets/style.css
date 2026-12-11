@@ -21,7 +21,7 @@
   --accent: #0f6cbd;
   --accent-hover: #115ea3;
   --accent-soft: #e8f1fa;
-  --success: #15803d;
+  --success: #14743a;
   --success-soft: #e7f4ea;
   --warn: #b45309;
   --warn-soft: #fdf1e3;
@@ -31,7 +31,7 @@
   /* 状态语义色 */
   --s-deep_focus: #b45309;
   --s-working: #0f6cbd;
-  --s-idle: #15803d;
+  --s-idle: #14743a;
   --s-away: #666666;
   --s-meeting: #b91c1c;
   --s-sleeping: #4338ca;
@@ -564,6 +564,8 @@ input::placeholder { color: var(--text-3); }
 .badge.p-urgent { background: var(--danger-soft); border-color: transparent; color: var(--danger); font-weight: 600; }
 .badge.p-high { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
 .badge.st-delivered { background: var(--success-soft); border-color: transparent; color: var(--success); }
+.badge.dev-current { background: var(--success-soft); border-color: transparent; color: var(--success); }
+.badge.dev-stale { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
 
 /* ---------- 列表（设备 / Agent） ---------- */
 

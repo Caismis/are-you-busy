@@ -18,7 +18,7 @@ const I18N = {
     reasonsExplain: '网关给出这些理由，你据此判断它猜得对不对。',
     confidence: '置信度',
     pending: '待投递通知',
-    devices: '在线设备',
+    devices: '参与状态判断',
     explicitAndFocus: '主动状态 / 专注计时器',
     focusExplain: '手动告诉网关你在忙什么，它会覆盖信号推断的结果。',
     focusNone: '没有进行中的专注时段。',
@@ -58,7 +58,6 @@ const I18N = {
     connecting: '连接中…',
     connected: '已连接',
     needToken: '未配置凭证',
-    authFailed: '认证失败',
 
     // 用户状态
     s_deep_focus: '深度专注',
@@ -130,6 +129,8 @@ const I18N = {
     devFullscreen: '全屏',
     devMedia: '麦克风或摄像头占用',
     devNoDetail: '无明细',
+    devCurrent: '参与当前判断',
+    devStale: '信号过旧',
     devLastReport: '最后上报 {ago}',
 
     // Agent
@@ -157,7 +158,7 @@ const I18N = {
 
     // token 提示框
     tokenPrompt: '请输入 AGW_TOKEN（网关启动时设置的那个 bearer token）：',
-    tokenInvalid: '凭证无效或已过期',
+    tokenInvalid: '凭证无效或已过期；这里要填设备凭证 AGW_TOKEN，不是 Agent MCP token',
 
     // 其他
     noReasons: '网关没有给出理由。',
@@ -177,7 +178,7 @@ const I18N = {
     reasonsExplain: 'The gateway gives these reasons so you can judge whether it read you right.',
     confidence: 'Confidence',
     pending: 'Pending notifications',
-    devices: 'Devices online',
+    devices: 'Contributing devices',
     explicitAndFocus: 'Explicit state / focus timer',
     focusExplain: 'Tell the gateway what you are doing; it overrides what the signals suggest.',
     focusNone: 'No focus session running.',
@@ -214,7 +215,6 @@ const I18N = {
     connecting: 'Connecting…',
     connected: 'Connected',
     needToken: 'No credential',
-    authFailed: 'Auth failed',
 
     s_deep_focus: 'Deep focus',
     s_working: 'Working',
@@ -276,6 +276,8 @@ const I18N = {
     devFullscreen: 'fullscreen',
     devMedia: 'mic or camera in use',
     devNoDetail: 'no detail',
+    devCurrent: 'in current status',
+    devStale: 'stale signal',
     devLastReport: 'last report {ago}',
 
     noAgents: 'No agent registered yet.',
@@ -299,7 +301,7 @@ const I18N = {
     lastSubmit: 'Last submit: {t}',
 
     tokenPrompt: 'Enter AGW_TOKEN (the bearer token the gateway was started with):',
-    tokenInvalid: 'Credential is invalid or expired',
+    tokenInvalid: 'Credential is invalid or expired; use the device credential AGW_TOKEN, not an agent MCP token',
 
     noReasons: 'The gateway gave no reasons.',
     dash: '—',

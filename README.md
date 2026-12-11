@@ -94,6 +94,23 @@ go build -o agw ./cmd/agw
 
 打开 `http://<服务器IP>:8787/ui/` 看状态。
 
+### 第一次收到一条通知
+
+网关地址就是客户端能访问到这个 server 的 `http://<服务器IP>:8787`；`AGW_TOKEN` 是 **Windows / Android / WebUI 共用的设备凭证**。
+server 用源码或 Docker Compose 启动都可以；客户端只需要知道同一个网关地址和设备凭证。
+它和后面签发的 Agent MCP 凭证是两套东西，不能混用。
+
+最少路径：
+
+1. 启动 server 后，在 WebUI 输入同一个 `AGW_TOKEN`。
+2. 配一个客户端：
+   - **Windows**：运行 `agw-agent.exe -show-settings`，在「连接」里填网关地址、`AGW_TOKEN`、设备标识，点「测试连接」再「保存」。
+   - **Android**：安装 debug APK 后打开应用，在「连接」里填网关地址和 `AGW_TOKEN`，点「测试连接」并保存；再打开「采集活动」。物理手机填服务器局域网 IP；stock emulator 访问宿主机用 `http://10.0.2.2:8787`。
+3. 在 WebUI「发起测试通知」里把投递策略选成 `immediate` 并提交。第一次验证不要用默认 `next_breakpoint`，否则可能要等自然间歇。
+4. 客户端下一轮轮询后应弹出系统通知；WebUI 的通知队列能看到它从 `queued` 进入 `delivered`，点击/划掉后进入 `read`/`dismissed`。
+
+如果第 4 步没发生，先看客户端「测试连接」结果，再看 Android 的保活四项（通知权限、使用情况访问、电池优化、厂商白名单）。
+
 生产/长期运行建议用容器部署：见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。仓库根目录的
 `docker-compose.yml` 会构建 server、挂载 SQLite 数据卷、配置健康检查和日志轮转。
 
@@ -119,9 +136,10 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
 # 时区与跨天/跨月时间边界（真实 server + Windows 协议类型）
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 
-# Android emulator 深度可靠性负例（需要可 adb root 的 emulator）
+# Android emulator 深度可靠性负例（需要可 adb root 的 emulator）与可访问性审计
 (cd clients/android && ./gradlew assembleDebug)
 ./scripts/android-reliability.sh
+./scripts/android-accessibility-audit.sh
 
 # 真实三端联通验收（server + Windows + Android emulator + WebUI + 两个 MCP Agent）
 bash scripts/e2e-cross-device.sh
@@ -157,6 +175,9 @@ Android 为省电在亮屏时最多每 60 秒拉一次通知，所以定向通�
 两类入口共用一份 SQLite 和一个调度器。Agent 在另一台机器上接入时，看到的就是 Windows 和 Android 上报的同一份状态。
 
 ### 接入 Agent
+
+接入前只需要理解三个概念：`/mcp` 是 Agent 入口 URL；`agent_id` 是服务端绑定权限、收件箱和通知来源的身份；Agent token 是这条身份的一次性明文凭证。
+它**不是** `AGW_TOKEN`：设备 token 只能调 `/api/v1/*`，Agent token 只能调 `/mcp`。
 
 **1. 在网关本机签发凭证**
 
@@ -224,7 +245,7 @@ server/          Go 单体服务（SQLite，无其他中间件）
 clients/
   windows/       键鼠/前台应用/锁屏采集 + 托盘通知
   android/       前台应用/锁屏采集 + 保活
-docs/            架构约定
+docs/            架构约定与产品可用性审计
 ```
 
 架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；其中通知模型明确是
@@ -253,7 +274,7 @@ docs/            架构约定
 |---|---|
 | Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹；`windows-crash-recovery.ps1` 覆盖 spool/config/delivery store 损坏恢复；`windows-accessibility-audit.ps1` 覆盖 UIA、键盘、Tab 与焦点环 |
-| Android 客户端 | 153 个 JVM 单测（152 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 29 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例 |
+| Android 客户端 | 153 个 JVM 单测（152 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 30 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例；`scripts/android-accessibility-audit.sh` 覆盖可访问名称、状态播报接线、触控目标、200% 字体、WCAG AA 对比度和深浅色渲染 |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |

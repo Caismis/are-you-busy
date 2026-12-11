@@ -49,7 +49,8 @@ async function api(path, opts) {
   if (res.status === 401 || res.status === 403) {
     token = '';
     localStorage.removeItem(TOKEN_KEY);
-    setConn('err', t('authFailed'));
+    // 不在这里写状态条：loadAll 并发发多个请求，每个 401 都会经过这里；
+    // 统一交给调用方的 catch 显示一次更具体的 tokenInvalid。
     throw new Error(t('tokenInvalid'));
   }
   const text = await res.text();
@@ -58,7 +59,7 @@ async function api(path, opts) {
     try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
   }
   if (!res.ok) {
-    throw new Error((data && (data.error || data.message)) || ('HTTP ' + res.status));
+    throw new Error(apiErrorMessage(data, res.status));
   }
   return data;
 }
@@ -68,6 +69,16 @@ function setConn(kind, title, detail) {
   $('connDot').className = 'dot' + (kind ? ' ' + kind : '');
   $('connText').textContent = title;
   if (detail !== undefined) $('connDetail').textContent = detail;
+}
+
+// server 的错误信封是 {error:{code,message}}。直接取 data.error 会在 toast 里变成
+// [object Object]；用户需要的是 message，code 只在没有 message 时兜底。
+function apiErrorMessage(data, status) {
+  const err = data && data.error;
+  if (err && typeof err === 'object') return err.message || err.code || ('HTTP ' + status);
+  if (typeof err === 'string' && err) return err;
+  if (data && typeof data.message === 'string' && data.message) return data.message;
+  return 'HTTP ' + status;
 }
 
 function esc(s) {
@@ -112,6 +123,23 @@ function stateLabel(state) {
   return t('s_' + (state || 'idle'));
 }
 
+const DEVICE_STALE_AFTER_MS = 10 * 60 * 1000;
+
+// presence 引擎把 10 分钟以上的设备信号视为彻底失效（presence.Config.StaleWindow）。
+// WebUI 用同一边界告诉用户这台设备是否仍参与当前判断；这只是展示层投影，不改 server 语义。
+function deviceIsCurrent(d) {
+  if (!d || !d.lastObservedAt) return false;
+  const at = Date.parse(d.lastObservedAt);
+  if (!isFinite(at)) return false;
+  return Date.now() - at < DEVICE_STALE_AFTER_MS;
+}
+
+function deviceCountText(list, fallback) {
+  if (!list) return String(fallback || 0);
+  const active = list.filter(deviceIsCurrent).length;
+  return active + '/' + list.length;
+}
+
 // ---------- render ----------
 
 function renderStatus(st, devices) {
@@ -122,7 +150,7 @@ function renderStatus(st, devices) {
   $('stateNote').textContent = t('note_' + state);
 
   const src = t(st.source === 'explicit' ? 'sourceExplicit' : 'sourceInferred');
-  const deviceCount = devices ? devices.length : (st.deviceCount || 0);
+  const deviceCount = deviceCountText(devices, st.deviceCount || 0);
   // 最近上报取设备里最新的那个时间
   let lastReport = null;
   if (devices && devices.length) {
@@ -208,13 +236,14 @@ function renderFocus(resp) {
 }
 
 function renderDevices(list) {
-  $('devices').textContent = list ? String(list.length) : t('dash');
+  $('devices').textContent = list ? deviceCountText(list, 0) : t('dash');
   if (!list || !list.length) {
     $('deviceList').innerHTML = '<div class="empty">' + esc(t('noDevices')) + '</div>';
     return;
   }
   $('deviceList').innerHTML = list.map((d) => {
     const sig = d.signal || {};
+    const current = deviceIsCurrent(d);
     const bits = [];
     if (sig.foregroundApp) bits.push(t('devForeground', { v: sig.foregroundApp }));
     if (sig.foregroundCategory) bits.push(sig.foregroundCategory);
@@ -224,7 +253,8 @@ function renderDevices(list) {
     return (
       '<div class="item">' +
       '<div class="item__top"><span>' + esc(d.deviceId) + '</span>' +
-      '<span class="badge">' + esc(d.platform || 'unknown') + '</span></div>' +
+      '<span class="badge ' + (current ? 'dev-current' : 'dev-stale') + '">' +
+      esc((d.platform || 'unknown') + ' · ' + t(current ? 'devCurrent' : 'devStale')) + '</span></div>' +
       '<div class="item__sub">' + esc(bits.join(' · ') || t('devNoDetail')) + '</div>' +
       '<div class="item__sub">' + esc(t('devLastReport', { ago: fmtAgo(d.lastObservedAt) })) + '</div>' +
       '</div>'

@@ -92,6 +92,8 @@ internal fun StatusTone.colorRes(): Int = when (this) {
  * 纯装饰的圆点用 tint 上色，不用整块背景铺色。
  */
 internal fun Context.statusDot(tone: StatusTone): View = View(this).apply {
+    // 纯装饰点不能成为 TalkBack 的无名焦点/播报对象；状态含义由旁边的文字承担。
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     background = ContextCompat.getDrawable(this@statusDot, R.drawable.agw_dot)?.mutate()?.apply {
         setTint(color(tone.colorRes()))
     }

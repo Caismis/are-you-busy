@@ -690,6 +690,26 @@ class Runner:
         self.relaunch()
         return f"{Path(light).name}, {Path(dark).name}"
 
+    def check_unconfigured_collection_guard(self) -> str:
+        self.relaunch()
+        self.wait_text(["Not configured", "未配置", "None", "无"], timeout=8)
+        switches = [n for n in self.nodes() if n.get("package") == PKG and n.get("class", "").endswith("Switch")]
+        if not switches:
+            raise Failure("collection switch not found on fresh install")
+        self.tap_node(switches[0])
+        self.wait_text([
+            "Set the gateway address and access token in Connection before starting collection.",
+            "请先在「连接」里填好网关地址和访问凭证，再开始采集。",
+        ], timeout=8)
+        self.tap_exact_text(["OK", "确定"], timeout=5)
+        time.sleep(0.8)
+        if self.service_active():
+            raise Failure("collection service started despite missing gateway configuration")
+        switches = [n for n in self.nodes() if n.get("package") == PKG and n.get("class", "").endswith("Switch")]
+        if switches and switches[0].get("checked") == "true":
+            raise Failure("collection switch remained checked after configuration guard")
+        return "empty default gateway is shown as unconfigured; collection stays off and service is not started"
+
     def check_fixed_status(self) -> str:
         self.relaunch()
         before = self.bounds_xy(self.wait_text(["Stopped", "已停止"]))
@@ -1474,6 +1494,7 @@ class Runner:
         print(f"artifacts={self.artifacts}")
 
         self.check("install fresh APK and launch", self.install_fresh)
+        self.check("unconfigured collection is blocked with guidance", self.check_unconfigured_collection_guard)
         self.check("light and dark main screens render", self.check_light_dark)
         self.check("status bar remains fixed while content scrolls", self.check_fixed_status)
         self.check("legacy plaintext token migrates encrypted", self.check_legacy_plaintext_token_migration)

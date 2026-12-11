@@ -30,6 +30,7 @@ clients/android/
 │       ├── net/                 OkHttp 客户端
 │       └── ui/                  主诊断面板 + 保活引导页
 ├── docs/KEEP_ALIVE.md           保活方案与各厂商设置路径（**重点阅读**）
+├── docs/ACCESSIBILITY.md        可访问性验收与人工项（对称于 Windows 审计）
 └── gradle/libs.versions.toml    版本目录
 ```
 
@@ -227,9 +228,10 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 (cd clients/android && ./gradlew assembleDebug)
 ./scripts/android-verify.sh --artifacts artifacts/android-verify
 ./scripts/android-reliability.sh --artifacts artifacts/android-reliability
+./scripts/android-accessibility-audit.sh --artifacts artifacts/android-accessibility
 ```
 
-`android-verify.sh` 覆盖：安装/启动、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
+`android-verify.sh` 覆盖：安装/启动、未配置连接时阻止采集、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
 触控目标、前台服务、电池/用量/通知状态、JobScheduler 排程/强制执行、覆盖安装恢复、SIGKILL 恢复，
 以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态。
 stock emulator 还会真实 `adb reboot` 验证 BOOT_COMPLETED 恢复；`--include-soak` 会执行精确 15 分钟 asleep+locked soak。

@@ -199,7 +199,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tvStatusTitle = text(getString(R.string.status_stopped), R.dimen.agw_text_subtitle, R.color.agw_text_secondary, bold = true)
+        tvStatusTitle = text(getString(R.string.status_stopped), R.dimen.agw_text_subtitle, R.color.agw_text_secondary, bold = true).apply {
+            // 采集/停止是核心状态变化；只给结论行设 live region，避免队列细节变化反复播报。
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         statusDotHost.addView(statusDot(StatusTone.NEUTRAL))
         statusDotHost.addView(tvStatusTitle)
         bar.addView(statusDotHost)
@@ -217,7 +220,9 @@ class MainActivity : AppCompatActivity() {
         section.addView(groupTitle(getString(R.string.group_collection)))
 
         val card = card()
-        switchCollect = toggleSwitch(container.settings.collectionEnabled) { checked -> onCollectToggled(checked) }
+        switchCollect = toggleSwitch(container.settings.collectionEnabled) { checked -> onCollectToggled(checked) }.apply {
+            contentDescription = getString(R.string.collection_toggle_title)
+        }
         card.addView(settingRow(
             getString(R.string.collection_toggle_title),
             getString(R.string.collection_toggle_desc),
@@ -361,7 +366,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(settingRow(
             getString(R.string.keepalive_link_title),
             getString(R.string.keepalive_link_desc),
-            secondaryButton(getString(R.string.action_change)) {
+            secondaryButton(getString(R.string.action_view_guide)) {
                 startActivity(Intent(this, KeepAliveActivity::class.java))
             },
         ))
@@ -476,9 +481,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 连接
-        tvServerAddress.text = snapshot.serverUrl.ifBlank { container.settings.serverUrl }
+        val shownServerUrl = snapshot.serverUrl.ifBlank { container.settings.serverUrl }
+        tvServerAddress.text = shownServerUrl.ifBlank { getString(R.string.value_not_configured) }
         val hasToken = container.settings.token.isNotBlank()
-        tvTokenState.text = if (hasToken) "••••••••" else getString(R.string.value_none)
+        tvTokenState.text = if (hasToken) "••••••••" else getString(R.string.value_not_configured)
         tvDeviceId.text = snapshot.deviceId.ifBlank { container.settings.deviceId }
 
         // 诊断
@@ -545,6 +551,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCollection() {
+        // Android 没有像 Windows 那样的本机默认网关；地址或凭证缺失时启动只会制造一串网络错误。
+        // 在开关处直接拦住并说明下一步，比让用户去诊断区翻 raw exception 更可操作。
+        if (ServerUrl.validate(container.settings.serverUrl) != null || container.settings.token.isBlank()) {
+            showMessage(getString(R.string.msg_configure_connection_first))
+            render(ServiceState.current())
+            return
+        }
         // 先持久化用户意图：如果系统暂时拒绝拉起前台服务，KeepAliveJobService 之后还能按这个开关重试。
         container.settings.collectionEnabled = true
         val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -582,6 +595,7 @@ class MainActivity : AppCompatActivity() {
         val urlField = EditText(this).apply {
             setText(container.settings.serverUrl)
             hint = getString(R.string.hint_server_url)
+            contentDescription = getString(R.string.label_server_url)
             setSingleLine(true)
             minHeight = dimenPx(R.dimen.agw_touch_target)
             setTextColor(ContextCompat.getColor(context, R.color.agw_text))
@@ -592,6 +606,7 @@ class MainActivity : AppCompatActivity() {
         val tokenField = EditText(this).apply {
             setText(container.settings.token)
             hint = getString(R.string.hint_token)
+            contentDescription = getString(R.string.label_token)
             setSingleLine(true)
             minHeight = dimenPx(R.dimen.agw_touch_target)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD

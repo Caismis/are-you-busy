@@ -282,6 +282,7 @@ $EscDisconnected = '\u8fde\u4e0d\u4e0a\u7f51\u5173'
 $EscOK = '\u5df2\u8fde\u63a5\uff0c\u4e0a\u62a5\u6b63\u5e38'
 $EscLastReport = '\u6700\u8fd1\u4e0a\u62a5'
 $EscSpool = '\u672c\u5730\u7f13\u5b58'
+$EscWeight = '\u6743\u91cd'
 $EscNever = '\u4ece\u672a'
 
 function Find-LiveTrayTip([int]$ProcessId, [string[]]$Needles) {
@@ -404,8 +405,8 @@ try {
         '-log-file', $log2
     )
     $agent = Start-Process -FilePath $agentExe -ArgumentList $agentArgs -PassThru -WindowStyle Hidden
-    $tip = Wait-TrayTip $agent.Id @($EscTitle, $EscOK, $EscLastReport, $EscSpool) 20000
-    Add-Result 'successful first report updates tray to normal while the process is running' ($tip -ne $null) ($(if ($tip) { $tip } else { 'normal state not visible within 20s :: ' + (Get-AttentionTrayDebug) }))
+    $tip = Wait-TrayTip $agent.Id @($EscTitle, $EscOK, $EscLastReport, $EscWeight, $EscSpool) 20000
+    Add-Result 'successful first report updates tray to normal and exposes presence weight while the process is running' ($tip -ne $null) ($(if ($tip) { $tip } else { 'normal state not visible within 20s :: ' + (Get-AttentionTrayDebug) }))
     if ($tip -ne $null) {
         Add-Result 'normal tray tooltip has a concrete recent-report time' (-not $tip.Contains($EscNever)) $tip
     }
@@ -418,8 +419,8 @@ try {
     $server = Start-AgwServer $serverExe $dbPath $Port $token
     $healthy = Wait-ServerHealth $Port
     Add-Result 'real server restarts for recovery verification' ($healthy -eq $true)
-    $tip = Wait-TrayTip $agent.Id @($EscTitle, $EscOK, $EscLastReport, $EscSpool) 20000
-    Add-Result 'successful report after recovery updates tray back to normal while the process is running' ($tip -ne $null) ($(if ($tip) { $tip } else { 'recovered normal state not visible within 20s :: ' + (Get-AttentionTrayDebug) }))
+    $tip = Wait-TrayTip $agent.Id @($EscTitle, $EscOK, $EscLastReport, $EscWeight, $EscSpool) 20000
+    Add-Result 'successful report after recovery updates tray back to normal with presence weight while the process is running' ($tip -ne $null) ($(if ($tip) { $tip } else { 'recovered normal state not visible within 20s :: ' + (Get-AttentionTrayDebug) }))
 } catch {
     Add-Result 'script execution completed' $false $_.Exception.Message
 } finally {

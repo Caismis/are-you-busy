@@ -198,3 +198,49 @@ func TestNewAckMatchesServer(t *testing.T) {
 		t.Errorf("ack json = %s", raw)
 	}
 }
+
+func TestDecodeGatewayStatusContributions(t *testing.T) {
+	data := []byte(`{
+		"deviceCount": 2,
+		"computedAt": "2026-12-11T12:00:00Z",
+		"serverTime": "2026-12-11T12:00:01Z",
+		"deviceContributions": [{
+			"deviceId": "win-1",
+			"observedAt": "2026-12-11T11:59:58Z",
+			"weight": 0.75,
+			"inferredState": "working",
+			"contributionReason": "primary_state"
+		}]
+	}`)
+	st, err := DecodeGatewayStatus(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.DeviceCount != 2 || !st.HasDeviceContributions || len(st.DeviceContributions) != 1 {
+		t.Fatalf("status = %+v", st)
+	}
+	c, ok := st.ContributionFor("win-1")
+	if !ok || c.Weight != 0.75 || c.ContributionReason != "primary_state" || c.InferredState != "working" {
+		t.Fatalf("contribution = %+v present=%v", c, ok)
+	}
+	if _, ok := st.ContributionFor("other"); ok {
+		t.Fatal("unexpected contribution for another device")
+	}
+}
+
+func TestDecodeGatewayStatusDistinguishesMissingAndEmptyContributions(t *testing.T) {
+	oldServer, err := DecodeGatewayStatus([]byte(`{"deviceCount":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldServer.HasDeviceContributions {
+		t.Fatal("missing deviceContributions must mean old server")
+	}
+	newEmpty, err := DecodeGatewayStatus([]byte(`{"deviceCount":1,"deviceContributions":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !newEmpty.HasDeviceContributions || len(newEmpty.DeviceContributions) != 0 {
+		t.Fatalf("explicit empty contributions not preserved: %+v", newEmpty)
+	}
+}

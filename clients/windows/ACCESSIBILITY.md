@@ -36,7 +36,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-tray-status-
 - 实心圆：已连接且上报正常
 - 圆环：已配置，等待首次通信结果
 
-完整 tooltip 有三行：状态、最近一次成功上报时间、本地缓存待发条数。示例：`注意力网关: 已连接，上报正常 / 最近上报: 8 秒前 / 本地缓存 0 条`（实际 tooltip 用换行分隔）。
+完整 tooltip 包含状态、最近一次成功上报时间、本地缓存待发条数；新 server 返回 presence 贡献时还会有一行紧凑权重。示例：`注意力网关: 已连接，上报正常 / 最近上报: 8 秒前 / 权重：100% / 本地缓存 0 条`（实际 tooltip 用换行分隔；旧 server 不提供贡献时不会有权重行，而不会误写成未参与）。
 
 Windows 通知区本身不是普通应用窗口控件树；Explorer 把通知图标放在 `ToolbarWindow32` 里，tooltip 是这个 toolbar item 的文本/名称来源，也是 Narrator/NVDA 读通知区图标时使用的主要文本。因此应用层必须保证 tooltip 永远包含明确文字状态，而不是只写应用名。`windows-tray-status-audit.ps1` 用 Win32 toolbar 消息读取真实 tooltip，覆盖这条链路中应用能控制的部分。
 

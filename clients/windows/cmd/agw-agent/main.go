@@ -353,8 +353,10 @@ func statusRefresh(ctx context.Context, logger *slog.Logger, host *settings.Host
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if n, err := client.DeviceCount(ctx); err == nil {
-					client.SetDeviceCount(n)
+				if st, err := client.GatewayStatus(ctx); err == nil {
+					client.SetGatewayStatus(st)
+				} else {
+					client.InvalidateContribution()
 				}
 				// MyGo 的 reactive graph 不是线程安全的；状态刷新 goroutine
 				// 不能直接 Set 信号，必须投递到窗口线程。直接在后台 Touch
@@ -411,6 +413,16 @@ func (s runtimeStatus) Status() settings.Status {
 		LastReport: s.reporter.LastReport(),
 		SpoolCount: s.queue.Len(),
 		Devices:    stats.Devices,
+		Contribution: settings.Contribution{
+			Fetched:    stats.ContributionFetched,
+			Supported:  stats.ContributionSupported,
+			Present:    stats.ContributionPresent,
+			Weight:     stats.Contribution.Weight,
+			Reason:     stats.Contribution.ContributionReason,
+			State:      stats.Contribution.InferredState,
+			ObservedAt: stats.Contribution.ObservedAt,
+			ComputedAt: stats.ContributionComputedAt,
+		},
 	}
 }
 

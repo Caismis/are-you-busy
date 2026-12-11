@@ -74,6 +74,61 @@ func NewSignal(deviceID string, payload SignalPayload, observedAt time.Time) Sig
 	}
 }
 
+// DeviceContribution 是 server presence 引擎对一台设备参与当前判断的解释。
+// Reason/State 保持 string：server 新增取值时旧客户端应原样展示/忽略，而不是反序列化失败。
+type DeviceContribution struct {
+	DeviceID           string    `json:"deviceId"`
+	ObservedAt         time.Time `json:"observedAt"`
+	Weight             float64   `json:"weight"`
+	InferredState      string    `json:"inferredState"`
+	ContributionReason string    `json:"contributionReason"`
+}
+
+// GatewayStatus 是 GET /api/v1/status 中 Windows 客户端关心的部分。
+// HasDeviceContributions 区分「旧 server 没有该字段」和「新 server 明确返回空数组」。
+type GatewayStatus struct {
+	DeviceCount            int
+	ComputedAt             time.Time
+	ServerTime             time.Time
+	DeviceContributions    []DeviceContribution
+	HasDeviceContributions bool
+}
+
+// ContributionFor 找当前设备的贡献解释。server 每台设备最多一条；重复时取第一条。
+func (s GatewayStatus) ContributionFor(deviceID string) (DeviceContribution, bool) {
+	for _, c := range s.DeviceContributions {
+		if c.DeviceID == deviceID {
+			return c, true
+		}
+	}
+	return DeviceContribution{}, false
+}
+
+// DecodeGatewayStatus 解码 /api/v1/status。未知字段忽略，deviceContributions 缺失时按旧 server 处理。
+func DecodeGatewayStatus(data []byte) (GatewayStatus, error) {
+	var raw struct {
+		DeviceCount         int             `json:"deviceCount"`
+		ComputedAt          time.Time       `json:"computedAt"`
+		ServerTime          time.Time       `json:"serverTime"`
+		DeviceContributions json.RawMessage `json:"deviceContributions"`
+	}
+	if err := json.Unmarshal(trimSpace(data), &raw); err != nil {
+		return GatewayStatus{}, fmt.Errorf("protocol: decode gateway status: %w", err)
+	}
+	out := GatewayStatus{
+		DeviceCount: raw.DeviceCount,
+		ComputedAt:  raw.ComputedAt,
+		ServerTime:  raw.ServerTime,
+	}
+	if len(raw.DeviceContributions) > 0 && string(raw.DeviceContributions) != "null" {
+		out.HasDeviceContributions = true
+		if err := json.Unmarshal(raw.DeviceContributions, &out.DeviceContributions); err != nil {
+			return GatewayStatus{}, fmt.Errorf("protocol: decode device contributions: %w", err)
+		}
+	}
+	return out, nil
+}
+
 // Notification 是 server 待投递的通知，对应 GET /api/v1/notifications/pending 的列表元素。
 //
 // 只保留客户端弹窗和 ack 需要的字段；未知字段忽略。

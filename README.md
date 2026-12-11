@@ -261,7 +261,8 @@ docs/            架构约定与产品可用性审计
 
 架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；其中通知模型明确是
 7 个 lifecycle states 加正交的 `deliveryConfirmedAt`，`confirmed`/`failed` 都不是独立状态。
-三端统一错误语义和「技术错误 → 用户文案 → 下一步」对照见 [docs/ERROR_COPY.md](docs/ERROR_COPY.md)。
+三端统一错误语义和「技术错误 → 用户文案 → 下一步」对照见 [docs/ERROR_COPY.md](docs/ERROR_COPY.md)；
+连接健康、presence 参与判断和信号过期阈值的三端口径见 [docs/CROSS_CLIENT_SEMANTICS.md](docs/CROSS_CLIENT_SEMANTICS.md)。
 
 ## 设计取舍
 
@@ -353,7 +354,7 @@ This project senses what you're doing (keyboard/mouse activity, foreground app, 
 
 **The server never runs an LLM.** It reports objective state; the agent decides whether to notify now, wait, or batch. Semantics belong to the model, timing belongs to the server.
 
-Quick start, the 12 MCP tools, and deployment notes are above. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture.
+Quick start, the 12 MCP tools, and deployment notes are above. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the architecture and [docs/CROSS_CLIENT_SEMANTICS.md](docs/CROSS_CLIENT_SEMANTICS.md) for the cross-client meaning of connection, participation, and freshness.
 
 > **Set `AGW_TZ`.** The sleep window (23:00–07:00) is judged in local time. Servers usually run UTC, so without it 9am in Beijing looks like 3am and the server reports you're asleep until 7:00. It warns you at startup if unset.
 

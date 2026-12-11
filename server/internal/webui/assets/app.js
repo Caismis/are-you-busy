@@ -144,22 +144,29 @@ function contributionByDevice(contributions) {
   return out;
 }
 
-function deviceIsCurrent(d, contributions, hasServerContributions) {
+function deviceIsCurrent(d, contributions, hasServerContributions, referenceNow) {
   if (!d) return false;
   if (hasServerContributions) {
     const c = contributions[d.deviceId];
     return !!(c && Number(c.weight) > 0);
   }
-  // 兼容旧 server 的 fallback：presence.Config.StaleWindow 默认 10 分钟。
+  // 兼容旧 server 的 fallback：presence.Config.StaleWindow 默认 10 分钟；
+  // 参照 serverTime/computedAt，因为信号新旧是 server 侧概念。
   if (!d.lastObservedAt) return false;
   const at = Date.parse(d.lastObservedAt);
   if (!isFinite(at)) return false;
-  return Date.now() - at < DEVICE_STALE_AFTER_MS;
+  return referenceNow - at < DEVICE_STALE_AFTER_MS;
 }
 
-function deviceCountText(list, fallback, contributions, hasServerContributions) {
+function statusReferenceNow(st) {
+  const at = st && (st.serverTime || st.computedAt);
+  const parsed = at ? Date.parse(at) : NaN;
+  return isFinite(parsed) ? parsed : Date.now();
+}
+
+function deviceCountText(list, fallback, contributions, hasServerContributions, referenceNow) {
   if (!list) return String(fallback || 0);
-  const active = list.filter((d) => deviceIsCurrent(d, contributions, hasServerContributions)).length;
+  const active = list.filter((d) => deviceIsCurrent(d, contributions, hasServerContributions, referenceNow)).length;
   return active + '/' + list.length;
 }
 
@@ -180,7 +187,7 @@ function renderStatus(st, devices) {
   const src = t(st.source === 'explicit' ? 'sourceExplicit' : 'sourceInferred');
   const hasServerContributions = Array.isArray(st.deviceContributions);
   const contributions = contributionByDevice(st.deviceContributions);
-  const deviceCount = deviceCountText(devices, st.deviceCount || 0, contributions, hasServerContributions);
+  const deviceCount = deviceCountText(devices, st.deviceCount || 0, contributions, hasServerContributions, statusReferenceNow(st));
   // 最近上报取设备里最新的那个时间
   let lastReport = null;
   if (devices && devices.length) {
@@ -268,14 +275,14 @@ function renderFocus(resp) {
 function renderDevices(list, st) {
   const hasServerContributions = !!(st && Array.isArray(st.deviceContributions));
   const contributions = contributionByDevice(st && st.deviceContributions);
-  $('devices').textContent = list ? deviceCountText(list, 0, contributions, hasServerContributions) : t('dash');
+  $('devices').textContent = list ? deviceCountText(list, 0, contributions, hasServerContributions, statusReferenceNow(st)) : t('dash');
   if (!list || !list.length) {
     $('deviceList').innerHTML = '<div class="empty">' + esc(t('noDevices')) + '</div>';
     return;
   }
   $('deviceList').innerHTML = list.map((d) => {
     const sig = d.signal || {};
-    const current = deviceIsCurrent(d, contributions, hasServerContributions);
+    const current = deviceIsCurrent(d, contributions, hasServerContributions, statusReferenceNow(st));
     const c = contributions[d.deviceId];
     const bits = [];
     if (sig.foregroundApp) bits.push(t('devForeground', { v: sig.foregroundApp }));

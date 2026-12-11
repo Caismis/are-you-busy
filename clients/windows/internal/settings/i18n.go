@@ -72,6 +72,24 @@ const (
 	MsgTrayOK           MsgKey = "tray.ok"
 	MsgTrayLastReport   MsgKey = "tray.lastReport"
 
+	// Presence 贡献（与 server/WebUI 的 deviceContributions 同一口径）。
+	MsgContributionLoading          MsgKey = "contribution.loading"
+	MsgContributionOldGateway       MsgKey = "contribution.oldGateway"
+	MsgContributionNoDevice         MsgKey = "contribution.noDevice"
+	MsgContributionNotInfluencing   MsgKey = "contribution.notInfluencing"
+	MsgContributionInfluencing      MsgKey = "contribution.influencing"
+	MsgTrayContributionNone         MsgKey = "tray.contributionNone"
+	MsgTrayContributionWeight       MsgKey = "tray.contributionWeight"
+	MsgContributionReasonPrimary    MsgKey = "contribution.reason.primary"
+	MsgContributionReasonMeeting    MsgKey = "contribution.reason.meeting"
+	MsgContributionReasonFocus      MsgKey = "contribution.reason.focus"
+	MsgContributionReasonSleeping   MsgKey = "contribution.reason.sleeping"
+	MsgContributionReasonAbsence    MsgKey = "contribution.reason.absence"
+	MsgContributionReasonSupporting MsgKey = "contribution.reason.supporting"
+	MsgContributionReasonStale      MsgKey = "contribution.reason.stale"
+	MsgContributionReasonInvalid    MsgKey = "contribution.reason.invalid"
+	MsgContributionReasonUnknown    MsgKey = "contribution.reason.unknown"
+
 	// 分组标题与说明。
 	MsgGroupConnection    MsgKey = "group.connection"
 	MsgGroupConnectionDsc MsgKey = "group.connectionDesc"
@@ -165,27 +183,43 @@ var dictionaries = map[Lang]map[MsgKey]string{
 	LangZH: {
 		MsgTitle: "注意力网关设置",
 
-		MsgStatusConnected:    "已连接",
-		MsgStatusDisconnected: "未连接",
-		MsgStatusWaiting:      "等待首次通信",
-		MsgStatusDetail:       "%s · 最近上报 %s",
-		MsgStatusDetailNoDev:  "尚未收到信号 · 最近上报 %s",
-		MsgStatusDevices:      "%d 台设备",
-		MsgStatusDevicesMany:  "%d 台设备",
-		MsgStatusLastReport:   "%s",
-		MsgStatusLastReportS:  "%s 秒前",
-		MsgStatusLastReportM:  "%s 分钟前",
-		MsgStatusLastReportH:  "%s 小时前",
-		MsgStatusNever:        "从未",
-		MsgStatusSpool:        "本地缓存 %d 条",
-		MsgStatusSpoolEmpty:   "缓存为空",
-		MsgStatusConnecting:   "测试中…",
-		MsgTrayTitle:          "注意力网关",
-		MsgTrayUnconfigured:   "未配置",
-		MsgTrayDisconnected:   "连不上网关",
-		MsgTrayStale:          "已连接，最近未上报",
-		MsgTrayOK:             "已连接，上报正常",
-		MsgTrayLastReport:     "最近上报",
+		MsgStatusConnected:              "已连接",
+		MsgStatusDisconnected:           "未连接",
+		MsgStatusWaiting:                "等待首次通信",
+		MsgStatusDetail:                 "%s · 最近上报 %s",
+		MsgStatusDetailNoDev:            "尚未收到信号 · 最近上报 %s",
+		MsgStatusDevices:                "%d 台设备",
+		MsgStatusDevicesMany:            "%d 台设备",
+		MsgStatusLastReport:             "%s",
+		MsgStatusLastReportS:            "%s 秒前",
+		MsgStatusLastReportM:            "%s 分钟前",
+		MsgStatusLastReportH:            "%s 小时前",
+		MsgStatusNever:                  "从未",
+		MsgStatusSpool:                  "本地缓存 %d 条",
+		MsgStatusSpoolEmpty:             "缓存为空",
+		MsgStatusConnecting:             "测试中…",
+		MsgTrayTitle:                    "注意力网关",
+		MsgTrayUnconfigured:             "未配置",
+		MsgTrayDisconnected:             "连不上网关",
+		MsgTrayStale:                    "已连接，最近未上报",
+		MsgTrayOK:                       "已连接，上报正常",
+		MsgTrayLastReport:               "最近上报",
+		MsgContributionLoading:          "本机贡献：正在读取网关解释…",
+		MsgContributionOldGateway:       "本机贡献：旧版网关未提供解释",
+		MsgContributionNoDevice:         "你这台机器目前没有影响判断 · 网关没有本机信号",
+		MsgContributionNotInfluencing:   "你这台机器目前没有影响判断 · %s",
+		MsgContributionInfluencing:      "本机参与判断 · 权重 %d%% · %s",
+		MsgTrayContributionNone:         "权重：0，未参与",
+		MsgTrayContributionWeight:       "权重：%d%%",
+		MsgContributionReasonPrimary:    "决定当前状态",
+		MsgContributionReasonMeeting:    "触发会议覆盖",
+		MsgContributionReasonFocus:      "触发专注覆盖",
+		MsgContributionReasonSleeping:   "睡眠兜底依据",
+		MsgContributionReasonAbsence:    "离开判断证据",
+		MsgContributionReasonSupporting: "参与置信度融合",
+		MsgContributionReasonStale:      "信号过旧，未参与",
+		MsgContributionReasonInvalid:    "信号损坏，未参与",
+		MsgContributionReasonUnknown:    "网关未说明原因",
 
 		MsgGroupConnection:    "连接",
 		MsgGroupConnectionDsc: "客户端把这些信号发到哪个网关，用什么凭证，以什么身份出现。",
@@ -267,27 +301,43 @@ var dictionaries = map[Lang]map[MsgKey]string{
 	LangEN: {
 		MsgTitle: "Attention Gateway Settings",
 
-		MsgStatusConnected:    "Connected",
-		MsgStatusDisconnected: "Disconnected",
-		MsgStatusWaiting:      "Waiting for first contact",
-		MsgStatusDetail:       "%s · last report %s",
-		MsgStatusDetailNoDev:  "No signals yet · last report %s",
-		MsgStatusDevices:      "%d device",
-		MsgStatusDevicesMany:  "%d devices",
-		MsgStatusLastReport:   "%s",
-		MsgStatusLastReportS:  "%s s ago",
-		MsgStatusLastReportM:  "%s min ago",
-		MsgStatusLastReportH:  "%s h ago",
-		MsgStatusNever:        "never",
-		MsgStatusSpool:        "%d queued locally",
-		MsgStatusSpoolEmpty:   "nothing queued",
-		MsgStatusConnecting:   "Testing…",
-		MsgTrayTitle:          "Attention Gateway",
-		MsgTrayUnconfigured:   "Not configured",
-		MsgTrayDisconnected:   "Gateway unreachable",
-		MsgTrayStale:          "Connected, no recent report",
-		MsgTrayOK:             "Connected, reporting normally",
-		MsgTrayLastReport:     "Last report",
+		MsgStatusConnected:              "Connected",
+		MsgStatusDisconnected:           "Disconnected",
+		MsgStatusWaiting:                "Waiting for first contact",
+		MsgStatusDetail:                 "%s · last report %s",
+		MsgStatusDetailNoDev:            "No signals yet · last report %s",
+		MsgStatusDevices:                "%d device",
+		MsgStatusDevicesMany:            "%d devices",
+		MsgStatusLastReport:             "%s",
+		MsgStatusLastReportS:            "%s s ago",
+		MsgStatusLastReportM:            "%s min ago",
+		MsgStatusLastReportH:            "%s h ago",
+		MsgStatusNever:                  "never",
+		MsgStatusSpool:                  "%d queued locally",
+		MsgStatusSpoolEmpty:             "nothing queued",
+		MsgStatusConnecting:             "Testing…",
+		MsgTrayTitle:                    "Attention Gateway",
+		MsgTrayUnconfigured:             "Not configured",
+		MsgTrayDisconnected:             "Gateway unreachable",
+		MsgTrayStale:                    "Connected, no recent report",
+		MsgTrayOK:                       "Connected, reporting normally",
+		MsgTrayLastReport:               "Last report",
+		MsgContributionLoading:          "This device: reading the gateway explanation…",
+		MsgContributionOldGateway:       "This device: the older gateway provides no explanation",
+		MsgContributionNoDevice:         "This device is not influencing the decision · the gateway has no signal from it",
+		MsgContributionNotInfluencing:   "This device is not influencing the decision · %s",
+		MsgContributionInfluencing:      "This device participates in the decision · weight %d%% · %s",
+		MsgTrayContributionNone:         "Weight: 0, excluded",
+		MsgTrayContributionWeight:       "Weight: %d%%",
+		MsgContributionReasonPrimary:    "decides the current state",
+		MsgContributionReasonMeeting:    "triggers the meeting override",
+		MsgContributionReasonFocus:      "triggers the focus override",
+		MsgContributionReasonSleeping:   "sleep fallback evidence",
+		MsgContributionReasonAbsence:    "evidence that you are away",
+		MsgContributionReasonSupporting: "contributes to confidence",
+		MsgContributionReasonStale:      "stale signal, excluded",
+		MsgContributionReasonInvalid:    "invalid signal, excluded",
+		MsgContributionReasonUnknown:    "role not explained by the gateway",
 
 		MsgGroupConnection:    "Connection",
 		MsgGroupConnectionDsc: "Where signals go, with which credential, and as which device.",

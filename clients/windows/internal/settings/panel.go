@@ -273,7 +273,15 @@ func (p *Panel) statusBar(b *binder) {
 				return SpoolText(p.lang(), p.ctrl.Status().SpoolCount)
 			}).Style(s.Of(stMuted, s.NoShrink(true)))
 		})
-		// 第二行：语言切换 + 测试连接 + 保存（主按钮）。
+		// 第二行：presence 贡献。这里显示的是 server 融合判断中的本机角色，
+		// 和上面的连接健康状态不是同一概念；连接正常不代表一定参与判断。
+		ui.Row().Style(s.Gap(space2), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string {
+				p.live.Get()
+				return ContributionText(p.lang(), p.ctrl.Status())
+			}).Style(s.Of(stMuted, s.Grow(1), s.MaxLines(1)))
+		})
+		// 第三行：语言切换 + 测试连接 + 保存（主按钮）。
 		ui.Row().Style(s.Gap(space2), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 			ui.Segmented(b.langIdx, LanguageLabel(Languages[0]), LanguageLabel(Languages[1])).
 				Label(T(lang, MsgLanguage)).

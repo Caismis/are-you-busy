@@ -173,3 +173,105 @@ func TestDynamicStatsChangeCallback(t *testing.T) {
 		t.Fatal("stats callback did not fire after device count changed")
 	}
 }
+
+func TestDynamicGatewayStatusContribution(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/status" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"deviceCount": 2,
+			"computedAt": "2026-12-11T12:00:00Z",
+			"serverTime": "2026-12-11T12:00:01Z",
+			"deviceContributions": [{"deviceId":"dev","observedAt":"2026-12-11T11:59:59Z","weight":1,"inferredState":"working","contributionReason":"primary_state"}]
+		}`))
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := d.GatewayStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetGatewayStatus(st)
+	stats := d.Stats()
+	if stats.Devices != 2 || !stats.ContributionFetched || !stats.ContributionSupported || !stats.ContributionPresent {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if stats.Contribution.Weight != 1 || stats.Contribution.ContributionReason != "primary_state" {
+		t.Fatalf("contribution = %+v", stats.Contribution)
+	}
+	if stats.ContributionComputedAt.IsZero() {
+		t.Fatal("computedAt not recorded")
+	}
+}
+
+func TestDynamicGatewayStatusOldServerAndApplyReset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"deviceCount":1}`))
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := d.GatewayStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetGatewayStatus(st)
+	stats := d.Stats()
+	if !stats.ContributionFetched || stats.ContributionSupported || stats.ContributionPresent {
+		t.Fatalf("old server contribution stats = %+v", stats)
+	}
+
+	if err := d.Apply(server.URL, "t", "other-device", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	stats = d.Stats()
+	if stats.ContributionFetched || stats.ContributionSupported || stats.ContributionPresent {
+		t.Fatalf("Apply kept stale contribution stats = %+v", stats)
+	}
+}
+
+func TestDynamicContributionInvalidationIsProbeScoped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/status" {
+			_, _ = w.Write([]byte(`{"deviceCount":1,"deviceContributions":[{"deviceId":"dev","observedAt":"2026-12-11T11:59:59Z","weight":1,"contributionReason":"primary_state"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := d.GatewayStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetGatewayStatus(st)
+	if !d.Stats().ContributionPresent {
+		t.Fatal("test setup did not record contribution")
+	}
+	err = d.PostSignals(context.Background(), []protocol.Signal{protocol.NewSignal("dev", protocol.SignalPayload{}, time.Now())})
+	if err == nil {
+		t.Fatal("PostSignals unexpectedly succeeded")
+	}
+	if !d.Stats().ContributionPresent {
+		t.Fatal("data-plane POST failure must not discard a still-current status explanation")
+	}
+	d.InvalidateContribution()
+	stats := d.Stats()
+	if stats.ContributionFetched || stats.ContributionPresent || stats.ContributionSupported {
+		t.Fatalf("status probe invalidation kept stale contribution: %+v", stats)
+	}
+}

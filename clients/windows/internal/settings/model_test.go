@@ -38,7 +38,7 @@ func TestDesignTokensMatchSpec(t *testing.T) {
 	// docs/DESIGN.md 的配色表：改这里必须同步改规范。
 	pairs := []struct{ light, dark, wantLight, wantDark string }{
 		{hexAccent, hexAccentDark, "#0F6CBD", "#479EF5"},
-		{hexSuccess, hexSuccessDark, "#15803D", "#4ADE80"},
+		{hexSuccess, hexSuccessDark, "#14743A", "#4ADE80"},
 		{hexWarning, hexWarningDark, "#B45309", "#FBBF24"},
 		{hexDanger, hexDangerDark, "#B91C1C", "#F87171"},
 		{hexBackground, hexBackgroundDark, "#F5F5F5", "#141414"},

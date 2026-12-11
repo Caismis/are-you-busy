@@ -73,7 +73,7 @@ class KeepAliveActivity : AppCompatActivity() {
                 dimenPx(R.dimen.agw_space_l), dimenPx(R.dimen.agw_space_s))
         }
         bar.addView(secondaryButton("←") { finish() }.apply {
-            contentDescription = getString(R.string.action_cancel)
+            contentDescription = getString(R.string.action_back)
             minWidth = dimenPx(R.dimen.agw_touch_target)
         })
         bar.addView(
@@ -168,7 +168,8 @@ class KeepAliveActivity : AppCompatActivity() {
             setPadding(0, dimenPx(R.dimen.agw_space_s), 0, dimenPx(R.dimen.agw_space_s))
         }
         val tone = if (ok) StatusTone.SUCCESS else StatusTone.WARNING
-        block.addView(statusLine(tone, title))
+        val stateText = getString(if (ok) R.string.keep_alive_state_ok else R.string.keep_alive_state_needs_attention)
+        block.addView(statusLine(tone, "$title · $stateText"))
         block.addView(itemDescription(if (ok) okDesc else badDesc))
         if (!ok && actionLabel != null && onAction != null) {
             block.addView(secondaryButton(actionLabel) { onAction() }, LinearLayout.LayoutParams(

@@ -11,7 +11,7 @@
     <color name="agw_accent_subtle">#1A0F6CBD</color>
 
     <!-- 语义色：成功 / 警告 / 危险 -->
-    <color name="agw_success">#15803D</color>
+    <color name="agw_success">#14743A</color>
     <color name="agw_warning">#B45309</color>
     <color name="agw_danger">#B91C1C</color>
 

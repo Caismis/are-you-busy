@@ -2,6 +2,7 @@
 
 这份文档把原来散落在 `README.md` 和 `KEEP_ALIVE.md` 里的「必须真机验证」收敛成一张表。
 原则：**能自动化的不再靠记忆；自动脚本覆盖不了的必须明说原因和真机步骤。**
+可访问性验收单独收敛在 [ACCESSIBILITY.md](ACCESSIBILITY.md) 和 `scripts/android-accessibility-audit.sh`。
 
 ## 怎么跑
 
@@ -65,6 +66,7 @@ export AGW_TOKEN=<网关访问凭证>
 
 | 原验证项 | 当前状态 | 复现方式 / 限制 |
 |---|---|---|
+| 未配置网关/凭证时不能开始采集 | 已自动化 | `unconfigured collection is blocked with guidance`：fresh install 显示未配置，拨开关后给下一步，服务不启动、开关复位 |
 | 地址填错只报网络，不误报 token | 已自动化 | `wrong and correct gateway addresses are distinguished` |
 | server 未启动时连接失败、按钮恢复 | 已自动化 | 同一项使用关闭端口模拟 server 未启动 |
 | token 填错显示认证失败 HTTP 401/403 | 已自动化 | `wrong token is rejected with actionable error` |

@@ -16,7 +16,7 @@ const (
 	hexAccentHoverD = "#7AB6F8"
 
 	// 语义状态色。
-	hexSuccess     = "#15803D"
+	hexSuccess     = "#14743A"
 	hexSuccessDark = "#4ADE80"
 	hexWarning     = "#B45309"
 	hexWarningDark = "#FBBF24"

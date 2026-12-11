@@ -94,6 +94,9 @@ go build -o agw ./cmd/agw
 
 打开 `http://<服务器IP>:8787/ui/` 看状态。
 
+生产/长期运行建议用容器部署：见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。仓库根目录的
+`docker-compose.yml` 会构建 server、挂载 SQLite 数据卷、配置健康检查和日志轮转。
+
 ### 验证 server 全链路
 
 ```bash
@@ -119,6 +122,9 @@ powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 # Android emulator 深度可靠性负例（需要可 adb root 的 emulator）
 (cd clients/android && ./gradlew assembleDebug)
 ./scripts/android-reliability.sh
+
+# 真实三端联通验收（server + Windows + Android emulator + WebUI + 两个 MCP Agent）
+bash scripts/e2e-cross-device.sh
 ```
 
 `verify-server.sh` 会构建真实网关，并用临时 SQLite 数据库和随机本地端口依次跑 `mcp-audit`（53 项）、
@@ -129,6 +135,12 @@ Streamable HTTP 客户端依次调用 `get_user_status`、`send_notification`、
 数据库，默认占用 README 的 8787 端口（已被占用时可设 `AGW_ONBOARDING_PORT` 换端口）。
 租约脚本逐项输出 PASS/FAIL，约需要两分半钟，因为其中一项要真实等待两分钟确认租约过期；`time-e2e.ps1`
 检测到 Java 17 时会把真实 server 响应交给 Android core 的生产模型再解析一次，没有 Java 时该项显式 SKIP。
+
+`e2e-cross-device.sh` 需要 Android SDK、一个 CPU 架构匹配宿主机的 API 34 x86_64 AVD、Node 和 Chrome/Edge；
+优先使用 AOSP ATD 镜像，它是为自动化设备测试准备的轻量镜像。stock `google_apis` 镜像在软件渲染的
+Windows 嵌套虚拟化里首次冷启动会真实执行 dexopt，可能花十几分钟并出现系统进程 ANR；脚本默认给 900 秒启动预算，
+并优先自动选择 ATD/宿主架构匹配的 AVD。脚本只接受 emulator，会重装 debug APK 并清理该测试应用数据；不要对真机跑。
+Android 为省电在亮屏时最多每 60 秒拉一次通知，所以定向通知验证可能真实等待约一分钟。
 
 > **`AGW_TZ` 一定要设。** 睡眠时段（23:00–07:00）按本地时区判断，服务器通常是 UTC。
 > 不设的话，北京时间上午 9 点会被判成凌晨睡眠，给出「预计 07:00 起床」这种结论。
@@ -245,6 +257,7 @@ docs/            架构约定
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |
+| 三端联通 | `scripts/e2e-cross-device.sh`：真实 server + Windows agent + Android 模拟器 + 两个真实 MCP Agent + WebUI 同场验证状态一致性、定向通知、消息收件箱和凭证撤销 |
 
 CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查；Windows 真机租约脚本、time-e2e 脚本和 Android emulator 可靠性脚本是本机验收入口。
 两个轻量性能回归阈值不拖慢每次 CI：只在 server 热路径相关 PR、手动触发或每周定时任务里运行。

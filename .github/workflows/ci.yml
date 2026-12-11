@@ -198,3 +198,39 @@ jobs:
 
       - name: validate embedded assets and i18n
         run: node scripts/check-webui.js
+
+  deployment:
+    name: deployment / container smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - name: validate compose configuration
+        run: AGW_TOKEN=ci-compose-token docker compose config >/dev/null
+
+      - name: build server image
+        run: docker build -f server/Dockerfile -t attention-gateway/agw:ci .
+
+      - name: smoke test container and credential lifecycle
+        run: |
+          set -euo pipefail
+          token=$(openssl rand -hex 24)
+          cid=$(docker run -d -p 127.0.0.1::8787 -e AGW_TOKEN="$token" -e AGW_TZ=UTC attention-gateway/agw:ci)
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          port=$(docker port "$cid" 8787/tcp | sed 's/.*://')
+          healthy=""
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          [ -n "$healthy" ] || { docker logs "$cid"; exit 1; }
+          curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/v1/status" >/dev/null
+          issue_output=$(docker exec "$cid" /usr/local/bin/agw-agent issue ci-agent --db /data/agw.db --name CI --platform ci)
+          printf '%s\n' "$issue_output" | grep -Eq '^[[:space:]]*token:'
+          docker exec "$cid" /usr/local/bin/agw-agent list --db /data/agw.db | grep -q 'ci-agent'
+          docker exec "$cid" /usr/local/bin/agw-agent revoke ci-agent --db /data/agw.db >/dev/null

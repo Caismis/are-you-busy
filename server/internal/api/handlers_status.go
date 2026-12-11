@@ -127,7 +127,7 @@ func (s *Server) handleSignals(w http.ResponseWriter, r *http.Request) {
 
 // handleStatus 返回融合后的用户状态。GET 是安全/只读操作，不能因为查询而写状态历史。
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	status, err := s.deps.Presence.StatusReadOnly(r.Context())
+	explanation, err := s.deps.Presence.ExplanationReadOnly(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -143,10 +143,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, statusResponse{
-		UserStatus:           status,
+		UserStatus:           explanation.Status,
 		ServerTime:           s.deps.Store.Now(),
 		PendingNotifications: pending,
 		DeviceCount:          len(devices),
+		DeviceContributions:  explanation.DeviceContributions,
 	})
 }
 

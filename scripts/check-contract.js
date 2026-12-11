@@ -261,6 +261,7 @@ const serverPullResponseFields = goJsonFields('server/internal/api/dto.go', 'pul
 const serverAgentDTOFields = goJsonFields('server/internal/api/dto.go', 'agentDTO');
 const serverMessageDTOFields = goJsonFields('server/internal/api/dto.go', 'messageDTO');
 const presenceUserStatusFields = goJsonFields('server/internal/presence/types.go', 'UserStatus');
+const presenceDeviceContributionFields = goJsonFields('server/internal/presence/types.go', 'DeviceContribution');
 const mcpTypes = 'server/internal/mcp/types.go';
 
 const storeConsts = goConstMap('server/internal/store/notifications.go');
@@ -333,6 +334,32 @@ check('MCP response structs match REST and domain response contracts', () => {
   sameSet(goJsonFields(mcpTypes, 'AgentList'), ['agents', 'count'], 'MCP AgentList response fields');
   sameSet(goJsonFields(mcpTypes, 'Inbox'), ['agentId', 'messages', 'unreadCount'], 'MCP Inbox response fields');
   sameSet(goJsonFields(mcpTypes, 'ClearUserStateOutput'), ['status'], 'MCP ClearUserStateOutput response fields');
+});
+
+check('presence explanation contract stays explicit and additive', () => {
+  sameSet(presenceDeviceContributionFields,
+    ['deviceId', 'observedAt', 'weight', 'inferredState', 'contributionReason'],
+    'presence DeviceContribution response fields');
+  const reasonNames = [
+    'ContributionPrimaryState', 'ContributionMeetingOverride', 'ContributionFocusOverride',
+    'ContributionSleepingFallback', 'ContributionAbsenceEvidence', 'ContributionSupportingSignal',
+    'ContributionStaleSignal', 'ContributionInvalidSignal',
+  ];
+  sameSet(constValues(presenceConsts, reasonNames), [
+    'primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback',
+    'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal',
+  ], 'presence contribution reason values');
+
+  const statusHandler = extractGoFunction('server/internal/api/handlers_status.go', 'handleStatus');
+  assert(statusHandler.includes('ExplanationReadOnly'), 'status endpoint must use the read-only presence explanation');
+  assert(statusHandler.includes('DeviceContributions:'), 'status response must populate deviceContributions');
+  assert(!read('server/internal/api/dto.go').includes('deviceContributions,omitempty'),
+    'deviceContributions must distinguish new-server empty array from old-server missing field');
+
+  const app = read('server/internal/webui/assets/app.js');
+  assert(app.includes('st.deviceContributions'), 'WebUI must read status response field deviceContributions');
+  assert(app.includes('c.weight'), 'WebUI must display server-provided contribution weight');
+  assert(app.includes('contributionReason'), 'WebUI must display server-provided contribution reason');
 });
 
 const presenceEngine = read('server/internal/presence/engine.go');
@@ -521,6 +548,27 @@ check('REST error envelope stays stable', () => {
   sameSet(goJsonFields('server/internal/api/server.go', 'errorDetail'), ['code', 'message'], 'REST error detail fields');
   assert(read('server/internal/api/doc.go').includes('{"error": {"code": "invalid_argument", "message": "..."}}'),
     'REST error envelope documentation changed');
+});
+
+check('three clients share canonical gateway error semantics', () => {
+  const canonical = ['bad_url', 'dns', 'connection_refused', 'timeout', 'unauthorized', 'tls', 'server', 'storage', 'network', 'contract'];
+  const doc = read('docs/ERROR_COPY.md');
+  const android = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/GatewayError.kt');
+  const windows = read('clients/windows/internal/api/errors.go');
+  const webui = read('server/internal/webui/assets/errors.js');
+  for (const kind of canonical) {
+    assert(doc.includes('`' + kind + '`'), 'ERROR_COPY.md missing canonical kind ' + kind);
+    assert(windows.includes('"' + kind + '"'), 'Windows error classifier missing kind ' + kind);
+    assert(webui.includes("'" + kind + "'"), 'WebUI error classifier missing kind ' + kind);
+  }
+  for (const name of ['BAD_URL', 'DNS', 'CONNECTION_REFUSED', 'TIMEOUT', 'UNAUTHORIZED', 'TLS', 'SERVER', 'STORAGE', 'NETWORK', 'CONTRACT']) {
+    assert(android.includes(name), 'Android GatewayErrorKind missing ' + name);
+  }
+  assert(read('server/internal/api/server.go').includes('"storage_unavailable"'), 'server must expose storage_unavailable for SQLite failures');
+  assert(read('server/internal/webui/assets/app.js').includes('AgwErrors.classifyHttp'), 'WebUI app must use shared error classifier');
+  assert(read('clients/android/app/src/main/java/com/attentiongateway/android/ui/MainActivity.kt').includes('GatewayErrorKind.DNS'),
+    'Android UI must render classified DNS copy');
+  assert(read('clients/windows/internal/settings/tester.go').includes('ClassifyError'), 'Windows tester must use classified network errors');
 });
 
 check('time fields use RFC3339 UTC end to end', () => {

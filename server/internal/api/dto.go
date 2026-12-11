@@ -16,6 +16,9 @@ type statusResponse struct {
 	ServerTime           time.Time `json:"serverTime"`
 	PendingNotifications int       `json:"pendingNotifications"`
 	DeviceCount          int       `json:"deviceCount"`
+	// 不用 omitempty：新 server 用空数组明确表达「没有任何设备贡献」，
+	// 与旧 server 根本没有这个字段区分开；旧客户端会直接忽略该 additive 字段。
+	DeviceContributions []presence.DeviceContribution `json:"deviceContributions"`
 }
 
 // pullResponse 是 GET /api/v1/notifications/pending 的响应。

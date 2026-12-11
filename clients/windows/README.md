@@ -94,6 +94,9 @@ setx AGW_SERVER_URL "https://agw.example.com"
 - **测试连接**：先请求 `/healthz`（免认证），通过后再带 token 请求 `/api/v1/status`，
   用 toast 显示结果和每步耗时（毫秒）。healthz 失败就不再测 status，
   避免把地址写错误报成 token 错。测试用的是窗口里当前的值，不需要先保存。
+  DNS、连接拒绝、超时、TLS、server/storage 错误先归一成跨端 canonical kind，
+  再显示本地化「发生了什么 + 下一步」；底层 Go 错误只进日志/诊断（对照表见
+  [docs/ERROR_COPY.md](../../docs/ERROR_COPY.md)）。
 - **保存**：校验后写入配置文件并热更新，不用重启；`Ctrl+S` 也可以。
 - **恢复默认**：危险区里的红色按钮，先弹 toast 二次确认，填入默认值后再点「保存」生效。
 - **语言**：状态条里的「中文 | English」即时切换，下次保存时持久化。

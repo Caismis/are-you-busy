@@ -4,7 +4,7 @@ const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
 const dir = path.join(root, 'server/internal/webui/assets');
-const required = ['index.html', 'style.css', 'i18n.js', 'app.js'];
+const required = ['index.html', 'style.css', 'i18n.js', 'errors.js', 'app.js'];
 let failed = false;
 const fail = (msg) => {
   console.error('FAIL: ' + msg);
@@ -60,6 +60,30 @@ for (const m of html.matchAll(/data-i18n(?:-placeholder)?="([^"]+)"/g)) {
   const key = m[1];
   if (!(key in zh)) fail('index.html data-i18n key missing from zh: ' + key);
   if (!(key in en)) fail('index.html data-i18n key missing from en: ' + key);
+}
+
+// 统一错误语义的行为级检查：HTTP 状态与 server 机器码必须归类成稳定 kind。
+const errorsJs = require(path.join(dir, 'errors.js'));
+const errorCases = [
+  [401, null, 'unauthorized'],
+  [403, null, 'unauthorized'],
+  [408, null, 'timeout'],
+  [500, null, 'server'],
+  [503, { error: { code: 'storage_unavailable' } }, 'storage'],
+];
+for (const [status, body, want] of errorCases) {
+  const got = errorsJs.classifyHttp(status, body);
+  if (got !== want) fail(`classifyHttp(${status}) = ${got}, want ${want}`);
+}
+if (errorsJs.classifyFetchError(new TypeError('Failed to fetch')) !== 'network') {
+  fail('browser fetch failures must map to network');
+}
+for (const kind of errorsJs.KINDS) {
+  const key = 'err_' + kind;
+  if (!(key in zh) || !(key in en)) fail('missing localized error copy ' + key);
+}
+if (!app.includes('AgwErrors.classifyHttp') || !app.includes('AgwErrors.classifyFetchError')) {
+  fail('app.js must use the shared WebUI error classifier');
 }
 
 if (failed) process.exit(1);

@@ -52,8 +52,8 @@ clients/android/
 
 当前状态：
 
-- `:core`：**120 个 JVM 单测，119 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
-  连接测试判定、token 加密降级）。
+- `:core`：**128 个 JVM 单测，127 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
+  连接测试判定、统一错误分类、token 加密降级）。
 - `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个 debug 单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
 - API 34 模拟器 + 真实 Go server 的端到端验收已收敛到
@@ -121,6 +121,11 @@ healthz 失败就不再测 status——避免把「地址写错了」显示成�
 判定逻辑在 core 的 `ConnectionTestResult.summary`（有单测覆盖全部分支）：
 `BAD_URL` / `HEALTH_FAILED` / `UNAUTHORIZED` / `STATUS_BAD_STATUS` / `STATUS_FAILED` / `OK`。
 401/403 单独归类为「认证失败」，因为这是最常见的配置错误。
+
+底层异常在 core 的 `GatewayErrorClassifier` 中归一成跨端 canonical kind
+（DNS、连接拒绝、超时、TLS、server、storage 等），UI 用 Android string resource 给中英文
+「发生了什么 + 下一步」；原始异常只进日志/诊断。对照表见仓库根目录
+[docs/ERROR_COPY.md](../../docs/ERROR_COPY.md)。
 
 测试在协程里跑，不阻塞 UI；单次连接/读取超时 6 秒、单次调用上限 12 秒（比心跳客户端的 15 秒读取超时短——用户点了按钮在等），healthz 与 status 两步顺序执行。
 主界面按钮使用**已保存的**地址和 token；「修改」对话框保存后，测的就是当前生效配置。

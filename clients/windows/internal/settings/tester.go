@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	gatewayapi "github.com/attention-gateway/client-windows/internal/api"
 	"github.com/attention-gateway/client-windows/internal/config"
 )
 
@@ -19,13 +20,15 @@ import (
 // 再带 token 请求 /api/v1/status 确认认证和 API 都正常。
 // 每步都记录状态码和耗时；网络/URL 错误单独放，方便界面区分展示。
 type ConnResult struct {
-	InputErr      error
-	HealthStatus  int
-	HealthLatency time.Duration
-	HealthErr     error
-	StatusStatus  int
-	StatusLatency time.Duration
-	StatusErr     error
+	InputErr         error
+	HealthStatus     int
+	HealthLatency    time.Duration
+	HealthErr        error
+	HealthServerCode string
+	StatusStatus     int
+	StatusLatency    time.Duration
+	StatusErr        error
+	StatusServerCode string
 }
 
 // OK 报告两步是否都成功。
@@ -73,19 +76,62 @@ func (r ConnResult) Message(lang Lang) string {
 	case ResultBadInput:
 		return T(lang, MsgTestBadInput)
 	case ResultUnreachable:
-		if r.HealthErr == nil && r.HealthStatus != 0 {
-			return T(lang, MsgTestHealth, r.HealthStatus)
+		if r.HealthErr != nil {
+			return userErrorText(lang, gatewayapi.ClassifyError(r.HealthErr))
+		}
+		if r.HealthStatus != 0 {
+			return userHTTPErrorText(lang, r.HealthStatus, r.HealthServerCode, func() string {
+				return T(lang, MsgTestHealth, r.HealthStatus)
+			})
 		}
 		return T(lang, MsgTestHealthErr)
 	case ResultAuthFailed:
 		return T(lang, MsgTestAuth, r.StatusStatus)
 	case ResultPartial:
 		if r.StatusErr != nil {
-			return T(lang, MsgTestStatusErr)
+			return userErrorText(lang, gatewayapi.ClassifyError(r.StatusErr))
 		}
-		return T(lang, MsgTestOKStatus, r.StatusStatus)
+		return userHTTPErrorText(lang, r.StatusStatus, r.StatusServerCode, func() string {
+			return T(lang, MsgTestOKStatus, r.StatusStatus)
+		})
 	default:
 		return T(lang, MsgTestOK, r.HealthLatency.Milliseconds(), r.StatusLatency.Milliseconds())
+	}
+}
+
+func userHTTPErrorText(lang Lang, status int, serverCode string, fallback func() string) string {
+	switch gatewayapi.ClassifyHTTP(status, serverCode) {
+	case gatewayapi.ErrStorage:
+		return T(lang, MsgErrStorage)
+	case gatewayapi.ErrServer:
+		return T(lang, MsgErrServer, status)
+	case gatewayapi.ErrTimeout:
+		return T(lang, MsgErrTimeout)
+	default:
+		return fallback()
+	}
+}
+
+func userErrorText(lang Lang, kind gatewayapi.ErrorKind) string {
+	switch kind {
+	case gatewayapi.ErrDNS:
+		return T(lang, MsgErrDNS)
+	case gatewayapi.ErrConnectionRefused:
+		return T(lang, MsgErrConnectionRefused)
+	case gatewayapi.ErrTimeout:
+		return T(lang, MsgErrTimeout)
+	case gatewayapi.ErrTLS:
+		return T(lang, MsgErrTLS)
+	case gatewayapi.ErrUnauthorized:
+		return T(lang, MsgTestAuth, 401)
+	case gatewayapi.ErrStorage:
+		return T(lang, MsgErrStorage)
+	case gatewayapi.ErrServer:
+		return T(lang, MsgErrServer, 500)
+	case gatewayapi.ErrContract:
+		return T(lang, MsgErrContract)
+	default:
+		return T(lang, MsgTestHealthErr)
 	}
 }
 
@@ -131,11 +177,14 @@ func (h *HTTPTester) Test(ctx context.Context, serverURL, token string) ConnResu
 	}
 
 	res := ConnResult{}
-	res.HealthStatus, res.HealthLatency, res.HealthErr = probe(ctx, client, base+"/healthz", "")
+	var body string
+	res.HealthStatus, res.HealthLatency, res.HealthErr, body = probe(ctx, client, base+"/healthz", "")
+	res.HealthServerCode = gatewayapi.ServerErrorCode(body)
 	if res.HealthErr != nil || res.HealthStatus != http.StatusOK {
 		return res
 	}
-	res.StatusStatus, res.StatusLatency, res.StatusErr = probe(ctx, client, base+"/api/v1/status", token)
+	res.StatusStatus, res.StatusLatency, res.StatusErr, body = probe(ctx, client, base+"/api/v1/status", token)
+	res.StatusServerCode = gatewayapi.ServerErrorCode(body)
 	return res
 }
 
@@ -158,13 +207,12 @@ func normalizeServerURL(raw string) (string, error) {
 	return s, nil
 }
 
-// probe 发一个 GET，返回状态码和耗时。
-//
-// 响应体只读前 64 KiB 然后丢弃，保证连接可复用，也避免异常响应占内存。
-func probe(ctx context.Context, client *http.Client, target, token string) (int, time.Duration, error) {
+// probe 发一个 GET，返回状态码、耗时、网络错误和截断后的响应体。
+// 响应体只读前 64 KiB；UI 只提取 server 错误信封的机器码，技术细节留在日志。
+func probe(ctx context.Context, client *http.Client, target, token string) (int, time.Duration, error, string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, err, ""
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "attention-gateway-windows-settings/"+config.VersionString)
@@ -177,11 +225,12 @@ func probe(ctx context.Context, client *http.Client, target, token string) (int,
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, time.Since(start), err
+		return 0, time.Since(start), err, ""
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		_ = resp.Body.Close()
-	}()
-	return resp.StatusCode, time.Since(start), nil
+	defer func() { _ = resp.Body.Close() }()
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if readErr != nil {
+		return resp.StatusCode, time.Since(start), readErr, ""
+	}
+	return resp.StatusCode, time.Since(start), nil, string(data)
 }

@@ -112,22 +112,29 @@ const (
 	MsgLockedByBoth MsgKey = "locked.both"
 
 	// 操作与结果。
-	MsgTest          MsgKey = "action.test"
-	MsgTestShort     MsgKey = "action.testShort"
-	MsgTesting       MsgKey = "action.testing"
-	MsgSave          MsgKey = "action.save"
-	MsgLanguage      MsgKey = "action.language"
-	MsgTestOK        MsgKey = "toast.testOK"
-	MsgTestOKStatus  MsgKey = "toast.testOKStatus"
-	MsgTestHealth    MsgKey = "toast.testHealth"
-	MsgTestHealthErr MsgKey = "toast.testHealthErr"
-	MsgTestAuth      MsgKey = "toast.testAuth"
-	MsgTestStatusErr MsgKey = "toast.testStatusErr"
-	MsgTestBadInput  MsgKey = "toast.testBadInput"
-	MsgSaveOK        MsgKey = "toast.saveOK"
-	MsgSaveFailed    MsgKey = "toast.saveFailed"
-	MsgResetDone     MsgKey = "toast.resetDone"
-	MsgReadFormErr   MsgKey = "toast.readForm"
+	MsgTest                 MsgKey = "action.test"
+	MsgTestShort            MsgKey = "action.testShort"
+	MsgTesting              MsgKey = "action.testing"
+	MsgSave                 MsgKey = "action.save"
+	MsgLanguage             MsgKey = "action.language"
+	MsgTestOK               MsgKey = "toast.testOK"
+	MsgTestOKStatus         MsgKey = "toast.testOKStatus"
+	MsgTestHealth           MsgKey = "toast.testHealth"
+	MsgTestHealthErr        MsgKey = "toast.testHealthErr"
+	MsgTestAuth             MsgKey = "toast.testAuth"
+	MsgTestStatusErr        MsgKey = "toast.testStatusErr"
+	MsgTestBadInput         MsgKey = "toast.testBadInput"
+	MsgErrDNS               MsgKey = "error.dns"
+	MsgErrConnectionRefused MsgKey = "error.connectionRefused"
+	MsgErrTimeout           MsgKey = "error.timeout"
+	MsgErrTLS               MsgKey = "error.tls"
+	MsgErrServer            MsgKey = "error.server"
+	MsgErrStorage           MsgKey = "error.storage"
+	MsgErrContract          MsgKey = "error.contract"
+	MsgSaveOK               MsgKey = "toast.saveOK"
+	MsgSaveFailed           MsgKey = "toast.saveFailed"
+	MsgResetDone            MsgKey = "toast.resetDone"
+	MsgReadFormErr          MsgKey = "toast.readForm"
 
 	// 校验错误：说清下一步。
 	MsgErrServerRequired   MsgKey = "err.serverRequired"
@@ -208,22 +215,29 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgLockedByFlag: "由启动参数 %s 设置",
 		MsgLockedByBoth: "由环境变量 %s 和启动参数 %s 设置",
 
-		MsgTest:          "测试连接",
-		MsgTestShort:     "测试",
-		MsgTesting:       "测试中…",
-		MsgSave:          "保存",
-		MsgLanguage:      "界面语言",
-		MsgTestOK:        "连接成功 · 网关 %d ms · 状态 %d ms",
-		MsgTestOKStatus:  "连接成功，但状态接口返回 %d",
-		MsgTestHealth:    "连不上网关（HTTP %d），请检查地址",
-		MsgTestHealthErr: "连不上网关，请检查地址和网络",
-		MsgTestAuth:      "网关连上了，但凭证不被接受（HTTP %d）",
-		MsgTestStatusErr: "网关连上了，但状态接口没有响应",
-		MsgTestBadInput:  "网关地址无效，应形如 http://192.168.1.10:8787",
-		MsgSaveOK:        "已保存并生效，无需重启",
-		MsgSaveFailed:    "保存失败：%s",
-		MsgResetDone:     "已填入默认值，点保存后生效",
-		MsgReadFormErr:   "读取输入失败：%s",
+		MsgTest:                 "测试连接",
+		MsgTestShort:            "测试",
+		MsgTesting:              "测试中…",
+		MsgSave:                 "保存",
+		MsgLanguage:             "界面语言",
+		MsgTestOK:               "连接成功 · 网关 %d ms · 状态 %d ms",
+		MsgTestOKStatus:         "连接成功，但状态接口返回 %d",
+		MsgTestHealth:           "连不上网关（HTTP %d），请检查地址",
+		MsgTestHealthErr:        "连不上网关，请检查地址和网络",
+		MsgTestAuth:             "网关连上了，但凭证不被接受（HTTP %d）",
+		MsgTestStatusErr:        "网关连上了，但状态接口没有响应",
+		MsgTestBadInput:         "网关地址无效，应形如 http://192.168.1.10:8787",
+		MsgErrDNS:               "无法解析网关主机名，请检查 IP/主机名、DNS 或 VPN",
+		MsgErrConnectionRefused: "网关主机拒绝连接，请确认 server 已启动，并检查端口和防火墙",
+		MsgErrTimeout:           "网关没有及时响应，请检查网络、防火墙或 server 负载",
+		MsgErrTLS:               "安全连接失败；可信局域网可使用 http://，或修复网关证书",
+		MsgErrServer:            "网关返回服务器错误（HTTP %d），请查看 server 日志",
+		MsgErrStorage:           "网关数据库不可用，请检查磁盘空间和文件权限，然后重启网关",
+		MsgErrContract:          "响应不像注意力网关，请检查是否填错服务或中间代理",
+		MsgSaveOK:               "已保存并生效，无需重启",
+		MsgSaveFailed:           "保存失败：%s",
+		MsgResetDone:            "已填入默认值，点保存后生效",
+		MsgReadFormErr:          "读取输入失败：%s",
 
 		MsgErrServerRequired:   "请填写网关地址",
 		MsgErrServerURL:        "网关地址无效，应形如 http://192.168.1.10:8787",
@@ -297,22 +311,29 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgLockedByFlag: "Set by the %s command-line flag",
 		MsgLockedByBoth: "Set by the %s environment variable and the %s flag",
 
-		MsgTest:          "Test connection",
-		MsgTestShort:     "Test",
-		MsgTesting:       "Testing…",
-		MsgSave:          "Save",
-		MsgLanguage:      "Language",
-		MsgTestOK:        "Connected · gateway %d ms · status %d ms",
-		MsgTestOKStatus:  "Connected, but the status endpoint returned %d",
-		MsgTestHealth:    "Cannot reach the gateway (HTTP %d). Check the URL.",
-		MsgTestHealthErr: "Cannot reach the gateway. Check the URL and your network.",
-		MsgTestAuth:      "Reached the gateway, but it rejected the token (HTTP %d)",
-		MsgTestStatusErr: "Reached the gateway, but the status endpoint did not answer",
-		MsgTestBadInput:  "Invalid gateway URL. It should look like http://192.168.1.10:8787",
-		MsgSaveOK:        "Saved and applied, no restart needed",
-		MsgSaveFailed:    "Could not save: %s",
-		MsgResetDone:     "Defaults filled in; click Save to apply",
-		MsgReadFormErr:   "Could not read the form: %s",
+		MsgTest:                 "Test connection",
+		MsgTestShort:            "Test",
+		MsgTesting:              "Testing…",
+		MsgSave:                 "Save",
+		MsgLanguage:             "Language",
+		MsgTestOK:               "Connected · gateway %d ms · status %d ms",
+		MsgTestOKStatus:         "Connected, but the status endpoint returned %d",
+		MsgTestHealth:           "Cannot reach the gateway (HTTP %d). Check the URL.",
+		MsgTestHealthErr:        "Cannot reach the gateway. Check the URL and your network.",
+		MsgTestAuth:             "Reached the gateway, but it rejected the token (HTTP %d)",
+		MsgTestStatusErr:        "Reached the gateway, but the status endpoint did not answer",
+		MsgTestBadInput:         "Invalid gateway URL. It should look like http://192.168.1.10:8787",
+		MsgErrDNS:               "Cannot resolve the gateway host name; check the IP/host name, DNS, or VPN",
+		MsgErrConnectionRefused: "The gateway host refused the connection; check that the server is running and the port/firewall is open",
+		MsgErrTimeout:           "The gateway did not answer in time; check the network, firewall, or server load",
+		MsgErrTLS:               "The secure connection failed; on a trusted LAN use http://, or fix the gateway certificate",
+		MsgErrServer:            "The gateway returned a server error (HTTP %d); check the server logs",
+		MsgErrStorage:           "The gateway database is unavailable; check disk space and file permissions, then restart the gateway",
+		MsgErrContract:          "The response does not look like Attention Gateway; check for a wrong service or proxy",
+		MsgSaveOK:               "Saved and applied, no restart needed",
+		MsgSaveFailed:           "Could not save: %s",
+		MsgResetDone:            "Defaults filled in; click Save to apply",
+		MsgReadFormErr:          "Could not read the form: %s",
 
 		MsgErrServerRequired:   "Enter the gateway URL",
 		MsgErrServerURL:        "Invalid gateway URL. It should look like http://192.168.1.10:8787",

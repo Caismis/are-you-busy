@@ -75,7 +75,7 @@ func TestHTTPTesterHealthFailureSkipsStatus(t *testing.T) {
 	if res.ToastType() != "error" {
 		t.Errorf("toast type = %q, want error", res.ToastType())
 	}
-	if msg := res.Message(LangEN); !strings.Contains(msg, "Cannot reach the gateway (HTTP 500)") {
+	if msg := res.Message(LangEN); !strings.Contains(msg, "server error (HTTP 500)") {
 		t.Errorf("message = %q", msg)
 	}
 }
@@ -99,6 +99,30 @@ func TestHTTPTesterAuthFailure(t *testing.T) {
 	}
 }
 
+func TestHTTPTesterStorageErrorUsesActionableCopy(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"storage_unavailable","message":"sqlite detailed error must stay server-side"}}`))
+	}))
+	defer server.Close()
+
+	res := NewHTTPTester(2*time.Second).Test(context.Background(), server.URL, "tok")
+	if res.StatusServerCode != "storage_unavailable" {
+		t.Fatalf("StatusServerCode = %q", res.StatusServerCode)
+	}
+	msg := res.Message(LangZH)
+	if !strings.Contains(msg, "数据库不可用") || !strings.Contains(msg, "磁盘空间") {
+		t.Fatalf("storage message = %q", msg)
+	}
+	if strings.Contains(msg, "sqlite detailed") {
+		t.Fatalf("raw sqlite detail leaked into user copy: %q", msg)
+	}
+}
+
 func TestHTTPTesterNetworkAndInputErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := server.URL
@@ -108,7 +132,7 @@ func TestHTTPTesterNetworkAndInputErrors(t *testing.T) {
 	if res.Kind() != ResultUnreachable {
 		t.Fatalf("kind = %v, want unreachable", res.Kind())
 	}
-	if msg := res.Message(LangZH); !strings.Contains(msg, "连不上网关") {
+	if msg := res.Message(LangZH); !strings.Contains(msg, "拒绝连接") {
 		t.Errorf("message = %q", msg)
 	}
 

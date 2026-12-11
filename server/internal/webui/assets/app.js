@@ -41,11 +41,18 @@ async function api(path, opts) {
   const o = opts || {};
   const headers = Object.assign({ Authorization: 'Bearer ' + token }, o.headers || {});
   if (o.body) headers['Content-Type'] = 'application/json';
-  const res = await fetch(path, {
-    method: o.method || 'GET',
-    headers,
-    body: o.body ? JSON.stringify(o.body) : undefined,
-  });
+  let res;
+  let text;
+  try {
+    res = await fetch(path, {
+      method: o.method || 'GET',
+      headers,
+      body: o.body ? JSON.stringify(o.body) : undefined,
+    });
+    text = await res.text();
+  } catch (fetchErr) {
+    throw new Error(AgwErrors.message(t, AgwErrors.classifyFetchError(fetchErr)));
+  }
   if (res.status === 401 || res.status === 403) {
     token = '';
     localStorage.removeItem(TOKEN_KEY);
@@ -53,12 +60,13 @@ async function api(path, opts) {
     // 统一交给调用方的 catch 显示一次更具体的 tokenInvalid。
     throw new Error(t('tokenInvalid'));
   }
-  const text = await res.text();
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch (_) { data = { raw: text }; }
   }
   if (!res.ok) {
+    const kind = AgwErrors.classifyHttp(res.status, data);
+    if (kind) throw new Error(AgwErrors.message(t, kind, { status: res.status }));
     throw new Error(apiErrorMessage(data, res.status));
   }
   return data;
@@ -125,19 +133,39 @@ function stateLabel(state) {
 
 const DEVICE_STALE_AFTER_MS = 10 * 60 * 1000;
 
-// presence 引擎把 10 分钟以上的设备信号视为彻底失效（presence.Config.StaleWindow）。
-// WebUI 用同一边界告诉用户这台设备是否仍参与当前判断；这只是展示层投影，不改 server 语义。
-function deviceIsCurrent(d) {
-  if (!d || !d.lastObservedAt) return false;
+// server 在 /api/v1/status 的 deviceContributions 里返回 presence 引擎真实使用的新鲜度权重。
+// 只有旧 server 没有这个可选字段时才退回 10 分钟边界；embedded WebUI 正常永远走真实权重。
+function contributionByDevice(contributions) {
+  const out = {};
+  if (!Array.isArray(contributions)) return out;
+  for (const c of contributions) {
+    if (c && c.deviceId) out[c.deviceId] = c;
+  }
+  return out;
+}
+
+function deviceIsCurrent(d, contributions, hasServerContributions) {
+  if (!d) return false;
+  if (hasServerContributions) {
+    const c = contributions[d.deviceId];
+    return !!(c && Number(c.weight) > 0);
+  }
+  // 兼容旧 server 的 fallback：presence.Config.StaleWindow 默认 10 分钟。
+  if (!d.lastObservedAt) return false;
   const at = Date.parse(d.lastObservedAt);
   if (!isFinite(at)) return false;
   return Date.now() - at < DEVICE_STALE_AFTER_MS;
 }
 
-function deviceCountText(list, fallback) {
+function deviceCountText(list, fallback, contributions, hasServerContributions) {
   if (!list) return String(fallback || 0);
-  const active = list.filter(deviceIsCurrent).length;
+  const active = list.filter((d) => deviceIsCurrent(d, contributions, hasServerContributions)).length;
   return active + '/' + list.length;
+}
+
+function contributionLabel(c) {
+  if (!c || !c.contributionReason) return t('devContributionUnknown');
+  return t('contrib_' + c.contributionReason);
 }
 
 // ---------- render ----------
@@ -150,7 +178,9 @@ function renderStatus(st, devices) {
   $('stateNote').textContent = t('note_' + state);
 
   const src = t(st.source === 'explicit' ? 'sourceExplicit' : 'sourceInferred');
-  const deviceCount = deviceCountText(devices, st.deviceCount || 0);
+  const hasServerContributions = Array.isArray(st.deviceContributions);
+  const contributions = contributionByDevice(st.deviceContributions);
+  const deviceCount = deviceCountText(devices, st.deviceCount || 0, contributions, hasServerContributions);
   // 最近上报取设备里最新的那个时间
   let lastReport = null;
   if (devices && devices.length) {
@@ -235,27 +265,42 @@ function renderFocus(resp) {
   return true;
 }
 
-function renderDevices(list) {
-  $('devices').textContent = list ? deviceCountText(list, 0) : t('dash');
+function renderDevices(list, st) {
+  const hasServerContributions = !!(st && Array.isArray(st.deviceContributions));
+  const contributions = contributionByDevice(st && st.deviceContributions);
+  $('devices').textContent = list ? deviceCountText(list, 0, contributions, hasServerContributions) : t('dash');
   if (!list || !list.length) {
     $('deviceList').innerHTML = '<div class="empty">' + esc(t('noDevices')) + '</div>';
     return;
   }
   $('deviceList').innerHTML = list.map((d) => {
     const sig = d.signal || {};
-    const current = deviceIsCurrent(d);
+    const current = deviceIsCurrent(d, contributions, hasServerContributions);
+    const c = contributions[d.deviceId];
     const bits = [];
     if (sig.foregroundApp) bits.push(t('devForeground', { v: sig.foregroundApp }));
     if (sig.foregroundCategory) bits.push(sig.foregroundCategory);
     if (sig.screenLocked != null) bits.push(t(sig.screenLocked ? 'devLocked' : 'devUnlocked'));
     if (sig.fullscreen) bits.push(t('devFullscreen'));
     if (sig.micInUse || sig.cameraInUse) bits.push(t('devMedia'));
+
+    let contributionText = t('devContributionFallback');
+    if (hasServerContributions) {
+      contributionText = c
+        ? t('devContribution', {
+            weight: pct(c.weight),
+            state: c.inferredState ? stateLabel(c.inferredState) : t('dash'),
+            reason: contributionLabel(c),
+          })
+        : t('devContributionUnknown');
+    }
     return (
       '<div class="item">' +
       '<div class="item__top"><span>' + esc(d.deviceId) + '</span>' +
       '<span class="badge ' + (current ? 'dev-current' : 'dev-stale') + '">' +
       esc((d.platform || 'unknown') + ' · ' + t(current ? 'devCurrent' : 'devStale')) + '</span></div>' +
       '<div class="item__sub">' + esc(bits.join(' · ') || t('devNoDetail')) + '</div>' +
+      '<div class="item__sub">' + esc(contributionText) + '</div>' +
       '<div class="item__sub">' + esc(t('devLastReport', { ago: fmtAgo(d.lastObservedAt) })) + '</div>' +
       '</div>'
     );
@@ -341,7 +386,7 @@ async function loadAll() {
     const hasFocus = renderFocus(focus);
     $('focusEmpty').hidden = hasExplicit || hasFocus;
     renderNotes(notes && notes.notifications ? notes.notifications : notes);
-    renderDevices(devList);
+    renderDevices(devList, st);
     renderAgents(agents && agents.agents ? agents.agents : agents);
 
     const next = pull && pull.nextPollAfterSeconds
@@ -421,6 +466,15 @@ async function cancelNote(id) {
   );
 }
 
+async function responseErrorData(res) {
+  try {
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
 // 测试连接：先 /healthz（免认证），通过后再带 token 打 /api/v1/status。
 // healthz 失败就不再测 status —— 避免把「地址写错了」显示成「token 错了」。
 async function testConnection() {
@@ -434,9 +488,12 @@ async function testConnection() {
     try {
       res = await fetch('/healthz', { method: 'GET' });
     } catch (netErr) {
-      throw new Error(t('testUnreachable'));
+      throw new Error(AgwErrors.message(t, AgwErrors.classifyFetchError(netErr)));
     }
-    if (!res.ok) throw new Error(t('testFailed', { reason: 'healthz ' + res.status }));
+    if (!res.ok) {
+      const kind = AgwErrors.classifyHttp(res.status, await responseErrorData(res));
+      throw new Error(kind ? AgwErrors.message(t, kind, { status: res.status }) : t('testFailed', { reason: 'healthz ' + res.status }));
+    }
 
     if (!ensureToken()) throw new Error(t('toastNeedToken'));
     const start2 = performance.now();
@@ -444,10 +501,13 @@ async function testConnection() {
     try {
       st = await fetch('/api/v1/status', { headers: { Authorization: 'Bearer ' + token } });
     } catch (netErr) {
-      throw new Error(t('testUnreachable'));
+      throw new Error(AgwErrors.message(t, AgwErrors.classifyFetchError(netErr)));
     }
     if (st.status === 401 || st.status === 403) throw new Error(t('testAuthFailed'));
-    if (!st.ok) throw new Error(t('testFailed', { reason: 'status ' + st.status }));
+    if (!st.ok) {
+      const kind = AgwErrors.classifyHttp(st.status, await responseErrorData(st));
+      throw new Error(kind ? AgwErrors.message(t, kind, { status: st.status }) : t('testFailed', { reason: 'status ' + st.status }));
+    }
 
     const ms = Math.round(performance.now() - start2);
     toast(t('testOk', { ms: ms }), 'ok');

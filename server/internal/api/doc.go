@@ -6,7 +6,7 @@
 // # 对外契约端点（ARCHITECTURE.md）
 //
 //	POST /api/v1/signals                    上报原始信号（单个对象或数组，支持批量）
-//	GET  /api/v1/status                     查询当前融合状态（只读；不写历史快照）
+//	GET  /api/v1/status                     查询当前融合状态（只读；不写历史快照；可选 deviceContributions 解释逐设备贡献）
 //	GET  /api/v1/notifications/pending      拉取待投递通知（?deviceId=&limit=）
 //	POST /api/v1/notifications/{id}/ack     上报投递结果（state=delivered/read/dismissed/failed，必填）
 //
@@ -40,6 +40,9 @@
 // # 错误格式
 //
 //	{"error": {"code": "invalid_argument", "message": "..."}}
+//
+// SQLite/存储层故障使用 HTTP 503 + code=storage_unavailable；客户端据此显示本地化运维指引，
+// 原始 SQLite 错误只写 server 日志。
 //
 // # 导出的类型与函数
 //

@@ -396,7 +396,7 @@ func TestTestConnectionFailureKinds(t *testing.T) {
 		res  ConnResult
 		want string
 	}{
-		{"unreachable", ConnResult{HealthStatus: 502}, T(LangZH, MsgTestHealth, 502)},
+		{"unreachable", ConnResult{HealthStatus: 502}, T(LangZH, MsgErrServer, 502)},
 		{"auth", ConnResult{HealthStatus: 200, StatusStatus: 401}, T(LangZH, MsgTestAuth, 401)},
 		{"bad input", ConnResult{InputErr: errorString("bad url")}, T(LangZH, MsgTestBadInput)},
 	}

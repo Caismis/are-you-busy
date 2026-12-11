@@ -192,6 +192,123 @@ func TestStaleSignalsGiveLowConfidence(t *testing.T) {
 	}
 }
 
+func TestExplainDeviceContributions(t *testing.T) {
+	now := at(12, 0)
+	eng := NewEngine(testConfig())
+	got := eng.Explain(Input{
+		Now: now,
+		Observations: []Observation{
+			obs("win-1", "windows", now.Add(-5*time.Second), workSignal()),
+			obs("android-1", "android", now.Add(-5*time.Minute), SignalData{
+				ScreenLocked:       boolPtr(false),
+				Fullscreen:         boolPtr(false),
+				IdleSeconds:        intPtr(8),
+				InputActive:        boolPtr(true),
+				ForegroundApp:      "YouTube",
+				ForegroundCategory: "entertainment",
+			}),
+		},
+	})
+
+	if got.Status.State != StateWorking {
+		t.Fatalf("state = %q, want working", got.Status.State)
+	}
+	if len(got.DeviceContributions) != 2 {
+		t.Fatalf("contributions = %+v, want two devices", got.DeviceContributions)
+	}
+	byDevice := map[string]DeviceContribution{}
+	weightSum := 0.0
+	decisive := 0
+	for _, c := range got.DeviceContributions {
+		byDevice[c.DeviceID] = c
+		weightSum += c.Weight
+		if c.Weight <= 0 || c.Weight > 1 {
+			t.Errorf("%s weight = %v, want in (0,1]", c.DeviceID, c.Weight)
+		}
+		switch c.ContributionReason {
+		case ContributionPrimaryState, ContributionMeetingOverride, ContributionFocusOverride, ContributionSleepingFallback:
+			decisive++
+		}
+	}
+	if decisive != 1 {
+		t.Errorf("decisive contributions = %d, want exactly one: %+v", decisive, got.DeviceContributions)
+	}
+	win := byDevice["win-1"]
+	if win.ContributionReason != ContributionPrimaryState || win.InferredState != StateWorking || win.Weight != 1 {
+		t.Errorf("win contribution = %+v, want primary working weight 1", win)
+	}
+	android := byDevice["android-1"]
+	if android.ContributionReason != ContributionSupportingSignal || android.InferredState != StateIdle {
+		t.Errorf("android contribution = %+v, want supporting idle", android)
+	}
+	if android.Weight >= win.Weight {
+		t.Errorf("aged android weight %v should be below fresh primary weight %v", android.Weight, win.Weight)
+	}
+	if weightSum <= win.Weight {
+		t.Errorf("weight sum %v should include supporting device in addition to primary %v", weightSum, win.Weight)
+	}
+}
+
+func TestExplainKeepsSignalContributionsWhenExplicitStateOverrides(t *testing.T) {
+	now := at(12, 0)
+	eng := NewEngine(testConfig())
+	got := eng.Explain(Input{
+		Now:          now,
+		Observations: []Observation{obs("win-1", "windows", now.Add(-5*time.Second), workSignal())},
+		Explicit: &ExplicitState{
+			State:            StateMeeting,
+			Interruptibility: 0.02,
+			By:               "user",
+			SetAt:            now,
+		},
+	})
+
+	if got.Status.State != StateMeeting || got.Status.Source != SourceExplicit {
+		t.Fatalf("status = %+v, want explicit meeting", got.Status)
+	}
+	if len(got.DeviceContributions) != 1 {
+		t.Fatalf("contributions = %+v, want original signal explanation", got.DeviceContributions)
+	}
+	c := got.DeviceContributions[0]
+	if c.ContributionReason != ContributionPrimaryState || c.InferredState != StateWorking || c.Weight != 1 {
+		t.Errorf("contribution = %+v, want primary working signal despite explicit override", c)
+	}
+}
+
+func TestExplainWithoutUsableSignalDoesNotFail(t *testing.T) {
+	now := at(12, 0)
+	eng := NewEngine(testConfig())
+
+	empty := eng.Explain(Input{Now: now})
+	if empty.Status.State != StateIdle || empty.Status.Confidence > 0.1 {
+		t.Errorf("empty status = %+v, want low-confidence idle", empty.Status)
+	}
+	if len(empty.DeviceContributions) != 0 {
+		t.Errorf("empty contributions = %+v, want none", empty.DeviceContributions)
+	}
+
+	stale := eng.Explain(Input{Now: now, Observations: []Observation{
+		obs("old-1", "windows", now.Add(-30*time.Minute), workSignal()),
+		{DeviceID: "broken-1", Platform: "android", ObservedAt: now, ParseErr: "invalid JSON"},
+	}})
+	if len(stale.DeviceContributions) != 2 {
+		t.Fatalf("stale/invalid contributions = %+v, want two explanations", stale.DeviceContributions)
+	}
+	reasons := map[string]ContributionReason{}
+	for _, c := range stale.DeviceContributions {
+		reasons[c.DeviceID] = c.ContributionReason
+		if c.Weight != 0 {
+			t.Errorf("%s weight = %v, want zero for excluded signal", c.DeviceID, c.Weight)
+		}
+		if c.InferredState != "" {
+			t.Errorf("%s inferredState = %q, want omitted/empty", c.DeviceID, c.InferredState)
+		}
+	}
+	if reasons["old-1"] != ContributionStaleSignal || reasons["broken-1"] != ContributionInvalidSignal {
+		t.Errorf("excluded reasons = %+v", reasons)
+	}
+}
+
 func TestFreshnessDecayLowersConfidence(t *testing.T) {
 	now := at(12, 0)
 	eng := NewEngine(testConfig())

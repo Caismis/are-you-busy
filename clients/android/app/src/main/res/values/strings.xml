@@ -143,13 +143,19 @@
     <string name="conn_bad_url_scheme">Only http:// and https:// work — the address should look like http://192.168.1.10:8787</string>
     <string name="conn_bad_url_host">The address has no host name — it should look like http://192.168.1.10:8787</string>
     <string name="conn_bad_url_port">The port must be a number between 1 and 65535</string>
-    <string name="conn_health_network">Can\'t reach the gateway: %1$s. Check the address and that the phone is on the same network.</string>
+    <string name="conn_health_network">Can\'t reach the gateway. Check the address, server process, and that the phone is on the same network.</string>
+    <string name="conn_error_dns">Can\'t resolve the gateway host name. Check the IP/host name, DNS, or VPN.</string>
+    <string name="conn_error_refused">The gateway host refused the connection. Check that the server is running and the port/firewall is open.</string>
+    <string name="conn_error_tls">The secure connection failed. On a trusted LAN use http://, or fix the gateway certificate.</string>
+    <string name="conn_error_timeout">The gateway did not answer in time. Check the network, firewall, or server load.</string>
+    <string name="conn_error_server">The gateway returned HTTP %1$d. Check the server logs; the service may be restarting or unhealthy.</string>
+    <string name="conn_error_storage">The gateway database is unavailable. Check disk space and file permissions, then restart the gateway.</string>
     <string name="conn_health_timeout">The gateway didn\'t answer in %1$d ms. Check the address and the network.</string>
     <string name="conn_health_status">The gateway answered with HTTP %1$s instead of 200. It may be a different service.</string>
     <string name="conn_health_malformed">The reply wasn\'t from the gateway — the address may point to another service.</string>
     <string name="conn_unauthorized">Authentication failed (HTTP %1$d). Check the access token.</string>
     <string name="conn_status_status">Status endpoint returned HTTP %1$d.</string>
-    <string name="conn_status_network">Reached the gateway but the status request failed: %1$s</string>
+    <string name="conn_status_network">Reached the gateway but the status request failed. Check the server logs and network stability.</string>
     <string name="conn_status_timeout">The gateway is up but the status request timed out after %1$d ms.</string>
     <string name="conn_status_not_run">The gateway is up, but authentication wasn\'t checked.</string>
 

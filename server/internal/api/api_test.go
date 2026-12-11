@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -209,6 +210,30 @@ func TestHealthAndAuth(t *testing.T) {
 	}
 }
 
+func TestSQLiteErrorUsesStorageUnavailableEnvelope(t *testing.T) {
+	h := newAPIHarness(t)
+	_, dbErr := h.st.DB().ExecContext(context.Background(), `SELECT * FROM definitely_missing_table`)
+	if dbErr == nil {
+		t.Fatal("fixture did not produce a SQLite error")
+	}
+
+	rec := httptest.NewRecorder()
+	h.srv.fail(rec, fmt.Errorf("status query: %w", dbErr))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := obj(body, "error")["code"]; got != "storage_unavailable" {
+		t.Fatalf("error.code = %v, want storage_unavailable; body=%v", got, body)
+	}
+	if obj(body, "error")["message"] == dbErr.Error() {
+		t.Fatalf("raw sqlite error leaked to API response: %v", body)
+	}
+}
+
 func (h *apiHarness) rawCodeBody(method, path, token string) (int, map[string]any) {
 	h.t.Helper()
 	status, raw := h.rawCall(method, path, nil, token)
@@ -254,6 +279,21 @@ func TestSignalsAndStatus(t *testing.T) {
 	}
 	if got := num(body, "pendingNotifications"); got != 0 {
 		t.Errorf("pendingNotifications = %v", got)
+	}
+	contributions := list(t, body, "deviceContributions")
+	if len(contributions) != 1 {
+		t.Fatalf("deviceContributions = %v, want one device", contributions)
+	}
+	contrib, _ := contributions[0].(map[string]any)
+	if str(contrib, "deviceId") != "win-1" || str(contrib, "inferredState") != "deep_focus" ||
+		str(contrib, "contributionReason") != "focus_override" {
+		t.Errorf("device contribution identity/role = %v", contrib)
+	}
+	if num(contrib, "weight") != 1 {
+		t.Errorf("fresh device weight = %v, want 1", num(contrib, "weight"))
+	}
+	if str(contrib, "observedAt") == "" {
+		t.Errorf("device contribution missing observedAt: %v", contrib)
 	}
 
 	// 批量数组。
@@ -448,6 +488,12 @@ func TestWebUIInitialLoadIsReadOnly(t *testing.T) {
 		code, body = h.call(http.MethodGet, path, nil)
 		if code != http.StatusOK {
 			t.Fatalf("GET %s = %d %v", path, code, body)
+		}
+		if path == "/api/v1/status" {
+			contributions, ok := body["deviceContributions"].([]any)
+			if !ok || len(contributions) != 0 {
+				t.Fatalf("status without signals deviceContributions = %#v, want explicit empty array", body["deviceContributions"])
+			}
 		}
 	}
 	if after := h.countStatusSnapshots(); after != beforeSnapshots {

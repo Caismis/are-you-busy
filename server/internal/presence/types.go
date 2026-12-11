@@ -117,6 +117,47 @@ type UserStatus struct {
 	ComputedAt       time.Time  `json:"computedAt"`
 }
 
+// ContributionReason 是设备信号在**信号推断层**中的机器可读角色。
+// 主动状态或专注计时器覆盖最终状态时，这些字段仍描述实时信号原本如何参与推断；
+// 调用方应结合 UserStatus.Source 判断最终结论是否被显式覆盖。
+type ContributionReason string
+
+const (
+	// ContributionPrimaryState：该设备被选为最活跃的在场设备，最终推断状态来自它。
+	ContributionPrimaryState ContributionReason = "primary_state"
+	// ContributionMeetingOverride：该设备的高权重音视频占用信号触发跨设备会议覆盖。
+	ContributionMeetingOverride ContributionReason = "meeting_override"
+	// ContributionFocusOverride：该设备的高权重全屏专注信号触发保守专注覆盖。
+	ContributionFocusOverride ContributionReason = "focus_override"
+	// ContributionSleepingFallback：没有任何在场设备时，该设备的睡眠信号成为兜底结论。
+	ContributionSleepingFallback ContributionReason = "sleeping_fallback"
+	// ContributionAbsenceEvidence：该设备没有直接决定状态，但作为「用户不在场」的证据参与 away 判断。
+	ContributionAbsenceEvidence ContributionReason = "absence_evidence"
+	// ContributionSupportingSignal：该设备参与了置信度/一致性计算，但没有决定最终状态。
+	ContributionSupportingSignal ContributionReason = "supporting_signal"
+	// ContributionStaleSignal：信号超过 StaleWindow，未参与本次推断。
+	ContributionStaleSignal ContributionReason = "stale_signal"
+	// ContributionInvalidSignal：信号解析失败，未参与本次推断。
+	ContributionInvalidSignal ContributionReason = "invalid_signal"
+)
+
+// DeviceContribution 解释一台设备在信号推断中的真实作用。
+// Weight 是 presence 引擎实际使用的新鲜度权重（0~1）；过期或解析失败的信号为 0。
+// 它不是归一化百分比：presence 不是多台设备投票平均，而是按覆盖规则选择主证据。
+type DeviceContribution struct {
+	DeviceID           string             `json:"deviceId"`
+	ObservedAt         time.Time          `json:"observedAt"`
+	Weight             float64            `json:"weight"`
+	InferredState      State              `json:"inferredState,omitempty"`
+	ContributionReason ContributionReason `json:"contributionReason"`
+}
+
+// FusionExplanation 是一次融合结果及其逐设备解释。
+type FusionExplanation struct {
+	Status              UserStatus
+	DeviceContributions []DeviceContribution
+}
+
 // Busy 是给 Agent 的便捷判断：可打扰程度低于 0.35 视为忙。
 func (u UserStatus) Busy() bool { return u.Interruptibility < 0.35 }
 

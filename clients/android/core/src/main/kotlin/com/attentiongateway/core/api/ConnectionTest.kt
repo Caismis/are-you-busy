@@ -106,14 +106,14 @@ data class ProbeResult(
 
 /** 探测失败的类型。分开是为了让 UI 给出可操作的提示，而不是一句「连接失败」。 */
 sealed class ProbeError {
-    /** DNS / 拒绝连接 / 断网等 IO 层失败 */
-    data class Network(val message: String) : ProbeError()
+    /** DNS / 拒绝连接 / 断网等 IO 层失败；kind 是跨端统一语义，message 只进诊断 */
+    data class Network(val message: String, val kind: GatewayErrorKind = GatewayErrorKind.NETWORK) : ProbeError()
 
     /** 超时。单独一类：用户看到「超时」就知道要查网络，而不是查 token */
     data class Timeout(val millis: Long) : ProbeError()
 
-    /** 拿到了响应但状态码非 2xx */
-    data class HttpStatus(val code: Int) : ProbeError()
+    /** 拿到了响应但状态码非 2xx；serverCode 是 server 错误信封里的机器码（如果有） */
+    data class HttpStatus(val code: Int, val serverCode: String? = null) : ProbeError()
 
     /** 401/403：token 错或没填。这是最常见的配置错误，必须单独提示 */
     data class Unauthorized(val code: Int) : ProbeError()

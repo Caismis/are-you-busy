@@ -29,10 +29,14 @@ import com.attentiongateway.android.service.NotificationDispatcher
 import com.attentiongateway.android.service.ServiceSnapshot
 import com.attentiongateway.android.service.ServiceState
 import com.attentiongateway.android.service.SignalService
+import com.attentiongateway.android.service.withoutContribution
 import com.attentiongateway.core.api.ConnectionSummary
 import com.attentiongateway.core.api.ConnectionTestResult
+import com.attentiongateway.core.api.ContributionDisplay
+import com.attentiongateway.core.api.ContributionDisplayState
 import com.attentiongateway.core.api.GatewayErrorClassifier
 import com.attentiongateway.core.api.GatewayErrorKind
+import com.attentiongateway.core.api.PresenceContributionPresenter
 import com.attentiongateway.core.api.ProbeError
 import com.attentiongateway.core.api.ProbeResult
 import com.attentiongateway.core.api.ServerUrl
@@ -96,6 +100,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvDiagUnlocks: TextView
     private lateinit var tvDiagQueue: TextView
     private lateinit var tvDiagLastUpload: TextView
+    private lateinit var tvDiagContribution: TextView
     private lateinit var tvDiagError: TextView
     private lateinit var btnUploadNow: android.widget.Button
 
@@ -404,6 +409,15 @@ class MainActivity : AppCompatActivity() {
         card.addView(settingRow(getString(R.string.diag_last_upload_title), null, tvDiagLastUpload))
         card.addView(divider())
 
+        val contributionBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        contributionBlock.addView(itemTitle(getString(R.string.diag_contribution_title)))
+        tvDiagContribution = text("", R.dimen.agw_text_body, R.color.agw_text_secondary).apply {
+            setPadding(0, dp(2), 0, 0)
+        }
+        contributionBlock.addView(tvDiagContribution)
+        card.addView(contributionBlock)
+        card.addView(divider())
+
         val queueBlock = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         tvDiagQueue = itemTitle("")
         queueBlock.addView(itemTitle(getString(R.string.diag_queue_title)))
@@ -497,6 +511,18 @@ class MainActivity : AppCompatActivity() {
         tvDiagUnlocks.text = getString(R.string.value_count, snapshot.unlocksLast15m)
         tvDiagQueue.text = getString(R.string.value_queue, snapshot.queuedSignals, snapshot.queuedAcks)
         tvDiagLastUpload.text = timeText(snapshot.lastUploadAtMillis)
+        val contribution = contributionDisplay(snapshot)
+        tvDiagContribution.text = contributionText(contribution)
+        tvDiagContribution.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (contribution.state == ContributionDisplayState.NOT_PARTICIPATING) {
+                    R.color.agw_warning
+                } else {
+                    R.color.agw_text_secondary
+                },
+            ),
+        )
         tvDiagError.text = snapshot.lastUploadError ?: getString(R.string.value_none)
         tvDiagError.setTextColor(
             ContextCompat.getColor(
@@ -505,6 +531,41 @@ class MainActivity : AppCompatActivity() {
             ),
         )
         btnUploadNow.isEnabled = snapshot.running
+    }
+
+    private fun contributionDisplay(snapshot: ServiceSnapshot) = PresenceContributionPresenter.present(
+        supported = snapshot.contributionSupported,
+        weight = snapshot.contributionWeight,
+        contributionReason = snapshot.contributionReason,
+    )
+
+    private fun contributionText(contribution: ContributionDisplay): String {
+        return when (contribution.state) {
+            ContributionDisplayState.WAITING -> getString(R.string.diag_contribution_waiting)
+            ContributionDisplayState.UNSUPPORTED -> getString(R.string.diag_contribution_unsupported)
+            ContributionDisplayState.MISSING -> getString(R.string.diag_contribution_missing)
+            ContributionDisplayState.NOT_PARTICIPATING -> getString(
+                R.string.diag_contribution_not_participating,
+                getString(contributionReasonText(contribution.contributionReason)),
+            )
+            ContributionDisplayState.PARTICIPATING -> getString(
+                R.string.diag_contribution_value,
+                contribution.weightPercent ?: 0,
+                getString(contributionReasonText(contribution.contributionReason)),
+            )
+        }
+    }
+
+    private fun contributionReasonText(reason: String?): Int = when (reason) {
+        "primary_state" -> R.string.contrib_reason_primary_state
+        "meeting_override" -> R.string.contrib_reason_meeting_override
+        "focus_override" -> R.string.contrib_reason_focus_override
+        "sleeping_fallback" -> R.string.contrib_reason_sleeping_fallback
+        "absence_evidence" -> R.string.contrib_reason_absence_evidence
+        "supporting_signal" -> R.string.contrib_reason_supporting_signal
+        "stale_signal" -> R.string.contrib_reason_stale_signal
+        "invalid_signal" -> R.string.contrib_reason_invalid_signal
+        else -> R.string.contrib_reason_unknown
     }
 
     /**
@@ -658,6 +719,8 @@ class MainActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 container.settings.serverUrl = rawUrl
+                // 网关换了之后，旧 server 的 contribution 不能继续冒充当前状态。
+                ServiceState.update { it.withoutContribution() }
                 val saved = container.settings.saveToken(tokenField.text.toString())
                 if (!saved) showMessage(getString(R.string.msg_token_save_failed))
                 lastConnectionTestText = null

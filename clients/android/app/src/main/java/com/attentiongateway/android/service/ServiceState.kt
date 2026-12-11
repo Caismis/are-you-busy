@@ -30,6 +30,17 @@ data class ServiceSnapshot(
     val batteryOptimizationIgnored: Boolean = false,
     val serverUrl: String = "",
     val deviceId: String = "",
+    /** null=还没读到 status；false=旧 server 不支持 deviceContributions；true=已按新契约解析。 */
+    val contributionSupported: Boolean? = null,
+    val contributionWeight: Double? = null,
+    val contributionReason: String? = null,
+)
+
+/** 采集停止后丢弃 contribution 展示，避免把旧 server 解释误读成当前状态。 */
+fun ServiceSnapshot.withoutContribution(): ServiceSnapshot = copy(
+    contributionSupported = null,
+    contributionWeight = null,
+    contributionReason = null,
 )
 
 object ServiceState {

@@ -946,6 +946,48 @@ class Runner:
                 return
         raise Failure("device id not visible in UI")
 
+    def check_presence_contribution_display(self) -> str:
+        if not self.device_id:
+            raise Failure("device id was not captured")
+        deadline = time.time() + 75
+        expected_weight = None
+        expected_reason = ""
+        while time.time() < deadline:
+            status = self.api("GET", "/api/v1/status", timeout=5)
+            contributions = status.get("deviceContributions")
+            if isinstance(contributions, list):
+                mine = next((c for c in contributions if c.get("deviceId") == self.device_id), None)
+                if mine and isinstance(mine.get("weight"), (int, float)) and mine.get("weight", 0) > 0:
+                    expected_weight = int(float(mine["weight"]) * 100 + 0.5)
+                    expected_reason = str(mine.get("contributionReason") or "")
+                    break
+            time.sleep(2)
+        if expected_weight is None:
+            raise Failure("server did not report a positive-weight contribution for this Android device")
+
+        self.launch()
+        self.scroll_to_text(["This device's influence", "本机对判断的影响"])
+        deadline = time.time() + 75
+        visible = ""
+        while time.time() < deadline:
+            texts = self.node_texts()
+            visible = " | ".join(texts[-35:])
+            for prefix in ("Weight ", "权重 "):
+                for text in texts:
+                    if text.startswith(prefix) and f"{expected_weight}%" in text:
+                        reason_visible = any(
+                            phrase in text
+                            for phrase in (
+                                "decides the current state", "contributes to confidence", "triggers the meeting override", "triggers the focus override",
+                                "used as the sleep fallback", "used as evidence that you are away",
+                                "决定当前状态", "参与置信度计算", "触发会议覆盖", "触发专注覆盖", "作为睡眠兜底", "作为用户不在场的证据",
+                            )
+                        )
+                        if reason_visible:
+                            return f"server weight={expected_weight}% reason={expected_reason}; UI shows localized weight and contribution reason"
+            time.sleep(2)
+        raise Failure(f"positive contribution not shown in diagnostics; visible={visible}")
+
     def check_service_and_reinstall_restore(self) -> str:
         self.wait_service(True)
         self.adb_cmd("install", "-r", str(Path(self.args.apk).resolve()), timeout=180)
@@ -1510,6 +1552,7 @@ class Runner:
 
         self.check("collection starts foreground service and persistent notification", lambda: (self.start_collection(), "started")[1])
         self.check("device id is exposed for server correlation", lambda: (self.capture_device_id(), self.device_id)[1])
+        self.check("presence contribution uses server explanation", self.check_presence_contribution_display)
         self.check("MY_PACKAGE_REPLACED reinstall restores collection", self.check_service_and_reinstall_restore)
         self.check("keep-alive row refreshes after system settings return", self.check_keepalive_ui_refresh)
         self.check("battery/usage/notification states are adb-observable", self.check_keepalive_permissions)

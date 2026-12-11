@@ -143,6 +143,12 @@ class Settings(context: Context) {
             prefs.edit().putLong(KEY_LAST_POLL_AT, value).apply()
         }
 
+    var lastStatusPollAtMillis: Long
+        get() = prefs.getLong(KEY_LAST_STATUS_POLL_AT, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_STATUS_POLL_AT, value).apply()
+        }
+
     // ---------- 交互估算 ----------
 
     /** 最近一次观察到的用户交互时刻（亮屏 / 解锁 / 前台应用切换）。 */
@@ -311,6 +317,7 @@ class Settings(context: Context) {
         private const val KEY_LAST_UPLOAD_AT = "last_upload_at"
         private const val KEY_LAST_UPLOAD_ERROR = "last_upload_error"
         private const val KEY_LAST_POLL_AT = "last_poll_at"
+        private const val KEY_LAST_STATUS_POLL_AT = "last_status_poll_at"
         private const val KEY_LAST_INTERACTION_AT = "last_interaction_at"
         private const val KEY_UNLOCKS = "unlock_history"
 

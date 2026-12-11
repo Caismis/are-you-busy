@@ -105,7 +105,7 @@ server 用源码或 Docker Compose 启动都可以；客户端只需要知道同
 1. 启动 server 后，在 WebUI 输入同一个 `AGW_TOKEN`。
 2. 配一个客户端：
    - **Windows**：运行 `agw-agent.exe -show-settings`，在「连接」里填网关地址、`AGW_TOKEN`、设备标识，点「测试连接」再「保存」。
-   - **Android**：安装 debug APK 后打开应用，在「连接」里填网关地址和 `AGW_TOKEN`，点「测试连接」并保存；再打开「采集活动」。物理手机填服务器局域网 IP；stock emulator 访问宿主机用 `http://10.0.2.2:8787`。
+   - **Android**：安装自用分发 APK（`./scripts/build-android-release.sh` 或 CI 的 `android-selfuse-apk` artifact）后打开应用，在「连接」里填网关地址和 `AGW_TOKEN`，点「测试连接」并保存；再打开「采集活动」。物理手机填服务器局域网 IP；stock emulator 访问宿主机用 `http://10.0.2.2:8787`。
 3. 在 WebUI「发起测试通知」里把投递策略选成 `immediate` 并提交。第一次验证不要用默认 `next_breakpoint`，否则可能要等自然间歇。
 4. 客户端下一轮轮询后应弹出系统通知；WebUI 的通知队列能看到它从 `queued` 进入 `delivered`，点击/划掉后进入 `read`/`dismissed`。
 
@@ -142,6 +142,10 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1
 
 # 时区与跨天/跨月时间边界（真实 server + Windows 协议类型）
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
+
+# Android 自用分发 APK（固定公开 debug 签名）与跨重建覆盖安装验收（仅 emulator）
+./scripts/build-android-release.sh artifacts/android-selfuse
+./scripts/test-android-selfuse-overwrite.sh artifacts/android-selfuse-overwrite
 
 # Android emulator 深度可靠性负例（需要可 adb root 的 emulator）与可访问性审计
 (cd clients/android && ./gradlew assembleDebug)
@@ -282,13 +286,13 @@ docs/            架构约定与产品可用性审计
 |---|---|
 | Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹；`windows-crash-recovery.ps1` 覆盖 spool/config/delivery store 损坏恢复；`windows-accessibility-audit.ps1` 覆盖 UIA、键盘、Tab 与焦点环 |
-| Android 客户端 | 161 个 JVM 单测（160 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界和统一错误分类）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 30 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例；`scripts/android-accessibility-audit.sh` 覆盖可访问名称、状态播报接线、触控目标、200% 字体、WCAG AA 对比度和深浅色渲染 |
+| Android 客户端 | 170 个 JVM 单测（169 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界、统一错误分类和 presence contribution 前向兼容解析）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 30 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例；`scripts/android-accessibility-audit.sh` 覆盖可访问名称、状态播报接线、触控目标、200% 字体、WCAG AA 对比度和深浅色渲染；`scripts/test-android-selfuse-overwrite.sh` 覆盖固定签名跨重建升级数据保留 |
 | WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约、HTTP/网络错误分类；server API 测试断言首屏请求不领取通知、不写状态快照 |
 | 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、presence contribution 字段、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封/错误语义和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |
 | 三端联通 | `scripts/e2e-cross-device.sh`：真实 server + Windows agent + Android 模拟器 + 两个真实 MCP Agent + WebUI 同场验证状态一致性、定向通知、消息收件箱和凭证撤销 |
 
-CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查；Windows 真机租约脚本、time-e2e 脚本和 Android emulator 可靠性脚本是本机验收入口。
+CI 每次 push 和 PR 都跑单测、lint、构建、server 全链路验证和跨端契约检查，并上传 Windows/Android 可分发 artifact；Windows 真机租约脚本、time-e2e 脚本和 Android emulator 可靠性脚本是本机验收入口。
 两个轻量性能回归阈值不拖慢每次 CI：只在 server 热路径相关 PR、手动触发或每周定时任务里运行。
 
 ## 开发

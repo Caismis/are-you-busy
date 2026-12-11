@@ -360,6 +360,21 @@ check('presence explanation contract stays explicit and additive', () => {
   assert(app.includes('st.deviceContributions'), 'WebUI must read status response field deviceContributions');
   assert(app.includes('c.weight'), 'WebUI must display server-provided contribution weight');
   assert(app.includes('contributionReason'), 'WebUI must display server-provided contribution reason');
+
+  const androidContribution = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/PresenceContribution.kt');
+  for (const field of ['deviceId', 'observedAt', 'weight', 'inferredState', 'contributionReason']) {
+    assert(androidContribution.includes(`val ${field}:`), `Android DeviceContribution missing ${field}`);
+  }
+  assert(androidContribution.includes('deviceContributions'), 'Android parser must read deviceContributions');
+  assert(androidContribution.includes('DeviceContributionLookup(false, null)'),
+    'Android parser must treat old servers without deviceContributions as unsupported, not malformed');
+  assert(read('clients/android/app/src/main/java/com/attentiongateway/android/net/AgwApiClient.kt').includes('fetchOwnPresenceContribution'),
+    'Android API client must expose presence contribution lookup');
+  const androidUi = read('clients/android/app/src/main/java/com/attentiongateway/android/ui/MainActivity.kt');
+  assert(androidUi.includes('diag_contribution_not_participating'), 'Android UI must explain zero-weight non-participation');
+  for (const reason of ['primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback', 'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal']) {
+    assert(androidUi.includes(`"${reason}"`), `Android UI missing contribution reason ${reason}`);
+  }
 });
 
 const presenceEngine = read('server/internal/presence/engine.go');
@@ -464,6 +479,28 @@ check('Android notification response fields match server DTO', () => {
   const parser = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/AgwProtocol.kt');
   assert(parser.includes('"notifications"'), 'Android pending parser missing notifications wrapper key');
   assert(serverPullResponseFields.includes('notifications'), 'server pullResponse missing notifications');
+});
+
+check('Android self-use artifact keeps fixed debug signature contract', () => {
+  const gradle = read('clients/android/app/build.gradle.kts');
+  for (const needle of ['selfuse-debug.keystore', 'androiddebugkey', 'signingConfig = signingConfigs.getByName("selfuseDebug")']) {
+    assert(gradle.includes(needle), `Android Gradle signing config missing ${needle}`);
+  }
+  assert(fs.existsSync(path.join(root, 'clients/android/keystore/selfuse-debug.keystore')), 'fixed debug keystore missing');
+  assert(read('clients/android/keystore/README.md').includes('不是发布签名'), 'keystore README must state this is not a release signature');
+
+  const build = read('scripts/build-android-release.sh');
+  for (const needle of ['versionCode', 'versionName', 'assembleDebug', 'sha256sum', 'apksigner']) {
+    assert(build.includes(needle), `build-android-release.sh missing ${needle}`);
+  }
+  const ci = read('.github/workflows/ci.yml');
+  assert(ci.includes('android-release:'), 'CI missing android-release artifact job');
+  assert(ci.includes('android-selfuse-apk'), 'CI missing android-selfuse-apk artifact upload');
+
+  const overwrite = read('scripts/test-android-selfuse-overwrite.sh');
+  for (const needle of ['firstInstallTime', 'agw_delivered.xml', 'install -r', 'emulator-only']) {
+    assert(overwrite.includes(needle), `overwrite install test missing ${needle}`);
+  }
 });
 
 // ---------- WebUI ----------

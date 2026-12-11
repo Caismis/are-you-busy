@@ -93,6 +93,7 @@ class SignalService : Service() {
                         container.outbox.use { it.retryNow(now) }
                         flushOutbox()
                         pollNotifications(ServiceState.current().screen?.active == true, now, force = true)
+                        refreshPresenceContribution(ServiceState.current().screen?.active == true, now, force = true)
                         Log.d(TAG, "网络恢复/切换：补发与补拉完成")
                     }.onFailure { Log.w(TAG, "网络恢复后的补发失败", it) }
                 }
@@ -152,7 +153,7 @@ class SignalService : Service() {
         loopJob = null
         runCatching { unregisterReceiver(screenReceiver) }
         runCatching { connectivityManager.unregisterNetworkCallback(networkCallback) }
-        ServiceState.update { it.copy(running = false) }
+        ServiceState.update { it.copy(running = false).withoutContribution() }
         scope.cancel()
         super.onDestroy()
     }
@@ -190,6 +191,7 @@ class SignalService : Service() {
 
         val uploaded = flushOutbox()
         pollNotifications(collected.screen.active, now)
+        refreshPresenceContribution(collected.screen.active, now)
         publishState(collected, uploaded)
 
         heartbeat.nextDelayMillis(
@@ -303,6 +305,38 @@ class SignalService : Service() {
         is ApiResult.ContractError -> true
         is ApiResult.HttpError -> result.code in POISON_HTTP_CODES
         else -> false
+    }
+
+    // ---------- presence 贡献诊断 ----------
+
+    /**
+     * 读取 server 的真实融合解释。频率与通知轮询一致：亮屏 60 秒、锁屏 5 分钟，
+     * 不为诊断信息新增更高频的耗电请求。读取失败时保留上一次成功结果——这是状态可见性，
+     * 不能因为一次弱网失败把用户已看到的贡献解释清空成“未知”。
+     */
+    private suspend fun refreshPresenceContribution(screenActive: Boolean, now: Long, force: Boolean = false) {
+        val container = agwContainer
+        val settings = container.settings
+        val interval = if (screenActive) POLL_INTERVAL_ACTIVE_MILLIS else POLL_INTERVAL_IDLE_MILLIS
+        if (!force && now - settings.lastStatusPollAtMillis < interval) return
+        settings.lastStatusPollAtMillis = now
+
+        when (val result = container.api.fetchOwnPresenceContribution()) {
+            is ApiResult.Ok -> {
+                val lookup = result.value
+                ServiceState.update {
+                    it.copy(
+                        contributionSupported = lookup.supported,
+                        contributionWeight = lookup.contribution?.weight,
+                        contributionReason = lookup.contribution?.contributionReason,
+                    )
+                }
+                if (!lookup.supported) {
+                    Log.d(TAG, "server 未返回 deviceContributions，按旧 server 降级")
+                }
+            }
+            else -> Log.d(TAG, "读取 presence contribution 失败: ${result.describe()}")
+        }
     }
 
     // ---------- 通知投递 ----------
@@ -512,7 +546,7 @@ class SignalService : Service() {
         fun stop(context: Context) {
             context.agwContainer.settings.collectionEnabled = false
             runCatching { context.stopService(Intent(context, SignalService::class.java)) }
-            ServiceState.update { it.copy(running = false) }
+            ServiceState.update { it.copy(running = false).withoutContribution() }
         }
     }
 }

@@ -4,7 +4,9 @@ import android.util.Log
 import com.attentiongateway.android.data.Settings
 import com.attentiongateway.core.api.AgwContractException
 import com.attentiongateway.core.api.ApiPaths
+import com.attentiongateway.core.api.DeviceContributionLookup
 import com.attentiongateway.core.api.PendingNotificationsParser
+import com.attentiongateway.core.api.PresenceContributionParser
 import com.attentiongateway.core.api.SignalBatcher
 import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.PendingNotification
@@ -95,6 +97,30 @@ class AgwApiClient(
                 ApiResult.NetworkError(e.message ?: e.javaClass.simpleName)
             }
         }
+
+    /**
+     * 读取当前 status 并提取本设备在 presence 融合里的真实贡献。
+     * `GET /api/v1/status` 是只读接口；旧 server 没有 additive 字段时返回 `supported=false`，不是错误。
+     */
+    suspend fun fetchOwnPresenceContribution(): ApiResult<DeviceContributionLookup> = withContext(Dispatchers.IO) {
+        val request = newRequest(ApiPaths.STATUS).get().build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    ApiResult.HttpError(response.code, text.take(500))
+                } else {
+                    try {
+                        ApiResult.Ok(PresenceContributionParser.parseForDevice(text, settings.deviceId))
+                    } catch (e: AgwContractException) {
+                        ApiResult.ContractError(e.message.orEmpty())
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            ApiResult.NetworkError(e.message ?: e.javaClass.simpleName)
+        }
+    }
 
     /** 上报投递结果。`POST /api/v1/notifications/{id}/ack`。 */
     suspend fun ack(ack: NotificationAck): ApiResult<Unit> = withContext(Dispatchers.IO) {

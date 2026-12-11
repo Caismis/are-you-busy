@@ -14,6 +14,7 @@ import (
 	"github.com/attention-gateway/server/internal/notify"
 	"github.com/attention-gateway/server/internal/presence"
 	"github.com/attention-gateway/server/internal/store"
+	"modernc.org/sqlite"
 )
 
 const (
@@ -179,6 +180,7 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 
 // fail 把 service 层错误映射为 HTTP 状态码。
 func (s *Server) fail(w http.ResponseWriter, err error) {
+	var sqliteErr *sqlite.Error
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
@@ -188,6 +190,11 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "invalid_state", err.Error())
 	case errors.Is(err, notify.ErrExpired):
 		writeError(w, http.StatusGone, "expired", err.Error())
+	case errors.As(err, &sqliteErr):
+		// SQLite 故障是运维问题，不是调用方协议错误。机器码稳定，客户端据此给出
+		// 检查磁盘/权限/重启网关的本地化指引；具体 SQLite 细节只写服务端日志。
+		s.log.Error("api storage error", "err", err)
+		writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "gateway database is unavailable")
 	default:
 		s.log.Error("api internal error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "internal server error")

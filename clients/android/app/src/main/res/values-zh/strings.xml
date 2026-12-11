@@ -132,13 +132,19 @@
     <string name="conn_bad_url_scheme">只支持 http:// 和 https://，地址应形如 http://192.168.1.10:8787</string>
     <string name="conn_bad_url_host">地址里没有主机名，应形如 http://192.168.1.10:8787</string>
     <string name="conn_bad_url_port">端口必须是 1–65535 之间的数字</string>
-    <string name="conn_health_network">连不上网关：%1$s。请检查地址，并确认手机和网关在同一个网络。</string>
+    <string name="conn_health_network">连不上网关。请检查地址、server 是否已启动，并确认手机和网关在同一个网络。</string>
+    <string name="conn_error_dns">无法解析网关主机名。请检查 IP/主机名、DNS 或 VPN。</string>
+    <string name="conn_error_refused">网关主机拒绝连接。请确认 server 已启动，并检查端口和防火墙。</string>
+    <string name="conn_error_tls">安全连接失败。可信局域网可使用 http://，或修复网关证书。</string>
+    <string name="conn_error_timeout">网关没有及时响应。请检查网络、防火墙或 server 负载。</string>
+    <string name="conn_error_server">网关返回 HTTP %1$d。请查看 server 日志；服务可能在重启或异常。</string>
+    <string name="conn_error_storage">网关数据库不可用。请检查磁盘空间和文件权限，然后重启网关。</string>
     <string name="conn_health_timeout">网关在 %1$d ms 内没有响应，请检查地址和网络。</string>
     <string name="conn_health_status">网关返回了 HTTP %1$s 而不是 200，可能不是网关服务。</string>
     <string name="conn_health_malformed">返回的不是网关的响应，地址可能指向了别的服务。</string>
     <string name="conn_unauthorized">认证失败（HTTP %1$d），请检查访问凭证。</string>
     <string name="conn_status_status">状态接口返回 HTTP %1$d。</string>
-    <string name="conn_status_network">连上了网关，但状态请求失败：%1$s</string>
+    <string name="conn_status_network">连上了网关，但状态请求失败。请查看 server 日志并检查网络稳定性。</string>
     <string name="conn_status_timeout">网关在线，但状态请求在 %1$d ms 后超时。</string>
     <string name="conn_status_not_run">网关在线，但没能验证访问凭证。</string>
 

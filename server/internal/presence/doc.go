@@ -49,6 +49,12 @@
 //	func NewEngine(cfg Config) *Engine
 //	func (e *Engine) Config() Config
 //	func (e *Engine) Fuse(in Input) UserStatus
+//	func (e *Engine) Explain(in Input) FusionExplanation // 同一次计算的逐设备贡献解释
+//
+//	type ContributionReason string // primary_state/meeting_override/focus_override/...
+//	type DeviceContribution struct { DeviceID string; ObservedAt time.Time; Weight float64;
+//	                                 InferredState State; ContributionReason ContributionReason }
+//	type FusionExplanation struct { Status UserStatus; DeviceContributions []DeviceContribution }
 //
 //	type SnapshotSource interface { Observations(ctx) ([]Observation, error);
 //	                                ExplicitState(ctx) (*ExplicitState, error);
@@ -61,6 +67,7 @@
 //	func (s *Service) Engine() *Engine
 //	func (s *Service) Status(ctx context.Context) (UserStatus, error)
 //	func (s *Service) StatusReadOnly(ctx context.Context) (UserStatus, error)
+//	func (s *Service) ExplanationReadOnly(ctx context.Context) (FusionExplanation, error)
 //	func (s *Service) ComputeAt(ctx context.Context, now time.Time) (UserStatus, error)
 //	func (s *Service) ComputeReadOnlyAt(ctx context.Context, now time.Time) (UserStatus, error)
 //	func (s *Service) Observations(ctx context.Context) ([]Observation, error) // 供 breakpoint 使用

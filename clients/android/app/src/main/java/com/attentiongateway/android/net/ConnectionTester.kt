@@ -3,6 +3,7 @@ package com.attentiongateway.android.net
 import android.util.Log
 import com.attentiongateway.core.api.ApiPaths
 import com.attentiongateway.core.api.ConnectionTestResult
+import com.attentiongateway.core.api.GatewayErrorClassifier
 import com.attentiongateway.core.api.ProbeError
 import com.attentiongateway.core.api.ProbeResult
 import com.attentiongateway.core.api.ServerUrl
@@ -89,14 +90,15 @@ class ConnectionTester(
         return try {
             client.newCall(request).execute().use { response ->
                 val latency = elapsed()
-                // 只关心状态码；响应体读掉以保证连接复用，但内容不解析——
-                // healthz 返回什么 JSON 不是客户端该依赖的东西。
-                runCatching { response.body?.string() }
+                // 响应体读掉以保证连接复用；只提取 server 错误信封里的机器码，
+                // 不把技术细节直接摆到主界面。
+                val bodyText = runCatching { response.body?.string() }.getOrNull()
+                val serverCode = GatewayErrorClassifier.serverCode(bodyText)
                 when {
                     response.isSuccessful -> ProbeResult(response.code, latency, null)
                     response.code == 401 || response.code == 403 ->
                         ProbeResult(response.code, latency, ProbeError.Unauthorized(response.code))
-                    else -> ProbeResult(response.code, latency, ProbeError.HttpStatus(response.code))
+                    else -> ProbeResult(response.code, latency, ProbeError.HttpStatus(response.code, serverCode))
                 }
             }
         } catch (e: SocketTimeoutException) {
@@ -108,13 +110,19 @@ class ConnectionTester(
             ProbeResult(
                 httpStatus = null,
                 latencyMillis = elapsed(),
-                error = ProbeError.Network(e.message ?: e.javaClass.simpleName),
+                error = ProbeError.Network(
+                    e.message ?: e.javaClass.simpleName,
+                    GatewayErrorClassifier.fromThrowable(e),
+                ),
             )
         } catch (e: Exception) {
             ProbeResult(
                 httpStatus = null,
                 latencyMillis = elapsed(),
-                error = ProbeError.Network(e.message ?: e.javaClass.simpleName),
+                error = ProbeError.Network(
+                    e.message ?: e.javaClass.simpleName,
+                    GatewayErrorClassifier.fromThrowable(e),
+                ),
             )
         }
     }

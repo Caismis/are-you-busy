@@ -31,6 +31,8 @@ import com.attentiongateway.android.service.ServiceState
 import com.attentiongateway.android.service.SignalService
 import com.attentiongateway.core.api.ConnectionSummary
 import com.attentiongateway.core.api.ConnectionTestResult
+import com.attentiongateway.core.api.GatewayErrorClassifier
+import com.attentiongateway.core.api.GatewayErrorKind
 import com.attentiongateway.core.api.ProbeError
 import com.attentiongateway.core.api.ProbeResult
 import com.attentiongateway.core.api.ServerUrl
@@ -725,10 +727,7 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.conn_unauthorized, code)
             }
 
-            ConnectionSummary.STATUS_BAD_STATUS -> {
-                val code = (status?.error as? ProbeError.HttpStatus)?.code ?: status?.httpStatus ?: 0
-                getString(R.string.conn_status_status, code)
-            }
+            ConnectionSummary.STATUS_BAD_STATUS -> describeProbe(status, isHealth = false)
 
             ConnectionSummary.STATUS_FAILED -> describeProbe(status, isHealth = false)
 
@@ -748,16 +747,25 @@ class MainActivity : AppCompatActivity() {
             )
 
             is ProbeError.Network -> getString(
-                if (isHealth) R.string.conn_health_network else R.string.conn_status_network,
-                error.message,
+                when (error.kind) {
+                    GatewayErrorKind.DNS -> R.string.conn_error_dns
+                    GatewayErrorKind.CONNECTION_REFUSED -> R.string.conn_error_refused
+                    GatewayErrorKind.TLS -> R.string.conn_error_tls
+                    else -> if (isHealth) R.string.conn_health_network else R.string.conn_status_network
+                },
             )
 
             // 两个模板都用 %1$s 接收状态码：
             // health 那条后面紧跟英文单词（"instead of 200"），用 %d 会让翻译时语序错位
-            is ProbeError.HttpStatus -> getString(
-                if (isHealth) R.string.conn_health_status else R.string.conn_status_status,
-                error.code.toString(),
-            )
+            is ProbeError.HttpStatus -> when (GatewayErrorClassifier.fromHttpStatus(error.code, error.serverCode)) {
+                GatewayErrorKind.STORAGE -> getString(R.string.conn_error_storage)
+                GatewayErrorKind.SERVER -> getString(R.string.conn_error_server, error.code)
+                GatewayErrorKind.TIMEOUT -> getString(R.string.conn_error_timeout)
+                else -> getString(
+                    if (isHealth) R.string.conn_health_status else R.string.conn_status_status,
+                    error.code.toString(),
+                )
+            }
 
             is ProbeError.Unauthorized -> getString(R.string.conn_unauthorized, error.code)
             is ProbeError.Malformed -> getString(R.string.conn_health_malformed)

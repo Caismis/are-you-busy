@@ -83,21 +83,27 @@ func (s *Service) ComputeReadOnlyAt(ctx context.Context, now time.Time) (UserSta
 	return s.computeAt(ctx, now, false)
 }
 
+// ExplanationReadOnly 用当前时间计算用户状态和逐设备贡献解释，但保证不写状态快照。
+func (s *Service) ExplanationReadOnly(ctx context.Context) (FusionExplanation, error) {
+	return s.ComputeExplanationReadOnlyAt(ctx, s.now())
+}
+
+// ComputeExplanationReadOnlyAt 用指定时间计算用户状态和逐设备贡献解释，但保证不写状态快照。
+func (s *Service) ComputeExplanationReadOnlyAt(ctx context.Context, now time.Time) (FusionExplanation, error) {
+	input, err := s.inputAt(ctx, now)
+	if err != nil {
+		return FusionExplanation{}, err
+	}
+	return s.engine.Explain(input), nil
+}
+
 func (s *Service) computeAt(ctx context.Context, now time.Time, saveSnapshot bool) (UserStatus, error) {
 	now = now.UTC()
-	obs, err := s.src.Observations(ctx)
+	input, err := s.inputAt(ctx, now)
 	if err != nil {
 		return UserStatus{}, err
 	}
-	exp, err := s.src.ExplicitState(ctx)
-	if err != nil {
-		return UserStatus{}, err
-	}
-	focus, err := s.src.FocusTimer(ctx)
-	if err != nil {
-		return UserStatus{}, err
-	}
-	st := s.engine.Fuse(Input{Now: now, Observations: obs, Explicit: exp, Focus: focus})
+	st := s.engine.Fuse(input)
 
 	// 快照落库：状态变化或距上次超过 60s 才写，避免每次查询都产生写入。
 	if saveSnapshot && s.sink != nil && s.shouldSave(st, now) {
@@ -109,6 +115,22 @@ func (s *Service) computeAt(ctx context.Context, now time.Time, saveSnapshot boo
 		}
 	}
 	return st, nil
+}
+
+func (s *Service) inputAt(ctx context.Context, now time.Time) (Input, error) {
+	obs, err := s.src.Observations(ctx)
+	if err != nil {
+		return Input{}, err
+	}
+	exp, err := s.src.ExplicitState(ctx)
+	if err != nil {
+		return Input{}, err
+	}
+	focus, err := s.src.FocusTimer(ctx)
+	if err != nil {
+		return Input{}, err
+	}
+	return Input{Now: now.UTC(), Observations: obs, Explicit: exp, Focus: focus}, nil
 }
 
 func (s *Service) shouldSave(st UserStatus, now time.Time) bool {

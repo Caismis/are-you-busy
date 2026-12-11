@@ -250,6 +250,7 @@ docs/            架构约定与产品可用性审计
 
 架构的十条铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；其中通知模型明确是
 7 个 lifecycle states 加正交的 `deliveryConfirmedAt`，`confirmed`/`failed` 都不是独立状态。
+三端统一错误语义和「技术错误 → 用户文案 → 下一步」对照见 [docs/ERROR_COPY.md](docs/ERROR_COPY.md)。
 
 ## 设计取舍
 
@@ -274,9 +275,9 @@ docs/            架构约定与产品可用性审计
 |---|---|
 | Server | 单测（含 `-race`、随机状态机不变量、真实 HTTP API 状态机端到端测试）、`scripts/verify-server.sh`：`mcp-audit` 53 项、`mcp-revoke-verify` 9 项、e2e |
 | Windows 客户端 | 9 个包单测（含 `-race`）+ Windows Server 2022 真机：设置窗口渲染、托盘、配置热更新、退出清理；`windows-lease-e2e.ps1` 覆盖 ACK 崩溃补偿、幂等重试、弹窗失败重投、租约过期不重复弹；`windows-crash-recovery.ps1` 覆盖 spool/config/delivery store 损坏恢复；`windows-accessibility-audit.ps1` 覆盖 UIA、键盘、Tab 与焦点环 |
-| Android 客户端 | 153 个 JVM 单测（152 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 30 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例；`scripts/android-accessibility-audit.sh` 覆盖可访问名称、状态播报接线、触控目标、200% 字体、WCAG AA 对比度和深浅色渲染 |
-| WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约；server API 测试断言首屏请求不领取通知、不写状态快照 |
-| 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封和时间格式 ↔ Windows / Android / WebUI 请求体 |
+| Android 客户端 | 161 个 JVM 单测（160 PASS、1 个仅在提供真实 server fixture 时运行的 SKIP，含 RFC3339 跨天/跨月边界和统一错误分类）+ API 34 模拟器端到端脚本：`--include-soak` 完整模式下 UI/保活/通知可靠性 30 项 PASS；`scripts/android-reliability.sh` 覆盖 force-stop、网络恢复补发、持久化损坏和去重边界负例；`scripts/android-accessibility-audit.sh` 覆盖可访问名称、状态播报接线、触控目标、200% 字体、WCAG AA 对比度和深浅色渲染 |
+| WebUI | `scripts/check-webui.js`：嵌入资产、i18n、只读 breakpoint 契约、HTTP/网络错误分类；server API 测试断言首屏请求不领取通知、不写状态快照 |
+| 跨端契约 | `scripts/check-contract.js`：server DTO 字段、默认值、枚举值、presence contribution 字段、MCP schema/响应结构、WebUI 响应字段、REST query 参数、错误信封/错误语义和时间格式 ↔ Windows / Android / WebUI 请求体 |
 | 时间契约 | `scripts/time-e2e.ps1`：真实 server 在 `AGW_TZ=Asia/Shanghai/UTC` 下验证跨天/跨月 RFC3339 输入归一为 UTC，真实 Windows/Android 协议类型解析回本地时区 |
 | 三端联通 | `scripts/e2e-cross-device.sh`：真实 server + Windows agent + Android 模拟器 + 两个真实 MCP Agent + WebUI 同场验证状态一致性、定向通知、消息收件箱和凭证撤销 |
 

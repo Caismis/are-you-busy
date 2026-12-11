@@ -150,6 +150,19 @@ MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号
 | `GET` | `/api/v1/breakpoint` | 只读查看当前投递窗口（不领取通知） |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
 
+`GET /api/v1/status` 的响应在原有 `UserStatus` 字段外，附带可选的 `deviceContributions` 数组，
+用来解释每台设备在**信号推断层**的真实作用。字段固定为：
+`deviceId / observedAt / weight / inferredState / contributionReason`。
+`weight` 是 presence 引擎实际使用的新鲜度权重（0~1），不是归一化百分比；presence 不是多设备投票平均，
+而是按主设备、会议覆盖、专注覆盖和睡眠兜底等规则选择证据。`inferredState` 只在信号有效时存在；
+过期/解析失败的信号没有可推断状态，因此该 optional 字段省略，`weight=0` 且 reason 明确给出排除原因。
+`contributionReason` 是机器可读枚举：
+`primary_state`、`meeting_override`、`focus_override`、`sleeping_fallback`、`absence_evidence`、
+`supporting_signal`、`stale_signal`、`invalid_signal`。如果最终 `source=explicit`，这些字段仍描述实时信号
+原本的推断贡献，最终结论则被主动状态或专注计时器覆盖。该字段是向后兼容的 additive 字段；
+新 server 即使没有可用信号也会返回空数组，以便与「旧 server 不支持该字段」区分。旧客户端可以直接忽略它。
+MCP `get_user_status` 不暴露它，因为 Agent 做投递决策只需要融合后的状态，不需要操作员级的逐设备诊断。
+
 `GET /api/v1/status`、`GET /api/v1/breakpoint` 和 MCP `get_user_status` 这类观察接口必须保持纯只读：
 不能因为被 WebUI、客户端或 Agent 查询就写通知状态或 presence 历史快照；快照只允许由后台调度或真实状态变更路径写入。
 
@@ -162,6 +175,10 @@ MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号
 它只是投递失败结果：server 据此退回 `queued` 重试，attempts 用尽后进入 `expired`。
 
 认证：`AGW_TOKEN` bearer token（设备凭证）。不是多租户系统。
+
+REST 错误信封保持 `{"error":{"code","message"}}`。存储层故障额外使用稳定机器码
+`storage_unavailable`（HTTP 503）；客户端按这个机器码做本地化「数据库不可用」指引，
+不展示原始 SQLite 错误。三端共用的网络/HTTP 错误语义见 [ERROR_COPY.md](ERROR_COPY.md)。
 
 ### Agent ↔ Server（MCP over Streamable HTTP）
 

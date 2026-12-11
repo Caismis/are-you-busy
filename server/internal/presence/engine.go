@@ -38,39 +38,58 @@ type deviceEval struct {
 
 // Fuse 执行一次融合。优先级：主动状态 > 专注计时器 > 信号推断。
 func (e *Engine) Fuse(in Input) UserStatus {
+	return e.Explain(in).Status
+}
+
+// Explain 执行一次融合，并返回逐设备贡献解释。
+// DeviceContributions 与 Status 来自同一次输入和同一套内部评估，不是调用方事后重算。
+func (e *Engine) Explain(in Input) FusionExplanation {
 	now := in.Now.UTC()
 	if in.Now.IsZero() {
 		now = time.Now().UTC()
 	}
-	inferred, hasSignal := e.infer(now, in.Observations)
+	inferred, hasSignal, contributions := e.infer(now, in.Observations)
 
 	if in.Explicit != nil && in.Explicit.State.Valid() && explicitActive(in.Explicit, now) {
 		st := e.explicitStatus(now, *in.Explicit)
 		addInferredHint(&st, inferred, hasSignal)
-		return st
+		return FusionExplanation{Status: st, DeviceContributions: contributions}
 	}
 	if in.Focus != nil && in.Focus.ExpectedEndAt.After(now) {
 		st := e.focusStatus(now, *in.Focus)
 		addInferredHint(&st, inferred, hasSignal)
-		return st
+		return FusionExplanation{Status: st, DeviceContributions: contributions}
 	}
-	return inferred
+	return FusionExplanation{Status: inferred, DeviceContributions: contributions}
 }
 
 // ---------------------------------------------------------------------------
 // 信号推断
 // ---------------------------------------------------------------------------
 
-func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, bool) {
+func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, bool, []DeviceContribution) {
 	evals := make([]deviceEval, 0, len(observations))
+	excluded := make([]DeviceContribution, 0, len(observations))
 	parseErrs := 0
 	for _, obs := range observations {
 		if obs.ParseErr != "" {
 			parseErrs++
+			excluded = append(excluded, DeviceContribution{
+				DeviceID:           obs.DeviceID,
+				ObservedAt:         obs.ObservedAt.UTC(),
+				Weight:             0,
+				ContributionReason: ContributionInvalidSignal,
+			})
 			continue
 		}
 		ev, ok := e.evaluate(now, obs)
 		if !ok {
+			excluded = append(excluded, DeviceContribution{
+				DeviceID:           obs.DeviceID,
+				ObservedAt:         obs.ObservedAt.UTC(),
+				Weight:             0,
+				ContributionReason: ContributionStaleSignal,
+			})
 			continue
 		}
 		ev.score = ev.weight * (0.15 + 0.85*ev.engagement)
@@ -89,24 +108,26 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		if parseErrs > 0 {
 			st.Reasons = []string{"设备信号解析失败，无法判断状态"}
 		}
-		return st, false
+		return st, false, excluded
 	}
 	sort.SliceStable(evals, func(i, j int) bool { return evals[i].score > evals[j].score })
 
 	// 主设备 = 最活跃的在场设备；若全部不在场，则取最新鲜的设备。
-	primary := evals[0]
+	primaryIdx := 0
 	for i := range evals {
 		if evals[i].present {
-			primary = evals[i]
+			primaryIdx = i
 			break
 		}
 	}
+	primary := evals[primaryIdx]
 
 	var (
-		state   State
-		intr    float64
-		free    *time.Time
-		reasons []string
+		state    State
+		intr     float64
+		free     *time.Time
+		reasons  []string
+		decision string
 	)
 	var focusEval *deviceEval // 任意设备处于全屏专注时，保守地按专注处理
 	var meetingEval *deviceEval
@@ -129,6 +150,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 
 	switch {
 	case meetingEval != nil:
+		decision = "meeting"
 		state = StateMeeting
 		intr = meetingEval.interruptibility
 		reasons = append(reasons, meetingEval.reasons...)
@@ -137,6 +159,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		reasons = append(reasons, fmt.Sprintf("通话时长未知，按 %s估算恢复时间", humanDuration(e.cfg.MeetingEstimate)))
 
 	case focusEval != nil && primary.present:
+		decision = "focus"
 		state = StateDeepFocus
 		intr = focusEval.interruptibility
 		reasons = append(reasons, focusEval.reasons...)
@@ -145,6 +168,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		reasons = append(reasons, fmt.Sprintf("专注剩余时长未知，按 %s估算", humanDuration(e.cfg.FocusEstimate)))
 
 	case primary.present:
+		decision = "primary"
 		state = primary.state
 		intr = primary.interruptibility
 		reasons = append(reasons, primary.reasons...)
@@ -159,6 +183,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		}
 
 	case sleepingEval != nil:
+		decision = "sleeping"
 		state = StateSleeping
 		intr = sleepingEval.interruptibility
 		reasons = append(reasons, sleepingEval.reasons...)
@@ -167,6 +192,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		reasons = append(reasons, "预计 "+ft.Format(time.RFC3339)+" 起床")
 
 	default:
+		decision = "away"
 		state = StateAway
 		intr = 0.05
 		reasons = append(reasons, "所有设备锁屏或长时间无活动")
@@ -230,6 +256,40 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		validUntil = min
 	}
 
+	contributions := make([]DeviceContribution, 0, len(observations))
+	for i := range evals {
+		ev := &evals[i]
+		reason := ContributionSupportingSignal
+		switch decision {
+		case "meeting":
+			if ev == meetingEval {
+				reason = ContributionMeetingOverride
+			}
+		case "focus":
+			if ev == focusEval {
+				reason = ContributionFocusOverride
+			}
+		case "primary":
+			if i == primaryIdx {
+				reason = ContributionPrimaryState
+			}
+		case "sleeping":
+			if ev == sleepingEval {
+				reason = ContributionSleepingFallback
+			}
+		case "away":
+			reason = ContributionAbsenceEvidence
+		}
+		contributions = append(contributions, DeviceContribution{
+			DeviceID:           ev.deviceID,
+			ObservedAt:         ev.observedAt,
+			Weight:             ev.weight,
+			InferredState:      ev.state,
+			ContributionReason: reason,
+		})
+	}
+	contributions = append(contributions, excluded...)
+
 	return UserStatus{
 		State:            state,
 		Interruptibility: clamp01(intr),
@@ -239,7 +299,7 @@ func (e *Engine) infer(now time.Time, observations []Observation) (UserStatus, b
 		Reasons:          dedupe(reasons),
 		Source:           SourceInferred,
 		ComputedAt:       now,
-	}, true
+	}, true, contributions
 }
 
 // evaluate 把单台设备的信号翻译成状态与可打扰程度。

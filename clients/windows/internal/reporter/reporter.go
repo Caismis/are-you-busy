@@ -79,9 +79,10 @@ type Reporter struct {
 	last         sensor.Snapshot
 	flushFailing bool
 
-	// mu 保护 lastReport：设置窗口的状态区会在另一个 goroutine 读取它。
+	// mu 保护 lastReport/onReport：设置窗口和托盘会在另一个 goroutine 使用它们。
 	mu         sync.Mutex
 	lastReport time.Time
+	onReport   func(time.Time)
 }
 
 // New 构造 Reporter。
@@ -210,6 +211,13 @@ func (r *Reporter) Tick(ctx context.Context) (time.Duration, error) {
 	return policy.Next(snap), nil
 }
 
+// SetOnReport 注册成功上报回调（例如立即刷新托盘 tooltip）。
+func (r *Reporter) SetOnReport(fn func(time.Time)) {
+	r.mu.Lock()
+	r.onReport = fn
+	r.mu.Unlock()
+}
+
 // LastReport 返回最近一次成功上报的时间（零值表示本次运行还没有成功过）。
 func (r *Reporter) LastReport() time.Time {
 	r.mu.Lock()
@@ -220,7 +228,11 @@ func (r *Reporter) LastReport() time.Time {
 func (r *Reporter) markReported(at time.Time) {
 	r.mu.Lock()
 	r.lastReport = at
+	fn := r.onReport
 	r.mu.Unlock()
+	if fn != nil {
+		fn(at)
+	}
 }
 
 // currentPolicy 返回当前生效策略。

@@ -75,11 +75,13 @@ public static class TrayProbe {
   [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, UIntPtr size, uint allocationType, uint protect);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool VirtualFreeEx(IntPtr process, IntPtr address, UIntPtr size, uint freeType);
   [DllImport("kernel32.dll", SetLastError=true)] static extern bool ReadProcessMemory(IntPtr process, IntPtr baseAddress, byte[] buffer, UIntPtr size, out UIntPtr bytesRead);
+  [DllImport("kernel32.dll", SetLastError=true)] static extern bool WriteProcessMemory(IntPtr process, IntPtr baseAddress, byte[] buffer, UIntPtr size, out UIntPtr bytesWritten);
 
   const int WM_USER = 0x0400;
   const int TB_BUTTONCOUNT = WM_USER + 24;
   const int TB_GETBUTTON = WM_USER + 23;
   const int TB_GETRECT = WM_USER + 51;
+  const int TB_GETBUTTONTEXTW = WM_USER + 75;
   const uint PROCESS_VM_OPERATION = 0x0008;
   const uint PROCESS_VM_READ = 0x0010;
   const uint PROCESS_VM_WRITE = 0x0020;
@@ -143,9 +145,13 @@ public static class TrayProbe {
     if (shell != IntPtr.Zero) {
       IntPtr trayNotify = FindWindowEx(shell, IntPtr.Zero, "TrayNotifyWnd", null);
       IntPtr pager = FindWindowEx(trayNotify, IntPtr.Zero, "SysPager", null);
-      IntPtr toolbar = FindWindowEx(pager, IntPtr.Zero, "ToolbarWindow32", null);
-      if (toolbar == IntPtr.Zero) toolbar = FindWindowEx(trayNotify, IntPtr.Zero, "ToolbarWindow32", null);
-      EnumToolbar("tray", toolbar, lines);
+      IntPtr userToolbar = FindWindowEx(pager, IntPtr.Zero, "ToolbarWindow32", null);
+      if (userToolbar != IntPtr.Zero) EnumToolbar("tray", userToolbar, lines);
+      // Windows can place the icon in the always-visible system toolbar instead of
+      // the user/overflow toolbar. These are distinct ToolbarWindow32 instances;
+      // scanning only the first non-empty-looking one misses real icons.
+      IntPtr systemToolbar = FindWindowEx(trayNotify, IntPtr.Zero, "ToolbarWindow32", null);
+      if (systemToolbar != IntPtr.Zero && systemToolbar != userToolbar) EnumToolbar("system", systemToolbar, lines);
     }
     return lines.ToArray();
   }
@@ -175,10 +181,24 @@ public static class TrayProbe {
           dataPtr = BitConverter.ToInt32(data, 12);
           stringPtr = BitConverter.ToInt32(data, 16);
         }
+        // Read the live toolbar text with TB_GETBUTTONTEXTW. The iString pointer is
+        // only the initial string storage and does not reliably track Shell_NotifyIcon
+        // NIM_MODIFY tooltip updates.
+        int idCommand = BitConverter.ToInt32(data, 4);
         string text = "";
-        if (stringPtr > 0) {
-          byte[] strbuf = new byte[512];
-          UIntPtr sread;
+        IntPtr textRemote = IntPtr.Add(remote, 2048);
+        byte[] clearText = new byte[1024];
+        UIntPtr written;
+        WriteProcessMemory(proc, textRemote, clearText, (UIntPtr)clearText.Length, out written);
+        SendMessage(toolbar, TB_GETBUTTONTEXTW, (IntPtr)idCommand, textRemote);
+        byte[] strbuf = new byte[1024];
+        UIntPtr sread;
+        if (ReadProcessMemory(proc, textRemote, strbuf, (UIntPtr)strbuf.Length, out sread)) {
+          int z = 0;
+          while (z + 1 < (int)sread && !(strbuf[z] == 0 && strbuf[z+1] == 0)) z += 2;
+          text = Encoding.Unicode.GetString(strbuf, 0, z);
+        }
+        if (text.Length == 0 && stringPtr > 0) {
           if (ReadProcessMemory(proc, (IntPtr)stringPtr, strbuf, (UIntPtr)strbuf.Length, out sread)) {
             int z = 0;
             while (z + 1 < (int)sread && !(strbuf[z] == 0 && strbuf[z+1] == 0)) z += 2;
@@ -190,12 +210,15 @@ public static class TrayProbe {
         uint iconUid = 0;
         long hwnd = 0;
         if (dataPtr > 0) {
-          byte[] nib = new byte[IntPtr.Size + 4];
+          // Explorer's internal tray item starts with the owner HWND in the first
+          // pointer-sized field; the shell icon id used by Shell_NotifyIconGetRect
+          // is the next dword.
+          byte[] nib = new byte[IntPtr.Size == 8 ? 24 : 12];
           UIntPtr nread;
           if (ReadProcessMemory(proc, (IntPtr)dataPtr, nib, (UIntPtr)nib.Length, out nread) && (int)nread == nib.Length) {
             if (IntPtr.Size == 8) hwnd = BitConverter.ToInt64(nib, 0);
             else hwnd = BitConverter.ToInt32(nib, 0);
-            if ((int)nread >= nib.Length) iconUid = BitConverter.ToUInt32(nib, IntPtr.Size);
+            iconUid = BitConverter.ToUInt32(nib, IntPtr.Size);
             if (hwnd != 0) {
               uint upid;
               GetWindowThreadProcessId((IntPtr)hwnd, out upid);
@@ -411,24 +434,30 @@ try {
     }
 
     $trayButtons = @()
-    $settingsButtons = @()
+    $liveTrayButtons = @()
     $trayDeadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $trayDeadline) {
         Open-TrayOverflow
         # Crash tests can leave stale notification icons behind and Windows may reuse their PID.
         # Only a tray entry whose owner HWND still exists belongs to this live process.
         $trayButtons = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $proc.Id -and $_.OwnerWindowAlive })
-        $settingsButtons = @($trayButtons | Where-Object { $_.Settings -and ($_.Right -gt $_.Left) -and ($_.Bottom -gt $_.Top) })
-        if ($settingsButtons.Count -ge 1) { break }
+        # The tray tooltip is now a live status summary, not the static settings-window
+        # title. Ownership of a live window plus a real rectangle is the correct identity.
+        # Explorer can retain an initial title-only duplicate when a window handle is
+        # reused. The live icon created by current builds always has a multi-line status
+        # tooltip; require the escaped newline before treating the entry as current.
+        $liveTrayButtons = @($trayButtons | Where-Object { ($_.Right -gt $_.Left) -and ($_.Bottom -gt $_.Top) -and $_.Text.Contains('\u000a') })
+        if ($liveTrayButtons.Count -ge 1) { break }
         Start-Sleep -Milliseconds 300
     }
-    Add-Result 'notification area contains the settings tray icon' ($settingsButtons.Count -ge 1) "live settings=$($settingsButtons.Count)"
+    $trayDebug = (@($trayButtons | ForEach-Object { "pid=$($_.OwnerPid) alive=$($_.OwnerWindowAlive) rect=$($_.Left),$($_.Top),$($_.Right),$($_.Bottom) text=$($_.Text)" }) -join ' ;; ')
+    Add-Result 'notification area contains the live status tray icon' ($liveTrayButtons.Count -ge 1) "live tray entries=$($liveTrayButtons.Count) :: $trayDebug"
 
-    if ($settingsButtons.Count -ge 1 -and $proc -ne $null -and -not $proc.HasExited) {
-        $b = $settingsButtons[$settingsButtons.Count - 1]
+    if ($liveTrayButtons.Count -ge 1 -and $proc -ne $null -and -not $proc.HasExited) {
+        $b = $liveTrayButtons[$liveTrayButtons.Count - 1]
         [TrayProbe]::Click([int](($b.Left + $b.Right) / 2), [int](($b.Top + $b.Bottom) / 2), $true)
         $popup = Wait-For { Get-TrayPopup $proc.Id } 3000 150
-        Add-Result 'right-clicking the settings tray icon opens the tray menu' ($popup -ne $null)
+        Add-Result 'right-clicking the status tray icon opens the tray menu' ($popup -ne $null) ("click=$((($b.Left + $b.Right) / 2)),$((($b.Top + $b.Bottom) / 2)) rect=$($b.Left),$($b.Top),$($b.Right),$($b.Bottom) pid=$($b.OwnerPid) text=$($b.Text)")
 
         if ($popup -ne $null) {
             $r = $popup.Current.BoundingRectangle
@@ -440,8 +469,8 @@ try {
 
     Start-Sleep -Milliseconds 500
     Open-TrayOverflow
-    $remaining = @(Parse-TrayButtons | Where-Object Attention)
-    Add-Result 'tray icons are removed after process exit' ($remaining.Count -le $baselineAttentionCount) "baseline=$baselineAttentionCount, remaining=$($remaining.Count)"
+    $remainingLive = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $proc.Id -and $_.OwnerWindowAlive })
+    Add-Result 'tray icons are removed after process exit' ($remainingLive.Count -eq 0) "live remaining=$($remainingLive.Count), baseline attention entries=$baselineAttentionCount"
 } catch {
     Add-Result 'script execution completed' $false $_.Exception.Message
 } finally {

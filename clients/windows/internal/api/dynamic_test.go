@@ -147,3 +147,29 @@ func TestDynamicDeviceCount(t *testing.T) {
 		t.Error("probe should not count as a successful contact by itself")
 	}
 }
+
+func TestDynamicStatsChangeCallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	d, err := NewDynamic(server.URL, "t", "dev", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	d.SetOnStatsChange(func() { calls.Add(1) })
+	sigs := []protocol.Signal{protocol.NewSignal("dev", protocol.SignalPayload{}, time.Now())}
+	if err := d.PostSignals(context.Background(), sigs); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() == 0 {
+		t.Fatal("stats callback did not fire after a communication result")
+	}
+	before := calls.Load()
+	d.SetDeviceCount(2)
+	if calls.Load() <= before {
+		t.Fatal("stats callback did not fire after device count changed")
+	}
+}

@@ -374,6 +374,8 @@ func TestTickUsesDynamicPolicyAndDevice(t *testing.T) {
 		PolicyFn:   func() Policy { return hot },
 		DeviceIDFn: func() string { return "win-hot" },
 	})
+	reportCallbacks := 0
+	r.SetOnReport(func(time.Time) { reportCallbacks++ })
 
 	next, err := r.Tick(context.Background())
 	if err != nil {
@@ -387,6 +389,9 @@ func TestTickUsesDynamicPolicyAndDevice(t *testing.T) {
 	}
 	if r.LastReport().IsZero() {
 		t.Error("LastReport is zero after a successful tick")
+	}
+	if reportCallbacks != 1 {
+		t.Errorf("report callback count = %d, want 1", reportCallbacks)
 	}
 
 	// 动态策略非法时退回构造时的策略，不能拿坏值调度。

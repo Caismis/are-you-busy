@@ -12,7 +12,9 @@ import (
 	"image/color"
 	"image/png"
 	"log/slog"
+	"math"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -29,9 +31,11 @@ type Host struct {
 	extra TrayMenu
 	tray  *mygo.Tray
 
-	mu       sync.Mutex
-	window   *mygo.Window
-	quitting bool
+	mu           sync.Mutex
+	window       *mygo.Window
+	quitting     bool
+	trayState    TrayState
+	trayStateSet bool
 }
 
 // NewHost 构造 Host。
@@ -159,20 +163,28 @@ func (h *Host) SyncLanguage(l Lang) {
 
 // createTray 创建托盘图标：左键打开设置窗口；右键由 MyGo 弹出菜单，菜单第一项也是「设置」。
 func (h *Host) createTray() {
-	if h.tray != nil {
+	h.mu.Lock()
+	exists := h.tray != nil
+	h.mu.Unlock()
+	if exists {
 		return
 	}
 	menu := h.trayMenu()
-	icon, err := trayIconPNG()
+	state, tip := h.currentTraySummary(time.Now())
+	icon, err := trayIconPNG(state)
 	if err != nil {
 		// 图标生成失败不致命：托盘仍可创建，只是没有图。
 		h.log.Warn("could not draw the tray icon", "error", err)
 	}
+	h.mu.Lock()
+	h.trayState = state
+	h.trayStateSet = true
+	h.mu.Unlock()
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             "attention-gateway",
 		Icon:           icon,
 		IconIsTemplate: true,
-		ToolTip:        T(h.panel.Language(), MsgTitle),
+		ToolTip:        tip,
 		Menu:           menu,
 	})
 	if err != nil {
@@ -182,7 +194,41 @@ func (h *Host) createTray() {
 	// 右键不要先 Show：MyGo 先回调 OnRightClick 再弹菜单，提前激活设置窗口
 	// 会把还没显示的菜单关掉。右键菜单第一项本身就是「设置」。
 	tray.OnClick(func() { h.Show() })
+	h.mu.Lock()
 	h.tray = tray
+	h.mu.Unlock()
+}
+
+// RefreshTray 把当前连接/上报/缓存状态主动写回托盘 tooltip 和图标形状。
+//
+// 可由任意 goroutine 调用；MyGo 会把 SetToolTip/SetIcon 投递到 UI 线程。
+func (h *Host) RefreshTray() {
+	h.mu.Lock()
+	tray := h.tray
+	h.mu.Unlock()
+	if tray == nil {
+		return
+	}
+	state, tip := h.currentTraySummary(time.Now())
+	h.mu.Lock()
+	stateChanged := !h.trayStateSet || h.trayState != state
+	if stateChanged {
+		h.trayState = state
+		h.trayStateSet = true
+	}
+	h.mu.Unlock()
+	if stateChanged {
+		if icon, err := trayIconPNG(state); err == nil {
+			if err := tray.SetIcon(icon, true); err != nil {
+				h.log.Warn("could not update the tray icon", "error", err)
+			}
+		}
+	}
+	tray.SetToolTip(tip)
+}
+
+func (h *Host) currentTraySummary(now time.Time) (TrayState, string) {
+	return TraySummary(h.panel.Language(), h.panel.ctrl.store.Get(), h.panel.ctrl.Status(), now)
 }
 
 // trayMenu 组装托盘菜单：设置、投递相关条目（可选）、退出。
@@ -202,24 +248,44 @@ func (h *Host) trayMenu() *mygo.Menu {
 	return mygo.NewMenu(items)
 }
 
-// trayIconPNG 画一个 32×32 的图标：蓝色圆底 + 白色圆点，代表「注意力灯」。
+// trayIconPNG 画一个 32×32 的状态图标。
 //
-// 不引入图标资源文件：图形由标准库生成，随二进制走，深浅任务栏都能看清。
-func trayIconPNG() ([]byte, error) {
+// 图形由标准库生成，随二进制走。每种状态使用不同形状，而不是只换颜色：
+// 正常=实心圆，等待首次通信=圆环，未配置=方框，连不上=三角，久未上报=菱形。
+// Windows 深色任务栏会把 template icon 变白，因此形状差异比颜色更可靠。
+func trayIconPNG(state TrayState) ([]byte, error) {
 	const size = 32
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	accent := color.RGBA{R: 0x0F, G: 0x6C, B: 0xBD, A: 0xFF}
-	white := color.RGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0xFF}
-	img.Set(0, 0, color.RGBA{})
+	switch state {
+	case TrayUnconfigured:
+		accent = color.RGBA{R: 0x64, G: 0x74, B: 0x8B, A: 0xFF}
+	case TrayDisconnected:
+		accent = color.RGBA{R: 0xC8, G: 0x28, B: 0x28, A: 0xFF}
+	case TrayStale:
+		accent = color.RGBA{R: 0xB4, G: 0x53, B: 0x09, A: 0xFF}
+	}
 	cx, cy := 15.5, 15.5
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
-			dx, dy := float64(x)-cx, float64(y)-cy
+			fx, fy := float64(x), float64(y)
+			dx, dy := fx-cx, fy-cy
+			adx, ady := math.Abs(dx), math.Abs(dy)
 			d2 := dx*dx + dy*dy
-			switch {
-			case d2 <= 7*7:
-				img.Set(x, y, white)
-			case d2 <= 14*14:
+			inside := false
+			switch state {
+			case TrayOK:
+				inside = d2 <= 14*14
+			case TrayWaiting:
+				inside = d2 <= 14*14 && d2 >= 9*9
+			case TrayUnconfigured:
+				inside = math.Max(adx, ady) <= 14 && math.Max(adx, ady) >= 9
+			case TrayDisconnected:
+				inside = fy >= 3 && fy <= 28 && adx <= (fy-3)*13/25
+			case TrayStale:
+				inside = adx/13+ady/13 <= 1
+			}
+			if inside {
 				img.Set(x, y, accent)
 			}
 		}

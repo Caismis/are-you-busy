@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -38,6 +39,7 @@ import com.attentiongateway.core.heartbeat.ScreenSnapshot
 import com.attentiongateway.core.model.AckAction
 import com.attentiongateway.core.model.AppCategory
 import com.attentiongateway.core.model.NotificationAck
+import com.attentiongateway.core.notify.NotificationIntentTokens
 import com.attentiongateway.core.time.Rfc3339
 import kotlinx.coroutines.launch
 
@@ -807,7 +809,13 @@ class MainActivity : AppCompatActivity() {
     private fun handleNotificationIntent(intent: Intent?) {
         val id = intent?.getStringExtra(NotificationDispatcher.EXTRA_NOTIFICATION_ID)
         if (id.isNullOrBlank()) return
+        val presentedAuth = intent.getStringExtra(NotificationDispatcher.EXTRA_NOTIFICATION_AUTH)
         intent.removeExtra(NotificationDispatcher.EXTRA_NOTIFICATION_ID)
+        intent.removeExtra(NotificationDispatcher.EXTRA_NOTIFICATION_AUTH)
+        if (!NotificationIntentTokens.matches(container.settings.notificationIntentSecret, id, presentedAuth)) {
+            Log.w(TAG, "ignoring notification read without valid auth: $id")
+            return
+        }
 
         val now = System.currentTimeMillis()
         val ack = NotificationAck(
@@ -816,10 +824,12 @@ class MainActivity : AppCompatActivity() {
             action = AckAction.READ,
             at = Rfc3339.fromMillis(now),
         )
+        container.delivered.markUserHandled(id, AckAction.READ)
         container.outbox.use {
             it.enqueueAck(ack.toJson(), dedupeKey = "ack:$id:${AckAction.READ.wire}", nowMillis = now)
         }
         container.dispatcher.cancel(id)
+        Log.d(TAG, "已记录 read: $id")
         SignalService.flushNow(this)
     }
 
@@ -851,4 +861,9 @@ class MainActivity : AppCompatActivity() {
             else -> getString(R.string.time_hours_ago, seconds / 3600)
         }
     }
+
+    private companion object {
+        const val TAG = "AgwMain"
+    }
+
 }

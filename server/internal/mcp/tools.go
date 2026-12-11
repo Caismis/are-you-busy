@@ -60,8 +60,9 @@ real failure; it may interrupt deep focus. Use "normal" for ordinary task comple
 "low" for information that can wait.
 deliveryPolicy: "immediate" delivers as soon as possible, "next_breakpoint" waits for a
 natural pause (good default for task completion); low-priority items have a bounded fallback
-that still respects meeting, focus, absence, and sleep. "batch" holds notifications for later
-batch delivery; it does not merge their content.
+that still respects meeting, focus, absence, and sleep. "batch" holds non-urgent notifications
+for later batch delivery; it does not merge their content. An urgent priority overrides the
+waiting semantics of next_breakpoint/batch once deliverAfter permits delivery; sleep still hard-blocks it.
 deliverAfter is an earliest time, not a guarantee. expiresAt is the deadline for completing
 delivery: if it passes while the notification is still queued or scheduled (including after
 lease recovery requeues it), the server marks it expired; an actively delivered notification
@@ -86,10 +87,13 @@ list_notifications when you do not know the id.`,
 	sdkmcp.AddTool(s.sdk, &sdkmcp.Tool{
 		Name:  "list_notifications",
 		Title: "List notifications",
-		Description: `List notifications, newest first, optionally filtered by state, sourceAgent, priority, and
-createdAt >= since. Use it to find notification ids, check what is still queued, or review
-what was delivered. limit defaults to 20 and is capped at 100. States: queued, scheduled,
-delivered, read, dismissed, expired, cancelled.`,
+		Description: `List notifications, newest first within the returned candidate window, optionally
+filtered by state, sourceAgent, priority, and createdAt >= since. The backend applies
+state/sourceAgent/priority in the store, reads up to 500 candidates in store order (higher
+priority first, then oldest createdAt), and only then applies since/limit, so matches outside
+that window can be omitted. Use it to find notification ids, check what is still queued, or
+review what was delivered. limit defaults to 20 and is capped at 100. States: queued,
+scheduled, delivered, read, dismissed, expired, cancelled.`,
 		InputSchema:  listNotificationsInputSchema(),
 		OutputSchema: notificationListOutputSchema(),
 		Annotations:  toolAnnotations("List notifications", true, false, true, false),
@@ -113,7 +117,8 @@ replacement instead. Use cancel_notification to stop delivery entirely.`,
 		Title: "Cancel notification",
 		Description: `Cancel a queued or scheduled notification so it will not be delivered. Already cancelled
 notifications are returned unchanged (idempotent). Delivered, read, dismissed, and expired
-notifications cannot be cancelled; inspect them with get_notification instead.`,
+notifications cannot be cancelled; inspect them with get_notification instead. The optional
+reason is accepted for forward compatibility but is not persisted.`,
 		InputSchema:  cancelNotificationInputSchema(),
 		OutputSchema: notificationOutputSchema(),
 		Annotations:  toolAnnotations("Cancel notification", false, true, true, false),
@@ -123,7 +128,8 @@ notifications cannot be cancelled; inspect them with get_notification instead.`,
 		Name:  "list_agents",
 		Title: "List agents",
 		Description: `List registered agent identities with their ids, platforms, descriptions, and capability
-tags. Use the returned agentId values with send_message and get_inbox. Takes no parameters.`,
+tags. Use the returned agentId values as send_message recipients. get_inbox has no agent id
+parameter: it always reads the inbox bound to your own credential. Takes no parameters.`,
 		InputSchema:  listAgentsInputSchema(),
 		OutputSchema: agentListOutputSchema(),
 		Annotations:  toolAnnotations("List agents", true, false, true, true),
@@ -133,7 +139,8 @@ tags. Use the returned agentId values with send_message and get_inbox. Takes no 
 		Name:  "send_message",
 		Title: "Send agent message",
 		Description: `Send a message to another agent's mailbox. The message is always persisted first and
-stays in the inbox until the recipient calls get_inbox. Depending on server deployment, MCP
+stays unread in the inbox until the recipient acknowledges it with ack_message; get_inbox only
+reads it and does not mark it read. Depending on server deployment, MCP
 Events wake-up may be wired as a best-effort extra, but it is never guaranteed; recipients
 must still poll. The server never guarantees that the other agent starts working immediately,
 and never runs the other agent itself. The sender is always the agent bound to your credential;

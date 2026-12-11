@@ -1,7 +1,12 @@
 package com.attentiongateway.core.notify
 
+import com.attentiongateway.core.json.AgwJson
+import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.NotificationPriority
 import com.attentiongateway.core.model.PendingNotification
+import com.attentiongateway.core.outbox.OutboxItem
+import com.attentiongateway.core.outbox.OutboxKind
 
 /**
  * 通知重要性，数值对齐 Android 的 NotificationManager.IMPORTANCE_*。
@@ -117,7 +122,7 @@ object DeliveryPlanner {
     /**
      * @param nowMillis 当前时间
      * @param pending server 返回的待投递列表（可能乱序）
-     * @param alreadyDelivered 本地已展示过的通知 id（用于幂等，防重复弹；调用方仍应补确认回执）
+     * @param alreadyDelivered 调用方判定应视为已展示的通知 id（用于幂等，防重复弹；调用方仍应补确认回执）
      * @param maxPerCycle 一次最多弹几条，避免恢复网络时一次糊用户一屏
      */
     fun plan(
@@ -168,6 +173,46 @@ object DeliveryPlanner {
             alreadyDelivered = already,
         )
     }
+}
+
+/**
+ * 本地已经记录 `read`/`dismissed`、但还在 outbox 里等待上传的用户终态动作。
+ *
+ * 同一个 id 可能先有 read、后有 dismissed；dismissed 是更强的终态，合并时优先保留。
+ */
+fun pendingTerminalUserAcks(items: List<OutboxItem>): Map<String, AckAction> {
+    val actions = mutableMapOf<String, AckAction>()
+    for (item in items) {
+        if (item.kind != OutboxKind.ACK) continue
+        val ack = runCatching { AgwJson.decodeFromString(NotificationAck.serializer(), item.payload) }.getOrNull() ?: continue
+        if ((ack.action == AckAction.READ || ack.action == AckAction.DISMISSED) && ack.notificationId.isNotBlank()) {
+            val existing = actions[ack.notificationId]
+            if (existing != AckAction.DISMISSED) actions[ack.notificationId] = ack.action
+        }
+    }
+    return actions
+}
+
+/**
+ * 计算本轮 server 重投里哪些 id 应该按「已处理/已展示」抑制。
+ *
+ * 证据优先级：
+ * 1. 用户已经 read/dismissed：无论通知栏是否还活着都 suppress，并应由调用方补发同一个终态 ACK；
+ * 2. 只有 delivered 证据：通知栏仍活着才 suppress；force-stop 清空通知栏时要恢复展示一次；
+ * 3. activeNotificationTags 为 null 表示系统状态读取失败，不是「没有活通知」；此时保守使用完整持久化缓存，
+ *    宁可补确认，也不能把用户已看过的通知全弹一遍。
+ */
+fun redeliverySuppressionIds(
+    persistedDelivered: Set<String>,
+    terminalUserActionIds: Set<String>,
+    activeNotificationTags: Set<String>?,
+): Set<String> {
+    val deliveredSuppression = if (activeNotificationTags == null) {
+        persistedDelivered
+    } else {
+        persistedDelivered.intersect(activeNotificationTags)
+    }
+    return terminalUserActionIds + deliveredSuppression
 }
 
 /**

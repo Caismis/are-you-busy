@@ -15,7 +15,7 @@ import java.util.UUID
  * 本地设置与运行统计。
  *
  * 存储分两处：
- * - **普通 SharedPreferences**：服务器地址、设备 id、开关、运行统计。这些不是秘密。
+ * - **普通 SharedPreferences**：服务器地址、设备 id、开关、运行统计，以及只用于本机通知点击鉴权的随机秘密。
  * - **EncryptedSharedPreferences**（AES256_GCM + Keystore 主密钥）：只有 bearer token。
  *   token 能直接冒充用户操作整台 server，明文躺在 /data/data 里不合适。
  *
@@ -83,6 +83,25 @@ class Settings(context: Context) {
                 val generated = "android-" + UUID.randomUUID().toString().replace("-", "").take(8)
                 prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
                 return generated
+            }
+        }
+
+    /**
+     * 通知点击 intent 的本地签名秘密。它只证明「这个点击来自本应用真实创建的通知」，
+     * 不能操作 server，所以保存在普通私有 SharedPreferences；关键是必须独立于 bearer token，
+     * 否则用户轮换 gateway token 后，旧通知的点击会被误判成伪造并丢掉 read。
+     */
+    val notificationIntentSecret: String
+        get() {
+            prefs.getString(KEY_NOTIFICATION_INTENT_SECRET, null)?.let { return it }
+            synchronized(lock) {
+                prefs.getString(KEY_NOTIFICATION_INTENT_SECRET, null)?.let { return it }
+                val generated = UUID.randomUUID().toString()
+                if (prefs.edit().putString(KEY_NOTIFICATION_INTENT_SECRET, generated).commit()) {
+                    return generated
+                }
+                Log.w(TAG, "notification intent secret 写入失败，通知点击将按不可信处理")
+                return ""
             }
         }
 
@@ -286,6 +305,7 @@ class Settings(context: Context) {
         private const val KEY_TOKEN = "token"
         private const val KEY_ENABLED = "collection_enabled"
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_NOTIFICATION_INTENT_SECRET = "notification_intent_secret"
         private const val KEY_LANGUAGE = "language_tag"
         private const val KEY_LAST_SIGNAL_AT = "last_signal_at"
         private const val KEY_LAST_UPLOAD_AT = "last_upload_at"

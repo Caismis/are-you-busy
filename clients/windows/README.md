@@ -208,15 +208,15 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
 - 轮询 `GET /api/v1/notifications/pending?deviceId=`，弹窗成功后
   `POST /api/v1/notifications/{id}/ack`（`state=delivered`）；
   用户点击通知再 ack `state=read`。
-  server 领取时会先写 `delivered/attempts`，ACK 才写 `deliveryConfirmedAt`；
+  server 领取时会先写 `delivered/attempts`，`delivered`/`read`/`dismissed` ACK 才写 `deliveryConfirmedAt`；
   两分钟没有任何 ACK 会按「领取后丢失」重新入队，所以成功的 delivered ACK 不能省。
 - 尊重 server 响应里的 `nextPollAfterSeconds`：breakpoint 没开窗时它会给较大的间隔，
   客户端夹在 5 秒 ~ 5 分钟之间，避免空转打 server。
 - 弹窗失败 ack `state=failed` 并带上错误文本：server 会把通知退回队列稍后重投
   （超过最大尝试次数才过期）。这比直接 ack delivered 更不容易丢通知。
 - 通知在展示前已过期则 ack `state=failed` 并说明原因，不再展示；`dismissed` 只用于用户真实划过/关闭。
-- 客户端用 `%APPDATA%\attention-gateway\delivered-notifications.json` 持久化已弹出 id
-  （已展示记录容量 512，超出淘汰最旧；未确认 ACK 不淘汰），进程重启后也不会因 server 重投重复弹窗；重复下发不会再弹，
+- 客户端默认用 `%LOCALAPPDATA%\attention-gateway\delivered-notifications.json` 持久化已弹出 id
+  （实际位置跟随 spool 文件所在目录；已展示记录容量 512，超出淘汰最旧；未确认 ACK 不淘汰），进程重启后也不会因 server 重投重复弹窗；重复下发不会再弹，
   但会补 `delivered` ACK，避免 server 把成功投递误判成丢失。
 - ACK 意图先落盘再发送，server 收到后才清除；进程崩溃或断网重启后会继续补发。
   有未确认 ACK 时下一轮最多等 5 秒，server 的 `nextPollAfterSeconds` 只推迟普通拉取，

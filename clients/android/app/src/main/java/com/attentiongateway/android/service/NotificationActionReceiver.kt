@@ -31,6 +31,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             action = AckAction.DISMISSED,
             at = Rfc3339.fromMillis(now),
         )
+        container.delivered.markUserHandled(notificationId, AckAction.DISMISSED)
         container.outbox.use {
             it.enqueueAck(ack.toJson(), dedupeKey = "ack:$notificationId:${AckAction.DISMISSED.wire}", nowMillis = now)
         }

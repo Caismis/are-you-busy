@@ -1,7 +1,11 @@
 package com.attentiongateway.core.notify
 
+import com.attentiongateway.core.model.AckAction
+import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.NotificationPriority
 import com.attentiongateway.core.model.PendingNotification
+import com.attentiongateway.core.outbox.OutboxItem
+import com.attentiongateway.core.outbox.OutboxKind
 import com.attentiongateway.core.time.Rfc3339
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -133,6 +137,118 @@ class DeliveryPlannerTest {
             alreadyDelivered = emptySet(),
         )
         assertTrue(plan.isEmpty)
+    }
+
+    @Test
+    fun `未送达的用户终态 ACK 会抑制租约重投`() {
+        fun ackItem(id: String, action: AckAction, payload: String? = null) = OutboxItem(
+            id = "item-$id-${action.wire}",
+            kind = OutboxKind.ACK,
+            createdAtMillis = now,
+            payload = payload ?: NotificationAck(id, "device-1", action, Rfc3339.fromMillis(now)).toJson(),
+        )
+        val legacyDismissed = """{"notificationId":"n-legacy","deviceId":"device-1","action":"dismissed","at":"${Rfc3339.fromMillis(now)}"}"""
+        val items = listOf(
+            ackItem("n-dismissed", AckAction.DISMISSED),
+            ackItem("n-read", AckAction.READ),
+            ackItem("n-legacy", AckAction.DISMISSED, legacyDismissed),
+            ackItem("n-delivered", AckAction.DELIVERED),
+            ackItem("n-failed", AckAction.FAILED),
+            OutboxItem("signal-1", OutboxKind.SIGNAL, now, "{}"),
+            OutboxItem("bad-ack", OutboxKind.ACK, now, "{broken"),
+        )
+
+        val terminalIds = pendingTerminalUserAcks(items).keys
+        assertEquals(setOf("n-dismissed", "n-read", "n-legacy"), terminalIds)
+
+        val serverPending = listOf(
+            notification("n-dismissed"),
+            notification("n-read"),
+            notification("n-legacy"),
+            notification("n-delivered"),
+            notification("n-failed"),
+        )
+        val visiblePending = serverPending.filterNot { it.id in terminalIds }
+        val plan = DeliveryPlanner.plan(nowMillis = now, pending = visiblePending, alreadyDelivered = emptySet())
+        assertEquals(listOf("n-delivered", "n-failed"), plan.toShow.map { it.notification.id })
+    }
+
+
+    @Test
+    fun `重投抑制优先使用用户终态动作`() {
+        val suppression = redeliverySuppressionIds(
+            persistedDelivered = setOf("n-dismissed", "n-read"),
+            terminalUserActionIds = setOf("n-dismissed", "n-read"),
+            activeNotificationTags = emptySet(),
+        )
+        val plan = DeliveryPlanner.plan(
+            nowMillis = now,
+            pending = listOf(notification("n-dismissed"), notification("n-read")),
+            alreadyDelivered = suppression,
+        )
+        assertTrue(plan.toShow.isEmpty())
+        assertEquals(listOf("n-dismissed", "n-read"), plan.alreadyDelivered.map { it.id })
+    }
+
+
+    @Test
+    fun `用户终态动作在 delivered 缓存淘汰后仍抑制同一 id`() {
+        val suppression = redeliverySuppressionIds(
+            persistedDelivered = emptySet(),
+            terminalUserActionIds = setOf("n-evicted-terminal"),
+            activeNotificationTags = emptySet(),
+        )
+        val plan = DeliveryPlanner.plan(
+            nowMillis = now,
+            pending = listOf(notification("n-evicted-terminal")),
+            alreadyDelivered = suppression,
+        )
+        assertTrue(plan.toShow.isEmpty())
+        assertEquals(listOf("n-evicted-terminal"), plan.alreadyDelivered.map { it.id })
+    }
+
+    @Test
+    fun `仅 delivered 且通知栏活着才抑制重投`() {
+        val activeSuppression = redeliverySuppressionIds(
+            persistedDelivered = setOf("n-active"),
+            terminalUserActionIds = emptySet(),
+            activeNotificationTags = setOf("n-active"),
+        )
+        val activePlan = DeliveryPlanner.plan(
+            nowMillis = now,
+            pending = listOf(notification("n-active")),
+            alreadyDelivered = activeSuppression,
+        )
+        assertTrue(activePlan.toShow.isEmpty())
+        assertEquals(listOf("n-active"), activePlan.alreadyDelivered.map { it.id })
+
+        val inactiveSuppression = redeliverySuppressionIds(
+            persistedDelivered = setOf("n-inactive"),
+            terminalUserActionIds = emptySet(),
+            activeNotificationTags = emptySet(),
+        )
+        val inactivePlan = DeliveryPlanner.plan(
+            nowMillis = now,
+            pending = listOf(notification("n-inactive")),
+            alreadyDelivered = inactiveSuppression,
+        )
+        assertEquals(listOf("n-inactive"), inactivePlan.toShow.map { it.notification.id })
+    }
+
+    @Test
+    fun `通知栏状态读取失败时保守使用完整持久化缓存`() {
+        val suppression = redeliverySuppressionIds(
+            persistedDelivered = setOf("n-unknown-active-state"),
+            terminalUserActionIds = emptySet(),
+            activeNotificationTags = null,
+        )
+        val plan = DeliveryPlanner.plan(
+            nowMillis = now,
+            pending = listOf(notification("n-unknown-active-state")),
+            alreadyDelivered = suppression,
+        )
+        assertTrue(plan.toShow.isEmpty())
+        assertEquals(listOf("n-unknown-active-state"), plan.alreadyDelivered.map { it.id })
     }
 
     @Test

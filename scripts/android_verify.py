@@ -124,6 +124,8 @@ class Runner:
         self._app_locale_was_set = False
         self._server_db_initialized = False
         self._network_disabled = False
+        self._network_mutated = False
+        self._initial_radio_state: tuple[str, str] | None = None
         self._app_mutated = False
 
     def find_adb(self, explicit: str | None) -> str:
@@ -191,7 +193,17 @@ class Runner:
         raise SystemExit("adb device is locked; unlock it once or use the stock emulator without an existing screen credential")
 
 
+    def capture_radio_state(self) -> None:
+        if self._initial_radio_state is not None:
+            return
+        wifi = self.shell("settings get global wifi_on", check=False).strip()
+        data = self.shell("settings get global mobile_data", check=False).strip()
+        if wifi in ("0", "1") and data in ("0", "1"):
+            self._initial_radio_state = (wifi, data)
+
     def set_network_enabled(self, enabled: bool) -> None:
+        self.capture_radio_state()
+        self._network_mutated = True
         desired = ("1", "1") if enabled else ("0", "0")
         action = "enable" if enabled else "disable"
         for _ in range(4):
@@ -209,6 +221,13 @@ class Runner:
                         return
                 time.sleep(0.5)
         raise Failure(f"could not {'restore' if enabled else 'disable'} emulator Wi-Fi/mobile-data connectivity")
+
+    def restore_radio_state(self) -> None:
+        desired = self._initial_radio_state or ("1", "1")
+        self.shell(f"svc wifi {'enable' if desired[0] == '1' else 'disable'}", check=False)
+        self.shell(f"svc data {'enable' if desired[1] == '1' else 'disable'}", check=False)
+        self._network_disabled = desired == ("0", "0")
+        self._network_mutated = False
 
     def api(self, method: str, path: str, payload: dict[str, Any] | None = None, timeout: int = 8) -> Any:
         if not self.base_url:
@@ -484,9 +503,16 @@ class Runner:
         self.set_edit_text(0, url)
         self.set_edit_text(1, token)
         # 软键盘会遮住 AlertDialog 底部的 SAVE；先按键收起键盘，再点保存。
-        self.hide_keyboard_if_shown()
-        self.tap_exact_text(["SAVE", "保存"])
-        time.sleep(0.8)
+        # 键盘收起动画期间第一次点 SAVE 可能落到旧坐标。不能把「点过」当成「存上」：
+        # 验证对话框真的关闭，没关闭就在当前布局上重试。
+        for attempt in range(3):
+            self.hide_keyboard_if_shown()
+            self.tap_exact_text(["SAVE", "保存"])
+            time.sleep(0.8)
+            texts = self.node_texts()
+            if "SAVE" not in texts and "保存" not in texts:
+                return
+        raise Failure("connection dialog did not close after SAVE; token rotation was not applied")
 
     def open_connection_dialog(self) -> None:
         self.scroll_to_text(["Change", "修改"], contains=False)
@@ -544,6 +570,16 @@ class Runner:
         raise Failure(f"notification not present in system notification manager: {text}")
 
     def expand_notifications(self) -> None:
+        # 长负例跑证期间屏幕可能超时熄灭； dumpsys 仍能证明通知在系统里，
+        # 但 input tap 不会落到通知上。只在需要时唤醒/划开无凭据 keyguard。
+        power = self.shell("dumpsys power", check=False)
+        if "mWakefulness=Awake" not in power:
+            self.shell("input keyevent 224", check=False)  # KEYCODE_WAKEUP
+            time.sleep(0.5)
+        trust = self.shell("dumpsys trust", check=False)
+        if "deviceLocked=1" in trust:
+            self.shell("input keyevent 82", check=False)  # KEYCODE_MENU: dismiss swipe keyguard
+            time.sleep(0.5)
         self.shell("cmd statusbar expand-notifications", check=False)
         time.sleep(1.0)
 
@@ -1533,8 +1569,8 @@ class Runner:
 
     def cleanup(self) -> None:
         try:
-            if self._network_disabled:
-                self.set_network_enabled(True)
+            if self._network_mutated:
+                self.restore_radio_state()
         except Exception:
             pass
         try:
@@ -1556,9 +1592,12 @@ class Runner:
         except Exception:
             pass
         try:
-            raw_mode = (self._night_mode or "").lower()
-            mode = "yes" if "yes" in raw_mode else "no" if "no" in raw_mode else "auto"
-            self.shell(f"cmd uimode night {mode}", check=False)
+            # 只有主题检查真的读取过原值才恢复；读取失败/未运行主题检查时不能把用户设备改成 auto。
+            if self._night_mode is not None:
+                raw_mode = self._night_mode.lower()
+                mode = "yes" if "yes" in raw_mode else "no" if "no" in raw_mode else "auto" if "auto" in raw_mode else None
+                if mode:
+                    self.shell(f"cmd uimode night {mode}", check=False)
         except Exception:
             pass
         self.stop_server()

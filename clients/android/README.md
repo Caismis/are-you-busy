@@ -35,7 +35,7 @@ clients/android/
 
 为什么要拆 `:core`：分类规则、心跳策略、队列语义这些东西**最容易写错，也最容易测**。
 把它们放在不依赖 Android 的模块里，`./gradlew :core:test` 在任意装了 JDK 17 的机器上就能跑，
-不需要 Android SDK；Android 运行时行为再由 `scripts/android-verify.sh` 在模拟器/真机上验证。
+不需要 Android SDK；Android 运行时行为再由 `scripts/android-verify.sh` / `scripts/android-reliability.sh` 在模拟器/真机上验证。
 
 ## 构建与测试
 
@@ -51,12 +51,12 @@ clients/android/
 
 当前状态：
 
-- `:core`：**109 个 JVM 单测全部通过**（分类、心跳、聚合、队列、投递计划、协议、时间、
+- `:core`：**120 个 JVM 单测，119 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
   连接测试判定、token 加密降级）。
-- `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个单测通过**（厂商识别、地址归一化、
+- `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个 debug 单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
 - API 34 模拟器 + 真实 Go server 的端到端验收已收敛到
-  `docs/VERIFICATION.md` 和仓库根目录 `scripts/android-verify.sh`。
+  `docs/VERIFICATION.md`、仓库根目录 `scripts/android-verify.sh` 和深度负例脚本 `scripts/android-reliability.sh`。
   能自动验证的项由脚本输出 `PASS/FAIL`；stock emulator 已覆盖真实 reboot，精确 15 分钟锁屏 soak 可用 `--include-soak` 自动化。国产 ROM 白名单和物理机长时间待机仍必须按文档手动验。
 
 ## 界面设计
@@ -121,8 +121,8 @@ healthz 失败就不再测 status——避免把「地址写错了」显示成�
 `BAD_URL` / `HEALTH_FAILED` / `UNAUTHORIZED` / `STATUS_BAD_STATUS` / `STATUS_FAILED` / `OK`。
 401/403 单独归类为「认证失败」，因为这是最常见的配置错误。
 
-测试在协程里跑，不阻塞 UI；超时 6 秒（比心跳客户端的 15 秒短——用户点了按钮在等）。
-使用**已保存的**地址和 token；「修改」对话框保存后，主界面按钮测的就是当前生效配置。
+测试在协程里跑，不阻塞 UI；单次连接/读取超时 6 秒、单次调用上限 12 秒（比心跳客户端的 15 秒读取超时短——用户点了按钮在等），healthz 与 status 两步顺序执行。
+主界面按钮使用**已保存的**地址和 token；「修改」对话框保存后，测的就是当前生效配置。
 
 ## token 加密存储
 
@@ -169,7 +169,7 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 ```
 每次心跳：
   采集 → 组装 RawSignal → 入队并落盘（先落盘再发，进程被杀不丢）
-       → 尝试批量发送（成功删除 / 网络失败退避 / 4xx 毒数据丢弃）
+       → 尝试批量发送（成功删除 / 网络失败退避 / 契约错误或明确不可重试 4xx 毒数据丢弃）
        → 按需拉 pending 通知 → 弹系统通知 → 入队 delivered ack
        → 按 HeartbeatPolicy 计算下次间隔（20s / 60s / 300s，失败指数退避）
 ```
@@ -196,13 +196,15 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    `confirmed` 不是独立 lifecycle state，客户端确认事实由正交的 `deliveryConfirmedAt` 表示；
    ACK 输入里的 `failed` 也不是状态，只会让 server 退回 `queued` 重试或最终 `expired`。
    Android 展示失败必须回 `failed`，server 才会重新入队。权限或通道不可用时，客户端不会再把未进通知栏的通知确认成 delivered。
-   如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队；
-   本地已展示过的重复投递不会再次弹通知，但会补确认 ACK，避免同一批通知无限重试。
+   如果 Android 在领取后崩溃、连 `delivered` ACK 都没发出，server 会在两分钟确认超时后重新入队。
+   重复投递时，本地持久化缓存只在对应系统通知仍活着的时候抑制再次弹出并补确认 ACK；
+   `force-stop` 会把应用通知从系统通知栏清掉，此时重投会恢复展示一次，否则 server 虽认为已确认、用户却什么都看不到。
+   但如果本地已持久化 `read`/`dismissed` 用户动作，用户终态证据优先；即使 ACK 丢失、通知栏为空，server 因租约重投时也不会再把这条通知弹出来，并会补发同一个终态 ACK 修正 server 状态。终态证据不参与 512 容量淘汰；它只由真实用户动作产生，避免已处理通知因缓存淘汰或 ACK 丢失重弹。`MainActivity` 是 exported launcher，notification id extra 不可信，所以真实通知点击会带由本机随机秘密派生、按通知 id 计算的本地鉴权 token；没有有效 token 的伪造 read 会被丢弃；合法用户终态动作本身不参与 512 条 delivered 缓存淘汰。
 5. ACK 入队后会立刻尝试 flush；失败后的周期性重试仍走本地省电退避，不像 Windows 那样把待确认 ACK 的下限压到 5 秒。
    这是有意取舍：手机锁屏时激进重试会耗电；server 租约会重新入队，重复投递会补确认，
-   即使 attempts 先耗尽、或恢复重排队后 `expiresAt` 到期形成管理性 `expired`，迟到的真实 ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。
+   即使 attempts 先耗尽、或恢复重排队后 `expiresAt` 到期形成管理性 `expired`，迟到的 `delivered`/`read`/`dismissed` ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。
    作为移动端更合适的优化，网络恢复/切换回调会把队列的下一次重试提前到当前时刻、立刻补发并强制拉一次通知；
-   它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。
+   它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。网络恢复时若真实 `dismissed` ACK 还没发出甚至已经丢失，租约重投也会被这条持久化终态证据抑制。
 
 仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 
@@ -224,12 +226,16 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 ```bash
 (cd clients/android && ./gradlew assembleDebug)
 ./scripts/android-verify.sh --artifacts artifacts/android-verify
+./scripts/android-reliability.sh --artifacts artifacts/android-reliability
 ```
 
-脚本覆盖：安装/启动、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
+`android-verify.sh` 覆盖：安装/启动、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
 触控目标、前台服务、电池/用量/通知状态、JobScheduler 排程/强制执行、覆盖安装恢复、SIGKILL 恢复，
 以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态。
 stock emulator 还会真实 `adb reboot` 验证 BOOT_COMPLETED 恢复；`--include-soak` 会执行精确 15 分钟 asleep+locked soak。
+
+`android-reliability.sh` 是更深的故障注入负例（需要可 root 的 emulator 和脚本托管 server）：真实 `am force-stop`
+后恢复、断网划掉通知后的网络回调补发、截断 outbox/去重缓存后的自愈，以及过期后和 512 容量边界的持久化去重。
 
 仍必须真机手动验的只有平台/硬件限制项：国产 ROM 白名单、物理机真实重启/长时间待机、Keystore 凭据变化。
 为什么不能自动化、在真机上按什么步骤验，都在 `docs/VERIFICATION.md`。

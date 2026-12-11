@@ -50,3 +50,4 @@ __pycache__/
 .env
 .env.local
 env.sh
+/artifacts/

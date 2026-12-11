@@ -19,7 +19,7 @@ type GetUserStatusInput struct{}
 type SetUserStateInput struct {
 	State            UserState  `json:"state" jsonschema:"State to set: deep_focus, working, idle, away, meeting, or sleeping."`
 	Interruptibility *float64   `json:"interruptibility,omitempty" jsonschema:"How interruptible the user is, 0.0-1.0. Omit to use a conservative default for the state."`
-	Until            *time.Time `json:"until,omitempty" jsonschema:"RFC3339 UTC time after which the override stops applying. Must be in the future. Omit for no expiry."`
+	Until            *time.Time `json:"until,omitempty" jsonschema:"RFC3339 time after which the override stops applying; numeric timezone offsets are accepted and normalized to UTC. Must be in the future. Omit for no expiry."`
 	Note             string     `json:"note,omitempty" jsonschema:"Optional reason for the override, shown to the user and stored for audit. Maximum 500 characters."`
 	AgentID          string     `json:"agentId,omitempty" jsonschema:"Optional. The acting agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
 }

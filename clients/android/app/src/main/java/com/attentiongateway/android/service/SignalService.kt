@@ -23,6 +23,8 @@ import com.attentiongateway.core.model.AckAction
 import com.attentiongateway.core.model.NotificationAck
 import com.attentiongateway.core.model.RawSignal
 import com.attentiongateway.core.notify.DeliveryPlanner
+import com.attentiongateway.core.notify.pendingTerminalUserAcks
+import com.attentiongateway.core.notify.redeliverySuppressionIds
 import com.attentiongateway.core.outbox.OutboxKind
 import com.attentiongateway.core.time.Rfc3339
 import kotlinx.coroutines.CoroutineScope
@@ -87,9 +89,11 @@ class SignalService : Service() {
                     runCatching {
                         val now = System.currentTimeMillis()
                         val container = agwContainer
+                        Log.d(TAG, "网络恢复/切换：开始立即补发队列并强制补拉通知")
                         container.outbox.use { it.retryNow(now) }
                         flushOutbox()
                         pollNotifications(ServiceState.current().screen?.active == true, now, force = true)
+                        Log.d(TAG, "网络恢复/切换：补发与补拉完成")
                     }.onFailure { Log.w(TAG, "网络恢复后的补发失败", it) }
                 }
             }
@@ -111,6 +115,12 @@ class SignalService : Service() {
             Log.e(TAG, "startForeground 失败", e)
         }
         registerScreenReceiver()
+        val startupOutbox = container.outbox.use { it.snapshot() }
+        Log.d(
+            TAG,
+            "服务启动：恢复本地队列 signals=${startupOutbox.items.count { it.kind == OutboxKind.SIGNAL }} " +
+                "acks=${startupOutbox.items.count { it.kind == OutboxKind.ACK }} deliveredIds=${container.delivered.size()}",
+        )
         skipInitialNetworkAvailable = connectivityManager.activeNetwork != null
         runCatching { connectivityManager.registerDefaultNetworkCallback(networkCallback) }
             .onFailure { Log.w(TAG, "注册网络回调失败", it) }
@@ -310,15 +320,43 @@ class SignalService : Service() {
                 // 必须用收到响应后的时间判断 deliverAfter/expiresAt，否则刚到期通知会被 deferred
                 // 且没有任何 ACK，最终只被租约反复恢复甚至过期。
                 val planNow = System.currentTimeMillis()
+                val persistedDelivered = container.delivered.snapshot()
+                val activeNotificationTags = container.dispatcher.activeNotificationTags()
+                val persistedTerminalActions = container.delivered.userActionSnapshot()
+                val outboxTerminalActions = container.outbox.use { pendingTerminalUserAcks(it.items()) }
+                val terminalUserActions = persistedTerminalActions.toMutableMap()
+                for ((id, action) in outboxTerminalActions) {
+                    if (terminalUserActions[id] != AckAction.DISMISSED) terminalUserActions[id] = action
+                }
+                if (activeNotificationTags == null) {
+                    Log.w(TAG, "系统通知栏状态读取失败，按完整持久化缓存保守去重")
+                }
+                val suppressionIds = redeliverySuppressionIds(
+                    persistedDelivered = persistedDelivered,
+                    terminalUserActionIds = terminalUserActions.keys,
+                    activeNotificationTags = activeNotificationTags,
+                )
+                val suppressedTerminal = result.value.filter { it.id in terminalUserActions.keys }
+                val pending = result.value.filterNot { it.id in terminalUserActions.keys }
                 val plan = DeliveryPlanner.plan(
                     nowMillis = planNow,
-                    pending = result.value,
-                    alreadyDelivered = container.delivered.snapshot(),
+                    pending = pending,
+                    // force-stop 会把应用通知从系统通知栏清掉。此时持久化 id 不能再 suppress，
+                    // 否则 server 认为已确认但用户什么都看不到；只有仍在通知栏里的 id 才用于去重。
+                    // activeNotificationTags 读取失败时 redeliverySuppressionIds 会保守退回完整缓存。
+                    alreadyDelivered = suppressionIds,
                 )
                 var ackQueued = false
+                for (n in suppressedTerminal) {
+                    val action = terminalUserActions.getValue(n.id)
+                    Log.d(TAG, "本地 ${action.wire} 终态证据抑制租约重投，补发该 ACK: ${n.id}")
+                    enqueueAck(n.id, action, planNow, null)
+                    ackQueued = true
+                }
                 for (request in plan.toShow) {
                     val shown = container.dispatcher.show(request)
                     if (shown) {
+                        Log.d(TAG, "通知已展示: ${request.notification.id}")
                         container.delivered.markDelivered(request.notification.id)
                         enqueueAck(request.notification.id, AckAction.DELIVERED, planNow, null)
                     } else {
@@ -333,6 +371,7 @@ class SignalService : Service() {
                 for (n in plan.alreadyDelivered) {
                     // server 领取时已经先标 delivered；重复下发通常意味着它在等确认重试。
                     // 本地确认这条确实弹出过，必须补 ACK，否则 server 会把可靠的投递误判成丢失。
+                    Log.d(TAG, "重复投递被本地持久化去重抑制，补发 delivered ACK: ${n.id}")
                     enqueueAck(n.id, AckAction.DELIVERED, planNow, null)
                     ackQueued = true
                 }

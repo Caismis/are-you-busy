@@ -30,7 +30,7 @@ class AppContainer(context: Context) {
      * 而且它接受**未保存的**地址和 token，方便用户在对话框里先试再存。
      */
     val connectionTester = ConnectionTester()
-    val dispatcher = NotificationDispatcher(appContext)
+    val dispatcher = NotificationDispatcher(appContext) { settings.notificationIntentSecret }
 
     /**
      * 分类器。目前只挂内置规则表。

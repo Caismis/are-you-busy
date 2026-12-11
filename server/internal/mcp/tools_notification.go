@@ -14,10 +14,10 @@ type SendNotificationInput struct {
 	Title          string         `json:"title" jsonschema:"Short, self-contained notification title. Required, 1-200 characters."`
 	Body           string         `json:"body,omitempty" jsonschema:"Optional notification body with details. Maximum 4000 characters."`
 	Priority       Priority       `json:"priority,omitempty" jsonschema:"urgent, high, normal (default), or low. Use urgent only for approval requests that block you or real failures."`
-	DeliveryPolicy DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"immediate, next_breakpoint (default), or batch. next_breakpoint waits for a natural pause in the user's work; low-priority notifications may use a bounded fallback that still respects busy states."`
+	DeliveryPolicy DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"immediate, next_breakpoint (default), or batch. next_breakpoint waits for a natural pause in the user's work; low-priority notifications may use a bounded fallback that still respects busy states. Urgent priority overrides next_breakpoint/batch waiting."`
 	Category       string         `json:"category,omitempty" jsonschema:"Optional caller-defined category such as task_done, approval, or error. Maximum 64 characters."`
-	DeliverAfter   *time.Time     `json:"deliverAfter,omitempty" jsonschema:"RFC3339 UTC earliest delivery time. Past values are treated as due now. Omit for no constraint."`
-	ExpiresAt      *time.Time     `json:"expiresAt,omitempty" jsonschema:"RFC3339 UTC deadline for completing delivery. Must be in the future. Queued or scheduled notifications expire after it; an actively delivered notification is not expired by this field alone."`
+	DeliverAfter   *time.Time     `json:"deliverAfter,omitempty" jsonschema:"RFC3339 earliest delivery time; numeric timezone offsets are accepted and normalized to UTC. Past values are treated as due now. Omit for no constraint."`
+	ExpiresAt      *time.Time     `json:"expiresAt,omitempty" jsonschema:"RFC3339 deadline for completing delivery; numeric timezone offsets are accepted and normalized to UTC. Must be in the future. Queued or scheduled notifications expire after it; an actively delivered notification is not expired by this field alone."`
 	TargetDevice   string         `json:"targetDevice,omitempty" jsonschema:"Optional device id to target; empty means any of the user's devices."`
 	Metadata       map[string]any `json:"metadata,omitempty" jsonschema:"Optional JSON object with machine-readable context, echoed back unchanged. Maximum 8 KiB."`
 	AgentID        string         `json:"agentId,omitempty" jsonschema:"Optional. The source agent always comes from your Agent credential. If you set this, it must equal your authenticated agent id, otherwise the call is rejected."`
@@ -33,7 +33,7 @@ type ListNotificationsInput struct {
 	State       NotificationState `json:"state,omitempty" jsonschema:"Only return notifications in this state: queued, scheduled, delivered, read, dismissed, expired, or cancelled. Omit for all states."`
 	SourceAgent string            `json:"sourceAgent,omitempty" jsonschema:"Only return notifications submitted by this agent id. Omit for all agents."`
 	Priority    Priority          `json:"priority,omitempty" jsonschema:"Only return notifications with this priority: urgent, high, normal, or low. Omit for all priorities."`
-	Since       *time.Time        `json:"since,omitempty" jsonschema:"Only return notifications created at or after this RFC3339 UTC time."`
+	Since       *time.Time        `json:"since,omitempty" jsonschema:"Only return notifications created at or after this RFC3339 time; numeric timezone offsets are accepted and normalized to UTC."`
 	Limit       int               `json:"limit,omitempty" jsonschema:"Maximum number to return, 1-100. Defaults to 20."`
 }
 
@@ -45,9 +45,9 @@ type UpdateNotificationInput struct {
 	Title          *string         `json:"title,omitempty" jsonschema:"New title, 1-200 characters."`
 	Body           *string         `json:"body,omitempty" jsonschema:"New body, up to 4000 characters. Pass an empty string to clear it."`
 	Priority       *Priority       `json:"priority,omitempty" jsonschema:"New priority: urgent, high, normal, or low."`
-	DeliveryPolicy *DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"New delivery policy: immediate, next_breakpoint, or batch."`
-	DeliverAfter   *time.Time      `json:"deliverAfter,omitempty" jsonschema:"New earliest delivery time, RFC3339 UTC."`
-	ExpiresAt      *time.Time      `json:"expiresAt,omitempty" jsonschema:"New RFC3339 UTC deadline for completing delivery. Must be in the future."`
+	DeliveryPolicy *DeliveryPolicy `json:"deliveryPolicy,omitempty" jsonschema:"New delivery policy: immediate, next_breakpoint, or batch. Urgent priority overrides next_breakpoint/batch waiting."`
+	DeliverAfter   *time.Time      `json:"deliverAfter,omitempty" jsonschema:"New earliest delivery time as RFC3339; numeric timezone offsets are accepted and normalized to UTC."`
+	ExpiresAt      *time.Time      `json:"expiresAt,omitempty" jsonschema:"New RFC3339 deadline for completing delivery; numeric timezone offsets are accepted and normalized to UTC. Must be in the future."`
 	Metadata       map[string]any  `json:"metadata,omitempty" jsonschema:"New metadata object, up to 8 KiB. An empty object clears it."`
 }
 

@@ -38,6 +38,22 @@ export AGW_TOKEN=<网关访问凭证>
 
 外部 server 模式下 token 必须从 `AGW_TOKEN`/`AGW_VERIFY_TOKEN` 环境变量读取，不能作为命令行参数传递；脚本也不能模拟「server 停机后恢复」和「领取后无 ACK 恢复」，对应两项会 SKIP；要跑完整端到端测试请让脚本托管 server。
 
+## 深度可靠性负例
+
+`android-verify.sh` 是行为验收矩阵；在此之上还有一套更深的故障注入脚本：
+
+```bash
+(cd clients/android && ./gradlew assembleDebug)
+./scripts/android-reliability.sh --artifacts artifacts/android-reliability
+```
+
+它必须使用可 `adb root` 的 emulator 和脚本托管的真实 server，因为它要读写应用私有持久化文件、真实 `am force-stop`，并直接改 SQLite 制造租约/重复投递场景；因此不接受外部 server，也会拒绝 `--server-url`/`--app-server-url`（后者否则可能把 emulator 指到 live gateway）。它不绕过生产的 20 秒心跳/60 秒通知轮询 watermark，完整一轮通常是几分钟到十几分钟。每项输出 `PASS/FAIL`，日志和 `android-reliability-results.json` 写入 artifacts：
+
+1. **force-stop 恢复**：先让通知真实展示并确认，再注入 server 重复投递；`am force-stop` 会清掉系统通知栏，所以第一次重投必须恢复展示一次，通知仍活着时的第二次重投必须被持久化去重 suppress。这里按用户要求显式重启服务来验证持久化恢复；这不声称 force-stop 后 Android 会自动复活应用（平台仍要求用户重新打开）。随后离线划掉通知，验证同一条 ACK 和杀进程前采集信号在第二次 force-stop/restart 后仍在 outbox，并由网络恢复回调送出。
+2. **网络恢复 ACK 补发**：同时关闭 Wi-Fi/移动数据后真实划掉一条通知，确认 ACK 只留在本地 outbox 且 server 状态不变；先在 race 通知首次展示前伪造 exported launcher 的 read intent，断言没有有效点击 token 的 id 不会沉淀终态证据或 ACK；再注入 server 重入队并精确删除本地 dismissed ACK，确定性制造「ACK 永久丢失后的租约重投」。恢复网络后必须看到网络回调日志和持久化终态证据抑制重投日志，已划掉通知不得重弹，且客户端要补发 dismissed ACK 修正 server；第一阶段的 ACK 与下一条通知补拉要在 20 秒内完成，不能靠自然 60 秒轮询碰巧通过。
+3. **持久化损坏自愈**：先断网让 outbox 真实积压至少一条 signal，再把 `files/outbox.json` 和 `shared_prefs/agw_delivered.xml` 都截成半截，重启后不崩溃、损坏 outbox 被隔离成 `.corrupt` 并重建，损坏的 SharedPreferences 由 Android 丢弃后重建；未确认通知不能靠本地缓存静默消失，必须由 server 租约重新投递并确认。
+4. **去重边界**：真实展示三条边界通知；其中一条注入「最后一次领取未确认且 attempts 耗尽」，让 server 的真实租约恢复任务把它转成 `expired`，再模拟同 id 的迟到重复投递。随后注入 513 条持久化 id。容量 512 恢复时应只淘汰最旧一条：仍在缓存中的 expired id 和另一条不得重弹，最旧一条允许重投一次；伪造点开不得把它从通知栏清掉或沉淀证据；轮换 gateway token 后真实点开这条通知仍必须通过点击 token 持久化 read，最终缓存仍保持 512 条。
+
 ## 结果语义
 
 - `PASS`：脚本实际观察到了预期行为，不只是编译通过。
@@ -78,10 +94,14 @@ export AGW_TOKEN=<网关访问凭证>
 | 锁屏 15 分钟心跳继续 | stock emulator 已自动化 | 加 `--include-soak` 后执行 `15-minute locked-screen keep-alive soak`：脚本临时设置 PIN `0000`，确认 `asleep + deviceLocked=1`，15 分钟内持续观察前台服务并要求 server `lastSeenAt` 推进，最后清除 PIN。因墙钟成本默认 SKIP；物理机不自动改锁屏凭据 |
 | 重启后自动恢复 | stock emulator 已自动化 | `phone reboot auto-recovery` 执行真实 `adb reboot`，等待 `sys.boot_completed=1` 后观察 `BootReceiver` 拉起前台服务；物理机出于安全 SKIP。OEM 是否放行 BOOT_COMPLETED 仍不能由 stock emulator 证明 |
 | 最近任务划掉后恢复 | 手动/需区分语义 | 划掉不等于强杀；stock 上服务通常不死。若进程真被杀，看门狗最坏约 15 分钟，不是 2–3 分钟保证 |
+| force-stop 后 ACK/采集信号持久化恢复 | 已自动化 | `scripts/android-reliability.sh` 的 `force-stop restart preserves signals/ACKs and persistent dedupe` |
+| 断网划掉通知后的网络回调补发/补拉 | 已自动化 | `scripts/android-reliability.sh` 的 `network recovery callback replays offline ACK and pulls` |
+| outbox/去重缓存半截文件自愈 | 已自动化 | `scripts/android-reliability.sh` 的 `corrupted outbox/cache self-heals without losing unconfirmed notification` |
+| 过期后重复投递与 512 容量淘汰边界 | 已自动化 | `scripts/android-reliability.sh` 的 `delivered-id dedupe expiry and 512-capacity boundaries` |
 | 正常通知展示并 ack delivered | 已自动化 | `E2E urgent delivery and user swipe dismissal` 的前半段同时检查系统通知栏 |
 | 用户划掉通知后 ack dismissed | 已自动化 | 同一项实际展开通知栏并滑动 |
 | 关闭通知权限后 failed/requeue，恢复权限后 delivered | 已自动化 | `E2E permission denial requeues and grant delivers` |
-| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据。脚本先用 warmup 通知刷新 poll watermark，再离线划掉它并要求 dismissed ACK 留在本地 outbox；恢复后 20 秒内该 ACK 必须送达、下一条通知必须 delivered，因此验证的是网络恢复回调的补发/补拉，而不是碰巧等到自然轮询；物理机 SKIP 避免误伤用户网络 |
+| 设备断网/重连不静默丢通知 | 已自动化 | `E2E device network reconnect does not lose notification`；在模拟器同时关闭/恢复 Wi-Fi 和移动数据。脚本先用 warmup 通知刷新 poll watermark，再离线划掉它并要求 dismissed ACK 留在本地 outbox；恢复后 20 秒内该 ACK 必须送达、下一条通知必须 delivered，因此验证的是网络恢复回调的补发/补拉，而不是碰巧等到自然轮询；`scripts/android-reliability.sh` 还会注入 server 重入队 + 本地删除 dismissed ACK，确定性制造「ACK 永久丢失后的租约重投」，断言持久化终态证据会抑制重弹并补发 ACK；物理机 SKIP 避免误伤用户网络 |
 | server 停机/恢复不静默丢通知 | 已自动化 | `E2E server outage does not silently lose notification` |
 | 领取后设备死亡/无任何 ACK | 已自动化 | `E2E claim-without-ACK recovery`；脚本用托管 server 数据库做故障注入，把一次 claim 回写成 `delivery_confirmed_at` 为空且超时，随后必须看到重新入队/再领取/客户端确认。server 另有真实 HTTP API 端到端测试覆盖达到最大 attempts 后 expired、终态边界和迟到 ACK 例外 |
 | urgent 立即进入可投递 vs normal 等 breakpoint | 已自动化 | `E2E urgent immediate vs normal breakpoint`；用显式 deep_focus 关闭窗口，再用真实 Android 切应用打开 breakpoint。Android 拉取本身文档化为亮屏 60 秒一轮，所以“立即”指 server 侧不再等待 breakpoint，不承诺秒级 push |
@@ -95,7 +115,7 @@ API 34 stock emulator 已覆盖：
 - 使用情况访问能用 `appops` 改变并被应用 `onResume` 正确刷新；
 - 15 分钟 JobScheduler 看门狗已注册，强制执行能把停止的服务拉起；
 - 覆盖安装触发 `MY_PACKAGE_REPLACED` 后服务恢复；
-- root 杀掉进程后 stock Android 的 `START_STICKY` 能快速重建服务；
+- root 杀掉进程后，`START_STICKY` 或已排程 watchdog 的强制生产路径能恢复服务（脚本结果会区分实际走的是哪条）；
 - 真实 `adb reboot` 后 `BOOT_COMPLETED` 能拉起前台服务；
 - 显式加 `--include-soak` 时，15 分钟 asleep+locked 状态下服务和心跳仍存活。
 

@@ -15,9 +15,9 @@ Agent 完成任务就发通知，不管你在写代码、开会还是睡觉。**
 
 ```text
 Windows / Android ──原始信号──▶ Attention Gateway ──融合状态──▶ Agent (MCP)
-       ▲                             │  └─ breakpoint 择时投递 ─┘
-       └────────择时投递通知──────────┘
-                                 └──▶ WebUI 观察/测试
+       ▲                              │
+       └────breakpoint 择时投递───────┤
+                                      └────▶ WebUI 观察/测试
 ```
 
 最快把 server 跑起来（已 clone 本仓库、装了 Go）：
@@ -136,6 +136,7 @@ go build -o agw-agent ./cmd/agw-agent
 完整接入验收：
 
 ```bash
+# 回到仓库根目录
 bash scripts/mcp-agent-onboarding.sh
 ```
 
@@ -255,18 +256,21 @@ bash scripts/mcp-agent-onboarding.sh
 # 跨端契约一致性
 node scripts/check-contract.js
 
-# Windows 真机租约/崩溃恢复/可访问性/发布 zip smoke
-powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
-powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
-powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
-powershell -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1
-powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
-
 # Android artifact、覆盖安装、可靠性、可访问性
 ./scripts/build-android-release.sh artifacts/android-selfuse
 ./scripts/test-android-selfuse-overwrite.sh artifacts/android-selfuse-overwrite
 ./scripts/android-reliability.sh
 ./scripts/android-accessibility-audit.sh
+```
+
+Windows 真机验收在 PowerShell 里跑：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1
+powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 ```
 
 | 部分 | 当前验证摘要 |

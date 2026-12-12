@@ -118,7 +118,8 @@ def node_binary() -> str:
     if nvm_versions.exists():
         def version_key(path):
             return tuple(int(part) for part in path.name.lstrip("v").split(".") if part.isdigit())
-        candidates.extend(sorted((p / "bin" / exe for p in nvm_versions.iterdir() if p.is_dir()), key=lambda p: version_key(p.parent.parent), reverse=True))
+        versions = sorted((p for p in nvm_versions.iterdir() if p.is_dir()), key=version_key, reverse=True)
+        candidates.extend(p / "bin" / exe for p in versions)
     found = which_or(candidates)
     if not found:
         raise RuntimeError("node not found in PATH or common local toolchain locations")
@@ -150,6 +151,7 @@ class Harness:
         self.args = args
         self.root_artifacts = Path(args.artifacts).resolve()
         self.artifacts = self.root_artifacts / ("run-" + ts() + "-" + secrets.token_hex(3))
+        self.artifact_dir_preexisting = self.artifacts.exists()
         self.evidence_dir = self.artifacts / "evidence"
         self.bin_dir = self.artifacts / "bin"
         self.artifacts.mkdir(parents=True, exist_ok=True)
@@ -177,6 +179,8 @@ class Harness:
         self.node = node_binary()
 
     def fresh_environment_step(self):
+        if self.artifact_dir_preexisting:
+            raise RuntimeError(f"artifact directory already existed before the run: {self.artifacts}")
         paths = [self.db, self.config_a, self.config_b]
         existing = [str(p) for p in paths if p.exists()]
         if existing:

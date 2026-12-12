@@ -79,8 +79,8 @@
     <string name="diag_last_upload_title">最近一次成功上报</string>
     <string name="diag_contribution_title">本机对判断的影响</string>
     <string name="diag_contribution_waiting">等待首次读取网关状态</string>
-    <string name="diag_contribution_unsupported">网关版本过旧，不提供贡献明细</string>
-    <string name="diag_contribution_missing">当前解释中没有这台设备</string>
+    <string name="diag_contribution_unsupported">网关版本过旧，未提供贡献明细；参与度未知</string>
+    <string name="diag_contribution_missing">当前没有影响判断 · 网关没有可解释的本机信号</string>
     <string name="diag_contribution_value">权重 %1$d%% · %2$s</string>
     <string name="diag_contribution_not_participating">当前没有影响判断 · 权重 0%% · %1$s</string>
     <string name="contrib_reason_primary_state">决定当前状态</string>

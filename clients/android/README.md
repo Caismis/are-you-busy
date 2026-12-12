@@ -243,7 +243,8 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    作为移动端更合适的优化，网络恢复/切换回调会把队列的下一次重试提前到当前时刻、立刻补发并强制拉一次通知；
    它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。网络恢复时若真实 `dismissed` ACK 还没发出甚至已经丢失，租约重投也会被这条持久化终态证据抑制。
 6. `GET /api/v1/status`：诊断区按通知轮询同一节奏读取 `deviceContributions`，只提取本设备的 `weight` / `contributionReason`。
-   该字段是 additive：旧 server 不返回时 UI 显示“网关版本过旧”，不是报错；新 server 返回空数组或没有本设备时显示“当前解释中没有这台设备”。
+   参与判断只按统一口径执行：有本机条目且 `weight > 0` 才算参与；`weight = 0` 或未找到本机条目都是未参与，不用本地上报时间或客户端自造阈值替代。
+   该字段是 additive：旧 server 不返回时 UI 显示“参与度未知”，不是报错；新 server 返回空数组或没有本设备时显示“当前没有影响判断 · 网关没有可解释的本机信号”。
    reason/state 在客户端按字符串保留，server 未来新增枚举值不会让旧客户端解析崩溃；`weight=0` 会明确显示“当前没有影响判断”和排除原因。
 
 仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。

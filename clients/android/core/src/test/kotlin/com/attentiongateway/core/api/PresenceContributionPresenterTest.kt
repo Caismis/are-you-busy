@@ -22,6 +22,18 @@ class PresenceContributionPresenterTest {
     }
 
     @Test
+    fun `participation is strict positive weight rather than a local freshness threshold`() {
+        assertEquals(
+            ContributionDisplayState.PARTICIPATING,
+            PresenceContributionPresenter.present(true, 0.0001, "supporting_signal").state,
+        )
+        assertEquals(
+            ContributionDisplayState.NOT_PARTICIPATING,
+            PresenceContributionPresenter.present(true, -0.0001, "invalid_signal").state,
+        )
+    }
+
+    @Test
     fun `zero weight is explicit non participation and preserves the exclusion reason`() {
         val display = PresenceContributionPresenter.present(true, 0.0, "stale_signal")
 

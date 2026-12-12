@@ -90,8 +90,8 @@
     <string name="diag_last_upload_title">Last successful report</string>
     <string name="diag_contribution_title">This device\'s influence</string>
     <string name="diag_contribution_waiting">Waiting for the first gateway status response</string>
-    <string name="diag_contribution_unsupported">Gateway is too old to report contribution details</string>
-    <string name="diag_contribution_missing">The gateway did not report this device in the current explanation</string>
+    <string name="diag_contribution_unsupported">Gateway is too old to report contribution details; participation is unknown</string>
+    <string name="diag_contribution_missing">Not influencing the decision · the gateway has no explainable signal from this device</string>
     <string name="diag_contribution_value">Weight %1$d%% · %2$s</string>
     <string name="diag_contribution_not_participating">Not influencing the decision · weight 0%% · %1$s</string>
     <string name="contrib_reason_primary_state">decides the current state</string>

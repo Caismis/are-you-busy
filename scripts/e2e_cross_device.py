@@ -101,9 +101,28 @@ def which_or(candidates):
 
 def go_binary() -> str:
     exe = "go.exe" if IS_WIN else "go"
-    found = which_or(["go", Path.home() / "repos/tools/gotar/go/bin" / exe])
+    found = which_or([
+        "go",
+        Path.home() / "tools/go/bin" / exe,
+        Path.home() / "repos/tools/gotar/go/bin" / exe,
+    ])
     if not found:
-        raise RuntimeError("go not found in PATH")
+        raise RuntimeError("go not found in PATH or common local toolchain locations")
+    return found
+
+
+def node_binary() -> str:
+    exe = "node.exe" if IS_WIN else "node"
+    candidates = ["node", Path("/usr/local/bin") / exe]
+    nvm_versions = Path.home() / ".nvm/versions/node"
+    if nvm_versions.exists():
+        def version_key(path):
+            return tuple(int(part) for part in path.name.lstrip("v").split(".") if part.isdigit())
+        versions = sorted((p for p in nvm_versions.iterdir() if p.is_dir()), key=version_key, reverse=True)
+        candidates.extend(p / "bin" / exe for p in versions)
+    found = which_or(candidates)
+    if not found:
+        raise RuntimeError("node not found in PATH or common local toolchain locations")
     return found
 
 
@@ -131,7 +150,8 @@ class Harness:
     def __init__(self, args):
         self.args = args
         self.root_artifacts = Path(args.artifacts).resolve()
-        self.artifacts = self.root_artifacts / ("run-" + ts())
+        self.artifacts = self.root_artifacts / ("run-" + ts() + "-" + secrets.token_hex(3))
+        self.artifact_dir_preexisting = self.artifacts.exists()
         self.evidence_dir = self.artifacts / "evidence"
         self.bin_dir = self.artifacts / "bin"
         self.artifacts.mkdir(parents=True, exist_ok=True)
@@ -156,6 +176,20 @@ class Harness:
         self.config_a = self.artifacts / "mcp-agent-a.json"
         self.config_b = self.artifacts / "mcp-agent-b.json"
         self.go = go_binary()
+        self.node = node_binary()
+
+    def fresh_environment_step(self):
+        if self.artifact_dir_preexisting:
+            raise RuntimeError(f"artifact directory already existed before the run: {self.artifacts}")
+        paths = [self.db, self.config_a, self.config_b]
+        existing = [str(p) for p in paths if p.exists()]
+        if existing:
+            raise RuntimeError(f"first-run artifacts are not fresh: {existing}")
+        if len(self.device_token) < 32:
+            raise RuntimeError("device token was not independently generated")
+        return "fresh artifact directory, fresh SQLite path and random device credential", {
+            "artifactDir": str(self.artifacts), "database": str(self.db), "deviceTokenLength": len(self.device_token),
+        }
 
     def log(self, message):
         print(f"INFO {message}", file=sys.stderr, flush=True)
@@ -220,16 +254,19 @@ class Harness:
             env["JAVA_HOME"] = str(jdk)
             env["PATH"] = str(jdk / "bin") + os.pathsep + env.get("PATH", "")
 
-        def gobuild(cwd, out, pkg):
-            run_cmd([self.go, "build", "-o", out, pkg], cwd=cwd, timeout=300)
+        def gobuild(cwd, out, pkg, build_env=None):
+            run_cmd([self.go, "build", "-o", out, pkg], cwd=cwd, timeout=300, env=build_env)
 
         agw = self.bin_dir / ("agw" + EXE)
         cred = self.bin_dir / ("agw-cred" + EXE)
-        win = self.bin_dir / ("agw-windows" + EXE)
+        win = self.bin_dir / "agw-windows.exe"
         mcp = self.bin_dir / ("mcpclient" + EXE)
         gobuild(ROOT / "server", agw, "./cmd/agw")
         gobuild(ROOT / "server", cred, "./cmd/agw-agent")
-        gobuild(ROOT / "clients/windows", win, "./cmd/agw-agent")
+        win_env = env.copy()
+        if not IS_WIN:
+            win_env.update({"GOOS": "windows", "GOARCH": "amd64"})
+        gobuild(ROOT / "clients/windows", win, "./cmd/agw-agent", build_env=win_env)
         gobuild(ROOT / "scripts/mcp-onboarding-client", mcp, ".")
         apk = Path(self.args.apk).resolve()
         if not apk.exists():
@@ -281,19 +318,39 @@ class Harness:
         self.win_delivery = spool_dir / "delivered-notifications.json"
         log_path = self.artifacts / "windows-agent.log"
         env = os.environ.copy()
-        env["AGW_CONFIG"] = str(self.artifacts / "windows-config.json")
+        config_path = self.artifacts / "windows-config.json"
+        env["AGW_CONFIG"] = str(config_path)
+        config_path.write_text(json.dumps({
+            "server": self.base,
+            "deviceId": self.windows_device,
+            "token": "redacted",
+            "pollInterval": "5s",
+        }, indent=2), encoding="utf-8")
         outlog = open(self.artifacts / "windows-agent-stdout.log", "w", encoding="utf-8")
-        args = [str(self.windows_exe), "-server", self.base, "-token", self.device_token,
-                "-device-id", self.windows_device, "-spool", str(self.win_spool),
-                "-poll-interval", "5s", "-active-interval", "5s", "-idle-interval", "5s",
-                "-http-timeout", "3s", "-log-level", "debug", "-log-file", str(log_path), "-no-gui"]
+        if IS_WIN:
+            mode = "real-windows-agent"
+            args = [str(self.windows_exe), "-server", self.base, "-token", self.device_token,
+                    "-device-id", self.windows_device, "-spool", str(self.win_spool),
+                    "-poll-interval", "5s", "-active-interval", "5s", "-idle-interval", "5s",
+                    "-http-timeout", "3s", "-log-level", "debug", "-log-file", str(log_path), "-no-gui"]
+        else:
+            # e2e-first-run is explicitly allowed to script the Windows side when the host
+            # is not Windows. The Windows binary above is still cross-compiled as a build
+            # assertion; this simulator then exercises the same wire protocol and ACK contract.
+            mode = "scripted-windows-protocol-simulator"
+            args = [sys.executable, str(ROOT / "scripts/e2e_windows_simulator.py"),
+                    "--server", self.base, "--token", self.device_token,
+                    "--device-id", self.windows_device, "--store", str(self.win_delivery),
+                    "--log", str(log_path), "--poll-interval", "2"]
         self.windows_proc = subprocess.Popen(args, cwd=str(self.artifacts), env=env,
                                              stdout=outlog, stderr=subprocess.STDOUT)
         self.procs.append((self.windows_proc, outlog))
         time.sleep(1)
         if self.windows_proc.poll() is not None:
-            raise RuntimeError(f"Windows agent exited early with {self.windows_proc.returncode}; see {log_path}")
-        return f"deviceId={self.windows_device} log={log_path}", {"log": str(log_path)}
+            raise RuntimeError(f"Windows client exited early with {self.windows_proc.returncode}; see {log_path}")
+        return f"mode={mode} deviceId={self.windows_device} log={log_path}", {
+            "mode": mode, "log": str(log_path), "config": str(config_path), "windowsBinary": str(self.windows_exe),
+        }
 
     def find_android_tools(self):
         sdk = android_sdk()
@@ -455,7 +512,7 @@ class Harness:
             spec["chromePath"] = self.args.chrome_path
         spec_path = self.artifacts / ("webui-probe-" + expected_state + ".json")
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
-        out = run_cmd(["node", str(ROOT / "scripts/webui-cross-device-probe.js"), spec_path], timeout=40)
+        out = run_cmd([self.node, str(ROOT / "scripts/webui-cross-device-probe.js"), spec_path], timeout=40)
         return json.loads(out)
 
     def fusion_state_step(self):
@@ -631,10 +688,11 @@ class Harness:
 
     def run(self):
         try:
+            self.step("create fresh first-run environment", self.fresh_environment_step)
             self.step("build real server, clients and MCP helper", self.build_step)
             self.step("start real server", self.start_server_step)
             self.step("issue two independent Agent credentials", self.issue_step)
-            self.step("start real Windows agent", self.start_windows_step)
+            self.step("start configured Windows client", self.start_windows_step)
             self.step("boot/configure real Android emulator client", self.android_step)
             self.step("Windows and Android signals reach the same server", self.devices_step)
             self.step("conflicting device signals fuse to one consistent state", self.fusion_state_step)

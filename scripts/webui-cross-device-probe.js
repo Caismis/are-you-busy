@@ -41,7 +41,10 @@ function findChrome() {
   } else if (process.platform === 'darwin') {
     candidates.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
   } else {
-    candidates.push('/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser');
+    candidates.push(
+      path.join(os.homedir(), '.local/bin/google-chrome'),
+      '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    );
   }
   return candidates.find((p) => p && fs.existsSync(p)) || '';
 }

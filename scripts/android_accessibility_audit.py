@@ -223,6 +223,10 @@ class AccessibilityRunner(av.Runner):
 
         # 打开保活详情页。这个按钮使用独立文案，而不是和连接「修改」共用标签：
         # 200% 字体下控件可能换到下一行，靠几何位置找按钮既脆弱也不是用户语义。
+        # 必须先 relaunch 回顶部：scroll_to_text 只会向下滚，而上面的 collect 循环
+        # 可能已经把视口滚过这个按钮；按钮在内容里的绝对位置随配置状态变化，不能赌。
+        self.relaunch()
+        self.wait_text(["Collection", "采集"], timeout=10)
         button = self.scroll_to_text(["View guide", "查看指引"], max_swipes=8)
         self.tap_node(button)
         self.wait_text(["Keep-alive settings", "保活设置"], timeout=8)

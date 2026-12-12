@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG GO_IMAGE=golang:1.27-bookworm
+ARG GO_IMAGE=golang:1.27.5-bookworm
 ARG RUNTIME_IMAGE=alpine:3.21
 FROM ${GO_IMAGE} AS build
 

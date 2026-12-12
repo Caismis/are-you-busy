@@ -1,9 +1,11 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +144,33 @@ func TestPollShowsAndAcks(t *testing.T) {
 	}
 	if rec.Req.Error != "" {
 		t.Errorf("unexpected error in ack: %q", rec.Req.Error)
+	}
+}
+
+func TestMalformedNotificationLogDoesNotExposeTitle(t *testing.T) {
+	var logbuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logbuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	secret := "private appointment details"
+	src := &fakeSource{lists: [][]protocol.Notification{{protocol.Notification{Title: secret}}}}
+	w, _, ack, notifier := newTestWorker(t, Options{
+		Source:   src,
+		Acker:    &fakeAcker{},
+		Notifier: &fakeNotifier{},
+		Logger:   logger,
+	})
+
+	if _, _, err := w.Poll(context.Background()); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	logs := logbuf.String()
+	if strings.Contains(logs, secret) {
+		t.Fatalf("log exposed malformed notification title: %q", logs)
+	}
+	if !strings.Contains(logs, "titleLength") {
+		t.Fatalf("log should retain non-content diagnostics, got %q", logs)
+	}
+	if len(notifier.shown) != 0 || len(ack.acks) != 0 {
+		t.Fatalf("malformed notification should neither show nor ack: shown=%v acks=%v", notifier.shown, ack.acks)
 	}
 }
 

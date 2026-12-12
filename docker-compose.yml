@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: server/Dockerfile
       args:
-        GO_IMAGE: ${GO_IMAGE:-golang:1.27-bookworm}
+        GO_IMAGE: ${GO_IMAGE:-golang:1.27.5-bookworm}
         RUNTIME_IMAGE: ${RUNTIME_IMAGE:-alpine:3.21}
     image: attention-gateway/agw:dev
     restart: unless-stopped

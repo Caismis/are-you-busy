@@ -183,7 +183,8 @@ func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 	var errs []error
 	for _, n := range res.Notifications {
 		if n.ID == "" {
-			w.logger.Warn("skip notification without id", "title", n.Title)
+			// 标题可能包含通知正文级别的隐私信息；诊断只需要知道存在畸形条目，不能把内容写进日志。
+			w.logger.Warn("skip notification without id", "titleLength", len(n.Title))
 			continue
 		}
 		if w.isSeen(n.ID, now) {

@@ -33,7 +33,8 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            // 自用分发 artifact 就来自 debug variant；versionName 必须和 release tag 对齐，
+            // 不能只在文件名里伪装成正式版本。
             signingConfig = signingConfigs.getByName("selfuseDebug")
         }
         release {
@@ -77,8 +78,8 @@ dependencies {
     implementation(libs.okhttp)
 
     // token 加密存储（MasterKey + AES256_GCM）。
-    // 用 1.1.0-alpha06 而不是 1.0.0：1.0.0 的 EncryptedSharedPreferences 在
-    // Android 12+ 上存在已知的「密钥损坏后无法恢复」问题，alpha06 修了并加了 setKeyScheme。
+    // 用 1.1.0 稳定版而不是 1.0.0：1.0.0 的 EncryptedSharedPreferences 在
+    // Android 12+ 上存在已知的「密钥损坏后无法恢复」问题，1.1.x 修了并加了 setKeyScheme。
     implementation(libs.androidx.security.crypto)
 
     testImplementation(libs.junit)

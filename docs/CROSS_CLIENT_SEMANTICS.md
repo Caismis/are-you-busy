@@ -32,7 +32,7 @@
 | Server | 生成 `DeviceContribution.weight/reason` | `presence.Engine.Explain` 与状态融合使用同一次输入和同一套评估 |
 | WebUI | 新 server：`c.weight > 0` | 设备计数和每台设备的 current/stale 徽标都走这个判定 |
 | Windows | 新 server：`c.Supported && c.Present && c.Weight > 0` | 设置窗口显示完整 weight + reason；托盘显示紧凑 weight。`Supported` 用来区分旧 server 字段缺失 |
-| Android | main 当前还没有 contribution UI | 对称接入必须使用同一条规则：有本机条目且 `weight > 0`；不能另用本地上报时间或自造阈值替代 |
+| Android | 新 server：有本机条目且 `weight > 0` | 诊断区显示完整 weight + reason；`supported` 用来区分旧 server 字段缺失，不能另用本地上报时间或自造阈值替代 |
 
 Windows 文案必须显式区分：
 
@@ -92,7 +92,7 @@ Server 的 presence 默认值：
 | WebUI（旧 server fallback） | 用 10 分钟估算；现在以 `serverTime/computedAt` 为参照，不用浏览器本地时钟 | 这是兼容性估算，UI 明确写「Older gateway / 网关版本较旧」，不能当成精确口径 |
 | Windows contribution | 不用本地阈值，直接显示 server weight/reason | 无 |
 | Windows 托盘「最近未上报」 | `max(1min, 2 × deepIdleInterval)` | 这是本地**上报健康**容忍窗口，不是 presence 过期阈值 |
-| Android contribution（接入后） | 必须使用 server weight/reason | 不能用心跳间隔自行判断参与 |
+| Android contribution | 不用本地阈值，直接显示 server weight/reason | 不能用心跳间隔自行判断参与 |
 | Android 心跳 | 解锁 20s、锁屏 60s、熄屏 5min；稳定长用可降频，失败退避 | 这是采集/省电节奏，不是 presence 过期阈值 |
 
 Android 的 `90s` usage-stats fallback、`10min` long-use threshold，以及 Windows 的通知 dedupe TTL、测试数据，都不是 presence 展示阈值，不能拿来解释「是否参与判断」。
@@ -121,7 +121,7 @@ WebUI 为了兼容旧 server 保留 10 分钟估算，但文案明确是估算�
 | Windows 没有向用户解释 weight/reason | 设置窗显示完整中英文案，托盘显示紧凑 weight，并保持 tooltip 128 UTF-16 单元上限 |
 | WebUI 旧 server fallback 用浏览器本地时钟估算 10 分钟边界 | 已改为优先用同一响应里的 `serverTime/computedAt`，避免浏览器时钟偏差影响估算 |
 | Windows 托盘「最近未上报」容易被误读成 server presence 过期 | 本文明确它是本地上报健康窗口 `max(1min, 2 × deepIdleInterval)`，不是 presence `StaleWindow` |
-| Android main 当前未消费 contribution | 本文把对称接入的硬性口径固定下来；实现侧必须使用同一 `weight > 0` 判定 |
+| Android contribution 初版用反向的 `weight <= 0` 表达未参与，对合法 0–1 权重等价但不是统一判定式 | 已改为显式 `weight > 0` 才算参与，零/负/异常值都不会误算成参与 |
 
 ## 6. 验收规则
 

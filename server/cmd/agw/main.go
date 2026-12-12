@@ -36,6 +36,7 @@ import (
 
 	"github.com/attention-gateway/server/internal/api"
 	"github.com/attention-gateway/server/internal/breakpoint"
+	"github.com/attention-gateway/server/internal/fileperm"
 	"github.com/attention-gateway/server/internal/mcp"
 	"github.com/attention-gateway/server/internal/mcptransport"
 	"github.com/attention-gateway/server/internal/notify"
@@ -45,6 +46,8 @@ import (
 )
 
 func main() {
+	fileperm.RestrictProcessUmask()
+
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 

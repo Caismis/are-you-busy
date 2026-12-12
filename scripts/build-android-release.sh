@@ -45,14 +45,32 @@ cp "$src" "$artifact"
 )
 
 apksigner=""
+aapt=""
 for sdk_root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/android-sdk" "/usr/local/lib/android/sdk"; do
   [[ -d "$sdk_root/build-tools" ]] || continue
   candidate="$(find "$sdk_root/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n 1)"
-  if [[ -n "$candidate" ]]; then
+  if [[ -n "$candidate" && -z "$apksigner" ]]; then
     apksigner="$candidate"
+  fi
+  candidate="$(find "$sdk_root/build-tools" -maxdepth 2 -type f -name aapt 2>/dev/null | sort -V | tail -n 1)"
+  if [[ -n "$candidate" && -z "$aapt" ]]; then
+    aapt="$candidate"
+  fi
+  if [[ -n "$apksigner" && -n "$aapt" ]]; then
     break
   fi
 done
+
+if [[ -z "$aapt" ]]; then
+  echo "FAIL: aapt not found; cannot prove APK versionCode/versionName" >&2
+  exit 1
+fi
+# awk 读完整输出而不是 head 提前关管道；否则 pipefail 下 aapt 收到 SIGPIPE 会误报失败。
+badging="$("$aapt" dump badging "$artifact" 2>/dev/null | awk 'NR==1')"
+if [[ "$badging" != *"versionCode='$version_code'"* || "$badging" != *"versionName='$version_name'"* ]]; then
+  echo "FAIL: APK version metadata mismatch: $badging; want versionCode='$version_code' versionName='$version_name'" >&2
+  exit 1
+fi
 
 echo "APK: $artifact"
 echo "SHA256: $(cut -d' ' -f1 "$artifact.sha256")"

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -329,6 +330,48 @@ func TestSignalValidation(t *testing.T) {
 		if obj(resp, "error") == nil {
 			t.Errorf("case %d: missing error body: %v", i, resp)
 		}
+	}
+}
+
+func TestSignalRequestBoundaries(t *testing.T) {
+	h := newAPIHarness(t)
+
+	signalArray := func(n int) string {
+		var b strings.Builder
+		b.WriteByte('[')
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			fmt.Fprintf(&b, `{"deviceId":"win-%d","signals":{}}`, i)
+		}
+		b.WriteByte(']')
+		return b.String()
+	}
+
+	code, body := h.call(http.MethodPost, "/api/v1/signals", signalArray(maxSignalsPerRequest))
+	if code != http.StatusAccepted || num(body, "accepted") != maxSignalsPerRequest {
+		t.Fatalf("exactly %d signals = %d %v, want 202", maxSignalsPerRequest, code, body)
+	}
+
+	code, body = h.call(http.MethodPost, "/api/v1/signals", signalArray(maxSignalsPerRequest+1))
+	if code != http.StatusBadRequest {
+		t.Fatalf("%d signals = %d %v, want 400", maxSignalsPerRequest+1, code, body)
+	}
+
+	edge := baseTime.Add(maxObservedSkew).UTC().Format(time.RFC3339)
+	code, body = h.call(http.MethodPost, "/api/v1/signals", fmt.Sprintf(
+		`{"deviceId":"win-edge","platform":"windows","observedAt":%q,"signals":{}}`, edge))
+	if code != http.StatusAccepted {
+		t.Fatalf("observedAt exactly at skew boundary = %d %v, want 202", code, body)
+	}
+
+	code, body = h.call(http.MethodPost, "/api/v1/signals", strings.Repeat(" ", int(MaxBodyBytes)+1))
+	if code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize body = %d %v, want 413", code, body)
+	}
+	if got := obj(body, "error")["code"]; got != "body_too_large" {
+		t.Fatalf("oversize error code = %v, want body_too_large", got)
 	}
 }
 

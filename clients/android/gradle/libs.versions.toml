@@ -6,7 +6,7 @@ serialization = "1.7.3"
 androidxCore = "1.13.1"
 appcompat = "1.7.0"
 lifecycle = "2.8.6"
-securityCrypto = "1.1.0-alpha06"
+securityCrypto = "1.1.0"
 okhttp = "4.12.0"
 junit = "4.13.2"
 

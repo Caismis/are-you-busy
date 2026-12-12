@@ -49,7 +49,34 @@ func Open(path string) (*Store, error) {
 		"&_pragma=journal_mode(WAL)" +
 		"&_pragma=synchronous(NORMAL)" +
 		"&_pragma=foreign_keys(1)"
-	return open(dsn)
+	st, err := open(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := restrictDatabaseFiles(path); err != nil {
+		st.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// restrictDatabaseFiles 把 SQLite 主库和 WAL 侧车文件收紧到 owner-only。
+// 库存有前台应用、通知正文和 Agent 凭证 hash；默认 umask 产生的 0644 会让同机
+// 其他用户直接读到这些隐私数据。WAL/SHM 在第一次迁移写入后已经存在；不存在时跳过，
+// 下次启动 Open 会再次收紧。
+func restrictDatabaseFiles(path string) error {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if _, err := os.Stat(p); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("store: stat database file %q: %w", p, err)
+		}
+		if err := os.Chmod(p, 0o600); err != nil {
+			return fmt.Errorf("store: restrict database file %q permissions: %w", p, err)
+		}
+	}
+	return nil
 }
 
 var memoryCounter atomic.Uint64

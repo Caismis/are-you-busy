@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,10 +52,13 @@ func TestSubmitDefaultsAndValidation(t *testing.T) {
 	}
 
 	bad := []SubmitInput{
-		{SourceAgent: "x"},                                 // 没有内容
-		{Title: "x", Priority: "asap"},                     // 优先级非法
-		{Title: "x", DeliveryPolicy: "whenever"},           // 策略非法
-		{Title: "x", ExpiresAt: ptr(t0.Add(-time.Minute))}, // 已过期
+		{SourceAgent: "x"}, // 没有内容
+		{Title: strings.Repeat("x", maxTitleRunes+1)},                                           // 标题超长
+		{Title: "x", Body: strings.Repeat("x", maxBodyRunes+1)},                                 // 正文超长
+		{Title: "x", Metadata: map[string]any{"padding": strings.Repeat("x", maxMetadata)}},     // metadata 超长
+		{Title: "x", Priority: "asap"},                                                          // 优先级非法
+		{Title: "x", DeliveryPolicy: "whenever"},                                                // 策略非法
+		{Title: "x", ExpiresAt: ptr(t0.Add(-time.Minute))},                                      // 已过期
 		{Title: "x", DeliverAfter: ptr(t0.Add(time.Hour)), ExpiresAt: ptr(t0.Add(time.Minute))}, // 顺序错误
 		{Title: "x", DeliverAfter: ptr(t0.Add(time.Hour)), ExpiresAt: ptr(t0.Add(time.Hour))},   // 相等没有投递窗口
 	}

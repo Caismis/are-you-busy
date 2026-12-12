@@ -23,7 +23,7 @@ Windows / Android ──原始信号──▶ Attention Gateway ──融合状�
 最快把 server 跑起来（已 clone 本仓库、装了 Go）：
 
 ```bash
-cd server && AGW_TOKEN=dev-token AGW_TZ=Asia/Shanghai go run ./cmd/agw
+cd server && AGW_TOKEN=dev-token AGW_ADDR=127.0.0.1:8787 AGW_TZ=Asia/Shanghai go run ./cmd/agw
 ```
 
 打开 <http://127.0.0.1:8787/ui/>，输入 `dev-token`。要一条命令证明三端真的能跑通，用 [`scripts/e2e-first-run.sh`](scripts/e2e-first-run.sh)。
@@ -229,10 +229,10 @@ server/          Go 单体服务（SQLite，无其他中间件）
 clients/
   windows/       键鼠/前台应用/锁屏采集 + 托盘通知
   android/       前台应用/锁屏采集 + 保活
-docs/            架构约定、部署、语义口径与可用性审计
+docs/            架构约定、部署、语义口径、健康度总检与发布清单
 ```
 
-架构铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。通知模型是 7 个 lifecycle states 加正交 `deliveryConfirmedAt`；`confirmed` / `failed` 都不是独立状态。三端错误文案对照见 [docs/ERROR_COPY.md](docs/ERROR_COPY.md)；连接健康、presence 参与判断和信号新鲜度口径见 [docs/CROSS_CLIENT_SEMANTICS.md](docs/CROSS_CLIENT_SEMANTICS.md)。
+架构铁律见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。通知模型是 7 个 lifecycle states 加正交 `deliveryConfirmedAt`；`confirmed` / `failed` 都不是独立状态。三端错误文案对照见 [docs/ERROR_COPY.md](docs/ERROR_COPY.md)；连接健康、presence 参与判断和信号新鲜度口径见 [docs/CROSS_CLIENT_SEMANTICS.md](docs/CROSS_CLIENT_SEMANTICS.md)。项目剩余风险见 [docs/PROJECT_HEALTH.md](docs/PROJECT_HEALTH.md)，发版操作手册见 [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)。
 
 ### 一条命令的最终验收
 
@@ -338,7 +338,7 @@ bash ../scripts/check-benchmarks.sh
 Fastest local server:
 
 ```bash
-cd server && AGW_TOKEN=dev-token AGW_TZ=Asia/Shanghai go run ./cmd/agw
+cd server && AGW_TOKEN=dev-token AGW_ADDR=127.0.0.1:8787 AGW_TZ=Asia/Shanghai go run ./cmd/agw
 ```
 
 Open <http://127.0.0.1:8787/ui/> and enter `dev-token`. For one-command end-to-end proof, run `bash scripts/e2e-first-run.sh`.

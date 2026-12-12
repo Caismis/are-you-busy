@@ -21,10 +21,13 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/attention-gateway/server/internal/fileperm"
 	"github.com/attention-gateway/server/internal/store"
 )
 
 func main() {
+	fileperm.RestrictProcessUmask()
+
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "agw-agent: %v\n", err)
 		os.Exit(1)

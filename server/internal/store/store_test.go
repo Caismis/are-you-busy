@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -49,6 +51,28 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 	if version != len(migrations) {
 		t.Fatalf("version after reopen = %d", version)
+	}
+}
+
+func TestOpenRestrictsDatabaseFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod does not provide POSIX owner-only semantics on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "agw.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat %s: %v", p, err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("%s mode = %o, want 600", p, got)
+		}
 	}
 }
 
@@ -121,6 +145,97 @@ func TestMigrationV3AddsDeliveryConfirmationToExistingDB(t *testing.T) {
 	}
 	if attempts["old-fifth"] != 4 || attempts["old-second"] != 2 {
 		t.Fatalf("legacy delivered attempts = %v, want fifth capped to 4 and second unchanged", attempts)
+	}
+}
+
+func TestOpenRejectsCorruptDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agw.db")
+	if err := os.WriteFile(path, []byte("not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err == nil {
+		st.Close()
+		t.Fatal("open corrupt database succeeded; want explicit error")
+	}
+}
+
+func TestMigrationV1ToCurrentPreservesUserData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agw.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(migrations[0]); err != nil {
+		db.Close()
+		t.Fatalf("apply v1 fixture: %v", err)
+	}
+	seed := []string{
+		`INSERT INTO raw_signals (device_id, platform, observed_at, received_at, payload)
+		 VALUES ('win-1', 'windows', '2026-01-01T00:00:00.000000Z', '2026-01-01T00:00:01.000000Z', '{"foregroundApp":"code.exe"}')`,
+		`INSERT INTO devices (device_id, platform, first_seen_at, last_seen_at, last_observed_at, last_payload)
+		 VALUES ('win-1', 'windows', '2026-01-01T00:00:01.000000Z', '2026-01-01T00:00:01.000000Z', '2026-01-01T00:00:00.000000Z', '{"foregroundApp":"code.exe"}')`,
+		`INSERT INTO status_snapshots (computed_at, state, source, payload)
+		 VALUES ('2026-01-01T00:00:02.000000Z', 'working', 'inferred', '{"state":"working"}')`,
+		`INSERT INTO notifications (
+		   id, source_agent, title, body, priority, delivery_policy, category, state,
+		   target_device, deliver_after, expires_at, scheduled_for, delivered_at,
+		   read_at, dismissed_at, attempts, last_error, metadata, created_at, updated_at
+		 ) VALUES (
+		   'n-1', 'agent-a', 'preserve me', 'sensitive body', 'normal', 'immediate', '', 'queued',
+		   '', NULL, NULL, NULL, NULL, NULL, NULL, 0, '', '{"k":"v"}',
+		   '2026-01-01T00:00:03.000000Z', '2026-01-01T00:00:03.000000Z'
+		 )`,
+		`INSERT INTO agents (agent_id, name, platform, description, capabilities, created_at, last_seen_at)
+		 VALUES ('agent-a', 'Agent A', 'test', '', NULL, '2026-01-01T00:00:04.000000Z', '2026-01-01T00:00:04.000000Z')`,
+		`INSERT INTO messages (id, from_agent, to_agent, subject, body, state, created_at, read_at, metadata)
+		 VALUES ('m-1', 'agent-a', 'agent-b', 'subject', 'mailbox body', 'unread', '2026-01-01T00:00:05.000000Z', NULL, NULL)`,
+		`PRAGMA user_version = 1`,
+	}
+	for _, q := range seed {
+		if _, err := db.Exec(q); err != nil {
+			db.Close()
+			t.Fatalf("seed v1 fixture: %v\n%s", err, q)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("open v1 fixture with current migrations: %v", err)
+	}
+	defer st.Close()
+	var version int
+	if err := st.DB().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != len(migrations) {
+		t.Fatalf("version = %d, want %d", version, len(migrations))
+	}
+
+	checks := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{"raw signal payload", `SELECT payload FROM raw_signals WHERE device_id='win-1'`, `{"foregroundApp":"code.exe"}`},
+		{"status snapshot", `SELECT state FROM status_snapshots`, "working"},
+		{"notification title", `SELECT title FROM notifications WHERE id='n-1'`, "preserve me"},
+		{"notification body", `SELECT body FROM notifications WHERE id='n-1'`, "sensitive body"},
+		{"agent name", `SELECT name FROM agents WHERE agent_id='agent-a'`, "Agent A"},
+		{"message body", `SELECT body FROM messages WHERE id='m-1'`, "mailbox body"},
+	}
+	for _, tc := range checks {
+		var got string
+		if err := st.DB().QueryRow(tc.query).Scan(&got); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

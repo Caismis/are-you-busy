@@ -374,9 +374,6 @@ check('presence explanation contract stays explicit and additive', () => {
   assert(androidPresenter.includes('weight > 0.0'), 'Android participation must use the same weight > 0 rule as WebUI/Windows');
   const androidUi = read('clients/android/app/src/main/java/com/attentiongateway/android/ui/MainActivity.kt');
   assert(androidUi.includes('diag_contribution_not_participating'), 'Android UI must explain zero-weight non-participation');
-  const androidPresenter = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/PresenceContributionDisplay.kt');
-  assert(androidPresenter.includes('weight > 0.0'),
-    'Android participation decision must be strict server weight > 0, not a local freshness threshold');
   for (const reason of constValues(presenceConsts, reasonNames)) {
     assert(androidUi.includes(`"${reason}" ->`),
       `Android UI missing exact server contributionReason mapping for ${reason}`);

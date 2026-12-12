@@ -275,7 +275,7 @@ powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 | Windows | 9 个包单测（含 `-race`）+ Windows Server 2022 真机设置窗/托盘/配置热更新/退出清理 + 租约、崩溃恢复、UIA、zip smoke |
 | Android | JVM 单测（除显式 fixture-dependent SKIP 外全绿）+ API 34 emulator UI/保活/通知 + 可靠性负例、可访问性、固定签名覆盖安装 |
 | WebUI | `check-webui.js` + server API 只读契约测试 + 真实浏览器 cross-device probe |
-| 跨端 | `check-contract.js` 20 项 + `e2e-first-run.sh` / `e2e-cross-device.sh` |
+| 跨端 | `check-contract.js` 21 项 + `e2e-first-run.sh` / `e2e-cross-device.sh` |
 
 CI 每次 push 和 PR 跑单测、lint、构建、server 全链路验证、跨端契约和 deployment smoke，并上传 Windows/Android 可分发 artifact。性能 benchmark 只在热路径 PR、手动或每周任务运行。
 

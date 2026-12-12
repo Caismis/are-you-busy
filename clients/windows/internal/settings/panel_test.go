@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	gatewayapi "github.com/attention-gateway/client-windows/internal/api"
 	"github.com/attention-gateway/client-windows/internal/config"
 )
 
@@ -193,8 +194,8 @@ func TestStatusBarContents(t *testing.T) {
 	}
 	tt := f.render(t)
 
-	verdict, detail := StatusLine(LangZH, f.status.st, testNow)
-	if verdict != T(LangZH, MsgStatusConnected) {
+	verdict, detail := StatusLine(LangZH, f.store.Get(), f.status.st, testNow)
+	if verdict != T(LangZH, MsgTrayOK) {
 		t.Errorf("verdict = %q", verdict)
 	}
 	if detail != "2 台设备 · 最近上报 12 秒前" {
@@ -210,7 +211,7 @@ func TestStatusBarContents(t *testing.T) {
 	f.status.st = Status{LastError: "dial tcp: connection refused"}
 	f.panel.Touch()
 	tt.Advance(0)
-	if !tt.HasText(T(LangZH, MsgStatusDisconnected)) {
+	if !tt.HasText(T(LangZH, MsgTrayDisconnected)) {
 		t.Errorf("status bar did not switch to disconnected: %q", tt.Texts())
 	}
 
@@ -220,6 +221,133 @@ func TestStatusBarContents(t *testing.T) {
 	tt.Advance(0)
 	if !tt.HasText(T(LangZH, MsgStatusSpoolEmpty)) {
 		t.Errorf("empty spool text missing: %q", tt.Texts())
+	}
+}
+
+func TestStatusGuidanceMatchesTrayStates(t *testing.T) {
+	newConfigured := func(t *testing.T) *panelFixture {
+		f := newFixture(t, config.Overrides{})
+		return f
+	}
+
+	t.Run("unconfigured names the missing required field and hides contribution noise", func(t *testing.T) {
+		f := newConfigured(t)
+		cfg := f.store.Get()
+		cfg.Token = ""
+		if _, err := f.store.Save(cfg); err != nil {
+			t.Fatal(err)
+		}
+		tt := f.render(t)
+		for _, want := range []string{
+			T(LangZH, MsgTrayUnconfigured),
+			T(LangZH, MsgNextUnconfigured, T(LangZH, MsgToken)),
+		} {
+			if !tt.HasText(want) {
+				t.Errorf("missing %q; texts: %q", want, tt.Texts())
+			}
+		}
+		if tt.HasText(T(LangZH, MsgContributionLoading)) {
+			t.Errorf("unconfigured state should not show presence noise: %q", tt.Texts())
+		}
+	})
+
+	t.Run("waiting tells the user setup is done", func(t *testing.T) {
+		f := newConfigured(t)
+		tt := f.render(t)
+		if !tt.HasText(T(LangZH, MsgStatusWaiting)) || !tt.HasText(T(LangZH, MsgNextWaiting)) {
+			t.Errorf("waiting guidance missing: %q", tt.Texts())
+		}
+	})
+
+	t.Run("unauthorized points at the token", func(t *testing.T) {
+		f := newConfigured(t)
+		f.status.st = Status{LastError: "api: POST /api/v1/signals: status 401", LastErrorKind: gatewayapi.ErrUnauthorized}
+		tt := f.render(t)
+		if !tt.HasText(T(LangZH, MsgTrayDisconnected)) || !tt.HasText(T(LangZH, MsgNextDisconnectedToken)) {
+			t.Errorf("token guidance missing: %q", tt.Texts())
+		}
+		if tt.HasText(T(LangZH, MsgContributionLoading)) {
+			t.Errorf("unfetched presence explanation should not become permanent noise: %q", tt.Texts())
+		}
+	})
+
+	t.Run("network failure points at gateway address", func(t *testing.T) {
+		f := newConfigured(t)
+		f.status.st = Status{LastError: "connectex: connection refused", LastErrorKind: gatewayapi.ErrConnectionRefused}
+		tt := f.render(t)
+		if !tt.HasText(T(LangZH, MsgNextDisconnectedAddress)) {
+			t.Errorf("address guidance missing: %q", tt.Texts())
+		}
+	})
+
+	t.Run("stale and ok are explicit", func(t *testing.T) {
+		f := newConfigured(t)
+		f.status.st = Status{Connected: true}
+		tt := f.render(t)
+		if !tt.HasText(T(LangZH, MsgTrayStale)) || !tt.HasText(T(LangZH, MsgNextStale)) {
+			t.Errorf("stale guidance missing: %q", tt.Texts())
+		}
+
+		f.status.st = Status{Connected: true, LastReport: testNow.Add(-10 * time.Second)}
+		f.panel.Touch()
+		tt.Advance(0)
+		if !tt.HasText(T(LangZH, MsgTrayOK)) || !tt.HasText(T(LangZH, MsgNextOK)) {
+			t.Errorf("ok guidance missing: %q", tt.Texts())
+		}
+	})
+}
+
+func TestRequiredProgressFollowsInput(t *testing.T) {
+	f := newFixture(t, config.Overrides{})
+	tt := f.render(t)
+	if !tt.HasText(T(LangZH, MsgRequiredReady)) {
+		t.Fatalf("complete draft did not show ready guidance: %q", tt.Texts())
+	}
+
+	// 清空访问凭证：进度提示必须立即指出最少还差哪一项，不等点保存。
+	if err := tt.Click(T(LangZH, MsgToken)); err != nil {
+		t.Fatal(err)
+	}
+	tt.HoldModifiers(ui.Ctrl)
+	tt.Key(ui.Ctrl, ui.KeyA)
+	tt.HoldModifiers(0)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	want := T(LangZH, MsgRequiredMissing, T(LangZH, MsgToken))
+	if !tt.HasText(want) {
+		t.Fatalf("missing required-progress text %q; texts: %q", want, tt.Texts())
+	}
+
+	if err := tt.Click(T(LangZH, MsgSave)); err != nil {
+		t.Fatal(err)
+	}
+	msg := T(LangZH, MsgSaveFailed, T(LangZH, MsgErrTokenRequired))
+	if !tt.HasText(msg) {
+		t.Errorf("missing empty-token validation %q; texts: %q", msg, tt.Texts())
+	}
+}
+
+func TestUnconfiguredNextStepFollowsUnsavedInput(t *testing.T) {
+	f := newFixture(t, config.Overrides{})
+	cfg := f.store.Get()
+	cfg.Token = ""
+	if _, err := f.store.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	tt := f.render(t)
+	if !tt.HasText(T(LangZH, MsgNextUnconfigured, T(LangZH, MsgToken))) {
+		t.Fatalf("missing initial token guidance: %q", tt.Texts())
+	}
+
+	// 输入还没保存时，托盘分类仍然是「未配置」；但下一步不应再说
+	// 「填写访问凭证」，而应明确只剩保存这一步。
+	typeInto(t, tt, T(LangZH, MsgToken), "typed-token")
+	tt.Frame()
+	if !tt.HasText(T(LangZH, MsgNextUnconfiguredGeneric)) {
+		t.Errorf("unsaved complete draft did not switch to save guidance: %q", tt.Texts())
+	}
+	if tt.HasText(T(LangZH, MsgNextUnconfigured, T(LangZH, MsgToken))) {
+		t.Errorf("stale fill-token guidance remained after typing: %q", tt.Texts())
 	}
 }
 
@@ -590,17 +718,17 @@ func TestControllerStatusAndLanguage(t *testing.T) {
 
 func TestStatusLineAges(t *testing.T) {
 	st := Status{Connected: true, LastReport: testNow.Add(-90 * time.Second), Devices: 1}
-	verdict, detail := StatusLine(LangEN, st, testNow)
-	if verdict != "Connected" || !strings.Contains(detail, "1 device") || !strings.Contains(detail, "1 min ago") {
+	verdict, detail := StatusLine(LangEN, configuredConfig(), st, testNow)
+	if verdict != "Connected, reporting normally" || !strings.Contains(detail, "1 device") || !strings.Contains(detail, "1 min ago") {
 		t.Errorf("en status = %q / %q", verdict, detail)
 	}
 	st.LastReport = testNow.Add(-3 * time.Hour)
-	_, detail = StatusLine(LangZH, st, testNow)
+	_, detail = StatusLine(LangZH, configuredConfig(), st, testNow)
 	if !strings.Contains(detail, "3 小时前") {
 		t.Errorf("hours detail = %q", detail)
 	}
 	st.LastReport = time.Time{}
-	_, detail = StatusLine(LangZH, st, testNow)
+	_, detail = StatusLine(LangZH, configuredConfig(), st, testNow)
 	if !strings.Contains(detail, "从未") {
 		t.Errorf("never detail = %q", detail)
 	}

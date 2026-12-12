@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -13,6 +14,8 @@ type Stats struct {
 	LastSuccess time.Time
 	LastErrorAt time.Time
 	LastError   string
+	// LastErrorKind 是统一错误语义，供设置窗口指出应检查哪一项配置。
+	LastErrorKind ErrorKind
 	// Devices 是网关上报过的设备数（来自 /api/v1/status，探测失败时保留上一次）。
 	Devices int
 	// Contribution* 是同一台网关对本机参与 presence 判断的解释。
@@ -192,10 +195,17 @@ func (d *Dynamic) record(err error) {
 	if err == nil {
 		d.stats.LastSuccess = now
 		d.stats.LastError = ""
+		d.stats.LastErrorKind = ""
 		d.stats.connected = true
 	} else {
 		d.stats.LastErrorAt = now
 		d.stats.LastError = err.Error()
+		var he *HTTPError
+		if errors.As(err, &he) {
+			d.stats.LastErrorKind = ClassifyHTTP(he.StatusCode, ServerErrorCode(he.Body))
+		} else {
+			d.stats.LastErrorKind = ClassifyError(err)
+		}
 		d.stats.connected = false
 	}
 	d.mu.Unlock()

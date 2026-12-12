@@ -3,13 +3,13 @@ package settings
 // 设置窗口的面板：MyGo 原生 UI（github.com/egoist/mygo/ui），按 docs/DESIGN.md 的四段结构组织。
 //
 //	┌─ 状态条（常驻）──────────────────────────────────────────────┐
-//	│ ● 已连接 · 12 台设备 · 最近上报 12 秒前 · 本地缓存 3 条  [中|EN] │
+//	│ ● 已连接，上报正常 · 细节 · 缓存              [中|EN] │
 //	│                                            [测试连接] [保存] │
 //	└────────────────────────────────────────────────────────────┘
-//	┌─ 连接 ─────────────────────────────────────────────────────┐
+//	┌─ 必填：连接 ───────────────────────────────────────────────┐
 //	│ 网关地址 / 访问凭证（👁 显示隐藏） / 设备标识   左说明 · 右控件 │
 //	└────────────────────────────────────────────────────────────┘
-//	┌─ 采集节奏 ─────────────────────────────────────────────────┐
+//	┌─ 可选：采集节奏 ───────────────────────────────────────────┐
 //	│ [活动时][空闲时][离开后] 三个间隔卡片组                       │
 //	│ 通知拉取间隔 Slider + 数字读数 · 日志级别 Segmented           │
 //	└────────────────────────────────────────────────────────────┘
@@ -245,23 +245,30 @@ func bindInterval(text *ui.Signal[string], num *ui.Signal[float64]) {
 	})
 }
 
-// statusBar 是常驻状态条：第一行结论 + 细节，第二行是操作。
+// trayState 用当前生效配置和运行时状态算出与托盘完全一致的五态。
+func (p *Panel) trayState(now time.Time) TrayState {
+	return ClassifyTray(p.ctrl.store.Get(), p.ctrl.Status(), now)
+}
+
+// statusBar 是常驻状态条：第一眼给结论、细节、下一步；操作固定在底部一行。
 func (p *Panel) statusBar(b *binder) {
 	lang := p.lang()
 
 	ui.Column().Style(stCard, s.Gap(space2)).Children(func() {
-		// 第一行：● 结论 · 细节（状态色只用在圆点和结论文字上）。
+		// 第一行：● 结论 · 细节。结论和托盘 tooltip 使用同一个 ClassifyTray 五态，
+		// 用户拿托盘和窗口互相印证时不会看到两套说法。
 		ui.Row().Style(s.Gap(space2), s.Align(s.Center)).Children(func() {
 			ui.Box().Style(s.Dynamic(func() s.Attr {
 				p.live.Get()
-				return stStatusDot(statusDotColor(p.ctrl.Status().Color()))
+				return stStatusDot(statusDotColor(statusColorForTray(p.trayState(b.time.Get()))))
 			}))
 			ui.Text(func() string {
 				p.live.Get()
-				return statusVerdict(p.lang(), p.ctrl.Status())
+				return trayStateText(p.lang(), p.trayState(b.time.Get()))
 			}).Style(s.Dynamic(func() s.Attr {
 				p.live.Get()
-				return s.Of(stPlain, s.FontWeight(s.Semibold), s.TextColor(statusTextColor(p.ctrl.Status().Color())))
+				color := statusTextColor(statusColorForTray(p.trayState(b.time.Get())))
+				return s.Of(stPlain, s.FontWeight(s.Semibold), s.TextColor(color))
 			}))
 			ui.Text(func() string {
 				// 依赖时钟 + live：相对时间每秒走，状态变化时立即更新。
@@ -273,15 +280,27 @@ func (p *Panel) statusBar(b *binder) {
 				return SpoolText(p.lang(), p.ctrl.Status().SpoolCount)
 			}).Style(s.Of(stMuted, s.NoShrink(true)))
 		})
-		// 第二行：presence 贡献。这里显示的是 server 融合判断中的本机角色，
+		// 第二行：下一步。空配置、凭证错误、地址/网络错误、久未上报都直接说
+		// 该检查哪一项，而不是只把原始技术错误丢给用户。
+		ui.Row().Style(s.Gap(space2), s.Align(s.Start)).Children(func() {
+			ui.Text(func() string {
+				p.live.Get()
+				return nextStepText(p.lang(), p.ctrl.store.Get(), Draft{ServerURL: b.server.Get(), Token: b.token.Get(), DeviceID: b.device.Get()}, p.ctrl.Status(), b.time.Get())
+			}).Style(s.Dynamic(func() s.Attr {
+				p.live.Get()
+				color := statusTextColor(statusColorForTray(p.trayState(b.time.Get())))
+				return s.Of(stNextStep, s.TextColor(color), s.Grow(1))
+			}))
+		})
+		// 第三行：presence 贡献。这里显示的是 server 融合判断中的本机角色，
 		// 和上面的连接健康状态不是同一概念；连接正常不代表一定参与判断。
 		ui.Row().Style(s.Gap(space2), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
 				p.live.Get()
-				return ContributionText(p.lang(), p.ctrl.Status())
+				return contributionTextForState(p.lang(), p.ctrl.store.Get(), p.ctrl.Status(), b.time.Get())
 			}).Style(s.Of(stMuted, s.Grow(1), s.MaxLines(1)))
 		})
-		// 第三行：语言切换 + 测试连接 + 保存（主按钮）。
+		// 第四行：语言切换 + 测试连接 + 保存（主按钮）。
 		ui.Row().Style(s.Gap(space2), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 			ui.Segmented(b.langIdx, LanguageLabel(Languages[0]), LanguageLabel(Languages[1])).
 				Label(T(lang, MsgLanguage)).
@@ -306,6 +325,22 @@ func (p *Panel) statusBar(b *binder) {
 func (p *Panel) connectionCard(b *binder) {
 	lang := p.lang()
 	p.card(T(lang, MsgGroupConnection), T(lang, MsgGroupConnectionDsc), func() {
+		// 第一行先告诉第一次使用的用户最少还差哪几项；它跟随输入即时变化。
+		ui.Text(func() string {
+			b.server.Get()
+			b.token.Get()
+			b.device.Get()
+			return requiredProgressText(lang, Draft{ServerURL: b.server.Get(), Token: b.token.Get(), DeviceID: b.device.Get()})
+		}).Style(s.Dynamic(func() s.Attr {
+			b.server.Get()
+			b.token.Get()
+			b.device.Get()
+			color := colWarning
+			if len(missingRequiredNames(lang, b.server.Get(), b.token.Get(), b.device.Get())) == 0 {
+				color = colSuccess
+			}
+			return s.Of(stHint, s.FontWeight(s.Medium), s.TextColor(color))
+		}))
 		// 网关地址：被固定时显示「由环境变量 AGW_SERVER_URL 设置」而不是输入框。
 		p.lockedItemRow(FieldServer, MsgServer, MsgServerDesc, lang, func() {
 			ui.TextInput(b.server).Placeholder(T(lang, MsgServerPh)).

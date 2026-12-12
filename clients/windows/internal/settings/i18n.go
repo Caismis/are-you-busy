@@ -48,21 +48,31 @@ const (
 	MsgTitle MsgKey = "title"
 
 	// 状态条。
-	MsgStatusConnected    MsgKey = "status.connected"
-	MsgStatusDisconnected MsgKey = "status.disconnected"
-	MsgStatusWaiting      MsgKey = "status.waiting"
-	MsgStatusDetail       MsgKey = "status.detail"
-	MsgStatusDetailNoDev  MsgKey = "status.detailNoDevices"
-	MsgStatusDevices      MsgKey = "status.devices"
-	MsgStatusDevicesMany  MsgKey = "status.devicesMany"
-	MsgStatusLastReport   MsgKey = "status.lastReport"
-	MsgStatusLastReportS  MsgKey = "status.lastReportSeconds"
-	MsgStatusLastReportM  MsgKey = "status.lastReportMinutes"
-	MsgStatusLastReportH  MsgKey = "status.lastReportHours"
-	MsgStatusNever        MsgKey = "status.never"
-	MsgStatusSpool        MsgKey = "status.spool"
-	MsgStatusSpoolEmpty   MsgKey = "status.spoolEmpty"
-	MsgStatusConnecting   MsgKey = "status.connecting"
+	MsgStatusWaiting     MsgKey = "status.waiting"
+	MsgStatusDetail      MsgKey = "status.detail"
+	MsgStatusDetailNoDev MsgKey = "status.detailNoDevices"
+	MsgStatusDevices     MsgKey = "status.devices"
+	MsgStatusDevicesMany MsgKey = "status.devicesMany"
+	MsgStatusLastReport  MsgKey = "status.lastReport"
+	MsgStatusLastReportS MsgKey = "status.lastReportSeconds"
+	MsgStatusLastReportM MsgKey = "status.lastReportMinutes"
+	MsgStatusLastReportH MsgKey = "status.lastReportHours"
+	MsgStatusNever       MsgKey = "status.never"
+	MsgStatusSpool       MsgKey = "status.spool"
+	MsgStatusSpoolEmpty  MsgKey = "status.spoolEmpty"
+	MsgStatusConnecting  MsgKey = "status.connecting"
+
+	// 首次配置进度与状态下一步。
+	MsgRequiredMissing         MsgKey = "required.missing"
+	MsgRequiredReady           MsgKey = "required.ready"
+	MsgNextUnconfigured        MsgKey = "next.unconfigured"
+	MsgNextUnconfiguredGeneric MsgKey = "next.unconfiguredGeneric"
+	MsgNextWaiting             MsgKey = "next.waiting"
+	MsgNextDisconnectedToken   MsgKey = "next.disconnectedToken"
+	MsgNextDisconnectedAddress MsgKey = "next.disconnectedAddress"
+	MsgNextDisconnectedServer  MsgKey = "next.disconnectedServer"
+	MsgNextStale               MsgKey = "next.stale"
+	MsgNextOK                  MsgKey = "next.ok"
 
 	// 托盘摘要。
 	MsgTrayTitle        MsgKey = "tray.title"
@@ -164,6 +174,7 @@ const (
 
 	// 校验错误：说清下一步。
 	MsgErrServerRequired   MsgKey = "err.serverRequired"
+	MsgErrTokenRequired    MsgKey = "err.tokenRequired"
 	MsgErrServerURL        MsgKey = "err.serverURL"
 	MsgErrDeviceRequired   MsgKey = "err.deviceRequired"
 	MsgErrIntervalInteger  MsgKey = "err.intervalInteger"
@@ -183,8 +194,6 @@ var dictionaries = map[Lang]map[MsgKey]string{
 	LangZH: {
 		MsgTitle: "注意力网关设置",
 
-		MsgStatusConnected:              "已连接",
-		MsgStatusDisconnected:           "未连接",
 		MsgStatusWaiting:                "等待首次通信",
 		MsgStatusDetail:                 "%s · 最近上报 %s",
 		MsgStatusDetailNoDev:            "尚未收到信号 · 最近上报 %s",
@@ -198,6 +207,16 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgStatusSpool:                  "本地缓存 %d 条",
 		MsgStatusSpoolEmpty:             "缓存为空",
 		MsgStatusConnecting:             "测试中…",
+		MsgRequiredMissing:              "还缺：%s。填齐后点「保存」，也可以先点「测试」。",
+		MsgRequiredReady:                "必填项已齐。填写或修改后点「保存」生效；也可以先点「测试」。",
+		MsgNextUnconfigured:             "下一步：填写%s，然后点「保存」。",
+		MsgNextUnconfiguredGeneric:      "下一步：必填项已填好，点「保存」生效。",
+		MsgNextWaiting:                  "下一步：配置已生效，正在等待第一次通信；可以关闭窗口，客户端会继续在托盘运行。",
+		MsgNextDisconnectedToken:        "下一步：重点检查「访问凭证」；重新粘贴后点「测试」，通过后再保存。",
+		MsgNextDisconnectedAddress:      "下一步：重点检查「网关地址」、端口和防火墙；改完后点「测试」。",
+		MsgNextDisconnectedServer:       "下一步：客户端配置不像主要问题；请检查网关服务是否正常运行，恢复后点「测试」。",
+		MsgNextStale:                    "下一步：客户端能连上网关，但最近没有成功上报；刚唤醒可等一个周期，否则检查电脑是否休眠或客户端是否被暂停。",
+		MsgNextOK:                       "一切正常；可以关闭窗口，客户端会继续在托盘运行。",
 		MsgTrayTitle:                    "注意力网关",
 		MsgTrayUnconfigured:             "未配置",
 		MsgTrayDisconnected:             "连不上网关",
@@ -221,10 +240,10 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgContributionReasonInvalid:    "信号损坏，未参与",
 		MsgContributionReasonUnknown:    "网关未说明原因",
 
-		MsgGroupConnection:    "连接",
-		MsgGroupConnectionDsc: "客户端把这些信号发到哪个网关，用什么凭证，以什么身份出现。",
-		MsgGroupCadence:       "采集节奏",
-		MsgGroupCadenceDsc:    "多久上报一次、多久拉一次通知。越慢越省电，但网关对你的状态判断越滞后。",
+		MsgGroupConnection:    "必填：连接",
+		MsgGroupConnectionDsc: "第一次使用最少确认网关地址、填访问凭证；设备标识通常已自动填好。下面的采集节奏是可选的。",
+		MsgGroupCadence:       "可选：采集节奏",
+		MsgGroupCadenceDsc:    "这些都有默认值，不改也能用。只有想更省电或更及时时再调；越慢越省电，但网关对你的状态判断越滞后。",
 		MsgGroupDanger:        "危险区",
 		MsgGroupDangerDsc:     "这里的操作会覆盖你当前的设置，且不能撤销。",
 
@@ -288,6 +307,7 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgReadFormErr:          "读取输入失败：%s",
 
 		MsgErrServerRequired:   "请填写网关地址",
+		MsgErrTokenRequired:    "请填写访问凭证",
 		MsgErrServerURL:        "网关地址无效，应形如 http://192.168.1.10:8787",
 		MsgErrDeviceRequired:   "请填写设备标识",
 		MsgErrIntervalInteger:  "%s 请填整数秒",
@@ -301,8 +321,6 @@ var dictionaries = map[Lang]map[MsgKey]string{
 	LangEN: {
 		MsgTitle: "Attention Gateway Settings",
 
-		MsgStatusConnected:              "Connected",
-		MsgStatusDisconnected:           "Disconnected",
 		MsgStatusWaiting:                "Waiting for first contact",
 		MsgStatusDetail:                 "%s · last report %s",
 		MsgStatusDetailNoDev:            "No signals yet · last report %s",
@@ -316,6 +334,16 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgStatusSpool:                  "%d queued locally",
 		MsgStatusSpoolEmpty:             "nothing queued",
 		MsgStatusConnecting:             "Testing…",
+		MsgRequiredMissing:              "Missing: %s. Fill these in and click Save, or Test first.",
+		MsgRequiredReady:                "Required items are complete. Click Save after changing them, or Test first.",
+		MsgNextUnconfigured:             "Next: fill in %s, then click Save.",
+		MsgNextUnconfiguredGeneric:      "Next: the required items are filled in. Click Save to apply them.",
+		MsgNextWaiting:                  "Next: the settings are active and the first contact is pending. You can close this window; the client keeps running in the tray.",
+		MsgNextDisconnectedToken:        "Next: check the access token first; paste it again, click Test, then Save once it passes.",
+		MsgNextDisconnectedAddress:      "Next: check the gateway URL, port, and firewall first; after changing them, click Test.",
+		MsgNextDisconnectedServer:       "Next: the client settings do not look like the main problem. Check that the gateway service is healthy, then click Test.",
+		MsgNextStale:                    "Next: the client can reach the gateway but has not reported recently. After wake-up, wait one cadence; otherwise check sleep or whether the client is paused.",
+		MsgNextOK:                       "Everything is normal. You can close this window; the client keeps running in the tray.",
 		MsgTrayTitle:                    "Attention Gateway",
 		MsgTrayUnconfigured:             "Not configured",
 		MsgTrayDisconnected:             "Gateway unreachable",
@@ -339,10 +367,10 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgContributionReasonInvalid:    "invalid signal, excluded",
 		MsgContributionReasonUnknown:    "role not explained by the gateway",
 
-		MsgGroupConnection:    "Connection",
-		MsgGroupConnectionDsc: "Where signals go, with which credential, and as which device.",
-		MsgGroupCadence:       "Cadence",
-		MsgGroupCadenceDsc:    "How often to report and to poll. Slower saves battery but makes the gateway lag behind you.",
+		MsgGroupConnection:    "Required: connection",
+		MsgGroupConnectionDsc: "For first use, confirm the gateway URL and enter the access token. The device ID is usually filled in already. Cadence below is optional.",
+		MsgGroupCadence:       "Optional: cadence",
+		MsgGroupCadenceDsc:    "These all have defaults and do not need changing. Adjust them only for battery life or timeliness; slower makes the gateway lag behind you.",
 		MsgGroupDanger:        "Danger zone",
 		MsgGroupDangerDsc:     "These actions replace your current settings and cannot be undone.",
 
@@ -406,6 +434,7 @@ var dictionaries = map[Lang]map[MsgKey]string{
 		MsgReadFormErr:          "Could not read the form: %s",
 
 		MsgErrServerRequired:   "Enter the gateway URL",
+		MsgErrTokenRequired:    "Enter the access token",
 		MsgErrServerURL:        "Invalid gateway URL. It should look like http://192.168.1.10:8787",
 		MsgErrDeviceRequired:   "Enter a device ID",
 		MsgErrIntervalInteger:  "%s must be a whole number of seconds",

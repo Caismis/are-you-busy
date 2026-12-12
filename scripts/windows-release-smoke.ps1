@@ -106,12 +106,50 @@ try {
     Write-Host "Using server: $serverExe"
     Expand-Archive -Path $ZipPath -DestinationPath $extract -Force
 
-    foreach ($name in @('agw-agent-windows-amd64.exe', 'agw-agent-windows-arm64.exe', 'README.txt', 'install.ps1')) {
+    foreach ($name in @('agw-agent-windows-amd64.exe', 'agw-agent-windows-arm64.exe', 'README.txt', 'INSTALL.md', 'install.ps1', 'uninstall.ps1')) {
         Add-Result "zip contains $name" (Test-Path (Join-Path $extract $name))
     }
     $readme = Get-Content (Join-Path $extract 'README.txt') -Raw
     Add-Result 'README honestly documents unsigned SmartScreen warning' ($readme.Contains('not code-signed') -and $readme.Contains('SmartScreen'))
     Add-Result 'README documents tray status usage' ($readme.Contains('Tray status') -and $readme.Contains('solid circle') -and $readme.Contains('triangle'))
+    Add-Result 'README documents upgrade and complete uninstall' ($readme.Contains('uninstall.ps1 -RemoveData') -and $readme.Contains('INSTALL.md'))
+    $installGuide = Get-Content (Join-Path $extract 'INSTALL.md') -Raw
+    Add-Result 'INSTALL guide covers SmartScreen, startup, upgrade, and complete uninstall' ($installGuide.Contains('SmartScreen') -and $installGuide.Contains('-Startup') -and $installGuide.Contains('uninstall.ps1 -RemoveData') -and $installGuide.Contains('Complete uninstall') -and $installGuide.Contains('tray icon'))
+
+    # The uninstaller targets paths derived from APPDATA/LOCALAPPDATA. Run it against
+    # an isolated fake profile so the real machine's data is never deleted; the startup
+    # value itself is backed up/restored because registry keys cannot be namespaced.
+    $fakeRoot = Join-Path $tmp 'fake-profile'
+    $fakeRoaming = Join-Path $fakeRoot 'Roaming'
+    $fakeLocal = Join-Path $fakeRoot 'Local'
+    $fakeBin = Join-Path $fakeRoaming 'attention-gateway\bin'
+    New-Item -ItemType Directory -Force -Path $fakeBin | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $fakeLocal 'attention-gateway') | Out-Null
+    Copy-Item (Join-Path $extract 'uninstall.ps1') (Join-Path $fakeBin 'uninstall.ps1') -Force
+    Set-Content (Join-Path $fakeBin 'agw-agent.exe') 'dummy' -Encoding ASCII
+    Set-Content (Join-Path $fakeRoaming 'attention-gateway\config.json') '{}' -Encoding ASCII
+    Set-Content (Join-Path $fakeLocal 'attention-gateway\signals.jsonl') 'x' -Encoding ASCII
+    Set-ItemProperty -Path $runKey -Name $runName -Value '"C:\fake\agw-agent.exe"'
+    $uninstallWrapper = Join-Path $tmp 'run-isolated-uninstall.ps1'
+    $wrapperBody = @(
+        ('$env:APPDATA = ' + "'" + $fakeRoaming + "'"),
+        ('$env:LOCALAPPDATA = ' + "'" + $fakeLocal + "'"),
+        ('& ' + "'" + (Join-Path $fakeBin 'uninstall.ps1') + "'" + ' -RemoveData')
+    ) -join "`r`n"
+    Set-Content $uninstallWrapper $wrapperBody -Encoding ASCII
+    $uninstallProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $uninstallWrapper) -Wait -PassThru -WindowStyle Hidden
+    $startupAfterIsolated = Get-ItemProperty -Path $runKey -Name $runName -ErrorAction SilentlyContinue
+    $isolatedUninstallOK = ($uninstallProc.ExitCode -eq 0) -and
+        (-not (Test-Path $fakeBin)) -and
+        (-not (Test-Path (Join-Path $fakeRoaming 'attention-gateway'))) -and
+        (-not (Test-Path (Join-Path $fakeLocal 'attention-gateway'))) -and
+        ($startupAfterIsolated -eq $null)
+    Add-Result 'uninstall.ps1 -RemoveData removes program, data, and startup in an isolated profile' $isolatedUninstallOK
+    if ($hadStartup) {
+        Set-ItemProperty -Path $runKey -Name $runName -Value $oldStartup
+    } else {
+        Remove-ItemProperty -Path $runKey -Name $runName -ErrorAction SilentlyContinue
+    }
 
     if ($hadExe) { Copy-Item $installedExe $backupExe -Force }
     $installScript = Join-Path $extract 'install.ps1'
@@ -119,6 +157,7 @@ try {
     $installProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installScript, '-Startup') -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $installOut -RedirectStandardError (Join-Path $tmp 'install-error.txt')
     Add-Result 'install.ps1 exits successfully' ($installProc.ExitCode -eq 0) ($(Get-Content $installOut -Raw -ErrorAction SilentlyContinue))
     Add-Result 'install.ps1 installs agw-agent.exe under the user config directory' (Test-Path $installedExe) $installedExe
+    Add-Result 'install.ps1 copies the end-user guide and uninstaller beside the exe' ((Test-Path (Join-Path $binDir 'INSTALL.md')) -and (Test-Path (Join-Path $binDir 'uninstall.ps1')))
     $startupValue = (Get-ItemProperty -Path $runKey -Name $runName -ErrorAction SilentlyContinue).$runName
     Add-Result 'install.ps1 -Startup writes the per-user logon entry' ($startupValue -ne $null -and $startupValue.Contains($installedExe)) $startupValue
 
@@ -196,6 +235,13 @@ try {
         } catch { $null }
     } 15000
     Add-Result 'server records confirmed delivery from the installed agent' ($confirmed -ne $null) ($(if ($confirmed) { "state=$($confirmed.state) confirmedAt=$($confirmed.deliveryConfirmedAt)" } else { 'not confirmed' }))
+
+    # Upgrade path: running install.ps1 again while the agent is active must stop that
+    # exact installed process and still overwrite the exe successfully.
+    $upgradeOut = Join-Path $tmp 'upgrade-output.txt'
+    $upgradeProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $installScript, '-Startup') -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $upgradeOut -RedirectStandardError (Join-Path $tmp 'upgrade-error.txt')
+    $upgradeStopped = Wait-For { if ($agent.HasExited) { $true } else { $false } } 5000 100
+    Add-Result 'install.ps1 can upgrade over the running installed agent' (($upgradeProc.ExitCode -eq 0) -and ($upgradeStopped -eq $true) -and (Test-Path $installedExe)) ($(Get-Content $upgradeOut -Raw -ErrorAction SilentlyContinue))
 } catch {
     Add-Result 'script execution completed' $false $_.Exception.Message
 } finally {

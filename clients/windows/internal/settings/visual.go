@@ -66,6 +66,7 @@ var (
 	stMuted      = s.Of(s.FontSize(fontAux), s.TextColor(colTextMuted))
 	stHint       = s.Of(s.FontSize(fontAux), s.TextColor(colTextMuted), s.LineHeight(1.35))
 	stPlain      = s.Of(s.FontSize(fontBody), s.TextColor(colText))
+	stNextStep   = s.Of(s.FontSize(fontBody), s.FontWeight(s.Medium), s.LineHeight(1.3))
 )
 
 // 控件样式：统一 32px 高、6px 圆角、白底 + 1px 描边，焦点用 2px 强调色。
@@ -156,13 +157,15 @@ func stStatusDot(color s.Color) s.Attr {
 	)
 }
 
-// statusDotColor 把状态映射成圆点颜色：绿已连接、红有过错误、灰等待。
+// statusDotColor 把状态映射成圆点颜色：绿正常、红断连、黄警告、灰等待。
 func statusDotColor(c StatusColor) s.Color {
 	switch c {
 	case StatusOk:
 		return colSuccess
 	case StatusBad:
 		return colDanger
+	case StatusWarn:
+		return colWarning
 	default:
 		return colTextMuted
 	}
@@ -175,6 +178,8 @@ func statusTextColor(c StatusColor) s.Color {
 		return colSuccess
 	case StatusBad:
 		return colDanger
+	case StatusWarn:
+		return colWarning
 	default:
 		return colTextMuted
 	}

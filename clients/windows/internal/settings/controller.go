@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	gatewayapi "github.com/attention-gateway/client-windows/internal/api"
 	"github.com/attention-gateway/client-windows/internal/config"
 )
 
@@ -18,6 +19,8 @@ type Status struct {
 	// Devices 是网关上报过的设备数（0 表示本机还没在网关留下信号）。
 	Devices   int
 	LastError string
+	// LastErrorKind 是统一错误语义，用来把「连不上」映射到应检查的配置项。
+	LastErrorKind gatewayapi.ErrorKind
 	// Contribution 是网关对本机参与 presence 判断的解释。
 	// 它与 WebUI 使用同一判定：有本机条目且 weight > 0 才算参与。
 	Contribution Contribution
@@ -126,6 +129,11 @@ func (c *Controller) Draft() Draft { return DraftFromConfig(c.store.Get()) }
 // Defaults 返回默认配置对应的草稿（「恢复默认」用；语言保持当前选择）。
 func (c *Controller) Defaults() Draft {
 	d := DraftFromConfig(config.Default())
+	// 界面文案承诺令牌和设备标识会保留；否则用户点一次「恢复默认」
+	// 就会被新的必填校验挡住，还得重新找凭证。
+	current := c.Draft()
+	d.Token = current.Token
+	d.DeviceID = current.DeviceID
 	d.Language = c.Language()
 	return d
 }
@@ -214,44 +222,83 @@ func (c *Controller) SetLockInfo(info map[string]LockInfo) {
 
 // StatusLine 把运行时状态渲染成状态条的两段文字：结论与细节。
 //
-// 结论用状态色（● 已连接），细节是设备数、最近上报与缓存条数。
-func StatusLine(lang Lang, st Status, now time.Time) (conclusion string, detail string) {
-	var verdict string
-	switch {
-	case st.Connected:
-		verdict = T(lang, MsgStatusConnected)
-	case st.LastError != "":
-		verdict = T(lang, MsgStatusDisconnected)
-	default:
-		verdict = T(lang, MsgStatusWaiting)
-	}
-
-	last := lastReportText(lang, st.LastReport, now)
-
-	if st.Devices > 0 {
-		detail = T(lang, MsgStatusDetail, deviceCountText(lang, st.Devices), last)
-	} else {
-		detail = T(lang, MsgStatusDetailNoDev, last)
-	}
-	return verdict, detail
-}
-
-// statusVerdict 返回状态条的结论文字（用状态色显示）。
-func statusVerdict(lang Lang, st Status) string {
-	switch st.Color() {
-	case StatusOk:
-		return T(lang, MsgStatusConnected)
-	case StatusBad:
-		return T(lang, MsgStatusDisconnected)
-	default:
-		return T(lang, MsgStatusWaiting)
-	}
+// 结论必须和托盘使用同一个 ClassifyTray 判定；否则会出现托盘说
+// 「未配置/久未上报」而设置窗口只说「未连接」的口径漂移。
+func StatusLine(lang Lang, cfg config.Config, st Status, now time.Time) (conclusion string, detail string) {
+	conclusion = trayStateText(lang, ClassifyTray(cfg, st, now))
+	return conclusion, statusDetail(lang, st, now)
 }
 
 // statusDetail 返回状态条的细节文字（设备数 + 最近上报）。
 func statusDetail(lang Lang, st Status, now time.Time) string {
-	_, detail := StatusLine(lang, st, now)
-	return detail
+	last := lastReportText(lang, st.LastReport, now)
+	if st.Devices > 0 {
+		return T(lang, MsgStatusDetail, deviceCountText(lang, st.Devices), last)
+	}
+	return T(lang, MsgStatusDetailNoDev, last)
+}
+
+// missingRequiredNames 返回必填但未填写的字段名，server/token/device 可以是草稿也可以是生效配置。
+func missingRequiredNames(lang Lang, server, token, device string) []string {
+	var missing []string
+	if strings.TrimSpace(server) == "" {
+		missing = append(missing, T(lang, MsgServer))
+	}
+	if strings.TrimSpace(token) == "" {
+		missing = append(missing, T(lang, MsgToken))
+	}
+	if strings.TrimSpace(device) == "" {
+		missing = append(missing, T(lang, MsgDevice))
+	}
+	return missing
+}
+
+// requiredProgressText 在连接卡片顶部告诉第一次使用的用户：最少还差哪几项。
+func requiredProgressText(lang Lang, d Draft) string {
+	missing := missingRequiredNames(lang, d.ServerURL, d.Token, d.DeviceID)
+	if len(missing) == 0 {
+		return T(lang, MsgRequiredReady)
+	}
+	return T(lang, MsgRequiredMissing, joinList(lang, missing))
+}
+
+// nextStepText 是状态条里的行动建议。它不说技术错误原文，而是把托盘状态
+// 映射到用户下一步该检查哪一项。draft 用来区分「还没填」和「已填但还没保存」。
+func nextStepText(lang Lang, cfg config.Config, draft Draft, st Status, now time.Time) string {
+	switch ClassifyTray(cfg, st, now) {
+	case TrayUnconfigured:
+		missing := missingRequiredNames(lang, draft.ServerURL, draft.Token, draft.DeviceID)
+		if len(missing) == 0 {
+			return T(lang, MsgNextUnconfiguredGeneric)
+		}
+		return T(lang, MsgNextUnconfigured, joinList(lang, missing))
+	case TrayWaiting:
+		return T(lang, MsgNextWaiting)
+	case TrayDisconnected:
+		unauthorized := st.LastErrorKind == gatewayapi.ErrUnauthorized ||
+			strings.Contains(st.LastError, "status 401") || strings.Contains(st.LastError, "status 403")
+		if unauthorized {
+			return T(lang, MsgNextDisconnectedToken)
+		}
+		if st.LastErrorKind == gatewayapi.ErrServer || st.LastErrorKind == gatewayapi.ErrStorage {
+			return T(lang, MsgNextDisconnectedServer)
+		}
+		return T(lang, MsgNextDisconnectedAddress)
+	case TrayStale:
+		return T(lang, MsgNextStale)
+	default:
+		return T(lang, MsgNextOK)
+	}
+}
+
+// contributionTextForState 在未配置时隐藏 presence 解释：此时它只会分散注意力。
+func contributionTextForState(lang Lang, cfg config.Config, st Status, now time.Time) string {
+	if ClassifyTray(cfg, st, now) == TrayUnconfigured || !st.Contribution.Fetched {
+		// 「正在读取」如果一直显示，会在断连时变成永久的第二条噪音；
+		// presence 解释只在真正读到结果后出现。
+		return ""
+	}
+	return ContributionText(lang, st)
 }
 
 // SpoolText 返回缓存条数的文字。
@@ -267,18 +314,34 @@ type StatusColor int
 
 // 状态条语义色。
 const (
-	StatusOk   StatusColor = iota // 已连接
-	StatusBad                     // 未连接且有过错误
+	StatusOk   StatusColor = iota // 正常
+	StatusBad                     // 连接失败
 	StatusIdle                    // 等待首次通信
+	StatusWarn                    // 未配置或久未上报
 )
 
-// Color 返回结论对应的语义色。
+// Color 返回结论对应的语义色。它只知道进程通信结果，不知道配置是否完整；
+// 设置窗口应使用 statusColorForTray，以免和托盘状态漂移。
 func (s Status) Color() StatusColor {
 	switch {
 	case s.Connected:
 		return StatusOk
 	case s.LastError != "":
 		return StatusBad
+	default:
+		return StatusIdle
+	}
+}
+
+// statusColorForTray 与托盘五态使用同一套视觉语义。
+func statusColorForTray(state TrayState) StatusColor {
+	switch state {
+	case TrayOK:
+		return StatusOk
+	case TrayDisconnected:
+		return StatusBad
+	case TrayUnconfigured, TrayStale:
+		return StatusWarn
 	default:
 		return StatusIdle
 	}

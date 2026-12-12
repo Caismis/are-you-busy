@@ -408,11 +408,12 @@ type runtimeStatus struct {
 func (s runtimeStatus) Status() settings.Status {
 	stats := s.client.Stats()
 	return settings.Status{
-		Connected:  stats.Connected(),
-		LastError:  stats.LastError,
-		LastReport: s.reporter.LastReport(),
-		SpoolCount: s.queue.Len(),
-		Devices:    stats.Devices,
+		Connected:     stats.Connected(),
+		LastError:     stats.LastError,
+		LastErrorKind: stats.LastErrorKind,
+		LastReport:    s.reporter.LastReport(),
+		SpoolCount:    s.queue.Len(),
+		Devices:       stats.Devices,
 		Contribution: settings.Contribution{
 			Fetched:    stats.ContributionFetched,
 			Supported:  stats.ContributionSupported,

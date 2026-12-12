@@ -66,6 +66,9 @@ func TestDynamicAppliesNewEndpointAndTracksStats(t *testing.T) {
 	if stats.LastError == "" || stats.LastErrorAt.IsZero() {
 		t.Errorf("error stats not recorded: %+v", stats)
 	}
+	if stats.LastErrorKind != ErrServer {
+		t.Errorf("error kind = %q, want %q", stats.LastErrorKind, ErrServer)
+	}
 
 	// 成功后恢复已连接。
 	if err := d.Apply(server1.URL, "t1", "dev-1", 2*time.Second); err != nil {
@@ -76,6 +79,9 @@ func TestDynamicAppliesNewEndpointAndTracksStats(t *testing.T) {
 	}
 	if !d.Stats().Connected() {
 		t.Errorf("stats should reconnect: %+v", d.Stats())
+	}
+	if got := d.Stats().LastErrorKind; got != "" {
+		t.Errorf("success should clear error kind, got %q", got)
 	}
 
 	// 非法参数不能破坏正在使用的 client。

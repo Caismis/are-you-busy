@@ -191,14 +191,17 @@ func BuildConfig(d Draft, base config.Config) (config.Config, error) {
 	cfg.Language = string(NormalizeLang(string(d.Language)))
 
 	if cfg.ServerURL == "" {
-		return cfg, &ValidationError{Key: MsgErrServerRequired, HasField: true, Field: FieldServer}
+		return cfg, &ValidationError{Key: MsgErrServerRequired, Field: FieldServer}
 	}
 	u, err := url.Parse(cfg.ServerURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return cfg, &ValidationError{Key: MsgErrServerURL, HasField: true, Field: FieldServer}
+		return cfg, &ValidationError{Key: MsgErrServerURL, Field: FieldServer}
+	}
+	if cfg.Token == "" {
+		return cfg, &ValidationError{Key: MsgErrTokenRequired, Field: FieldToken}
 	}
 	if cfg.DeviceID == "" {
-		return cfg, &ValidationError{Key: MsgErrDeviceRequired, HasField: true, Field: FieldDevice}
+		return cfg, &ValidationError{Key: MsgErrDeviceRequired, Field: FieldDevice}
 	}
 
 	intervals := []struct {
@@ -223,10 +226,10 @@ func BuildConfig(d Draft, base config.Config) (config.Config, error) {
 		return cfg, &ValidationError{Key: MsgErrIntervalOrder}
 	}
 	if cfg.ActiveInterval < 5*time.Second {
-		return cfg, &ValidationError{Key: MsgErrActiveTooSmall, HasField: true, Field: FieldActive}
+		return cfg, &ValidationError{Key: MsgErrActiveTooSmall, Field: FieldActive}
 	}
 	if !validLogLevel(d.LogLevel) {
-		return cfg, &ValidationError{Key: MsgErrLogLevel, HasField: true, Field: FieldLogLevel}
+		return cfg, &ValidationError{Key: MsgErrLogLevel, Field: FieldLogLevel}
 	}
 	cfg.LogLevel = strings.ToLower(strings.TrimSpace(d.LogLevel))
 

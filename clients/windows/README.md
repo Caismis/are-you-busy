@@ -36,9 +36,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-windows-releas
 ```
 
 产物在 `artifacts/windows-release/`：`agw-agent-windows-<version>.zip` 内含 amd64/arm64 两份 exe、
-极简 `README.txt` 和可选 `install.ps1`。`install.ps1` 只把适合当前架构的 exe 复制到
-`%APPDATA%\attention-gateway\bin\agw-agent.exe`；加 `-Startup` 时会写入当前用户的登录自启注册表项。
-它不会替你填 server/token，首次仍需运行 `agw-agent.exe -show-settings` 并保存配置。
+极简 `README.txt`、面向终端用户的 [`INSTALL.md`](INSTALL.md)、可选 `install.ps1` 与 `uninstall.ps1`。
+`install.ps1` 把适合当前架构的 exe 复制到 `%APPDATA%\attention-gateway\bin\agw-agent.exe`，
+同时复制安装说明和卸载脚本；加 `-Startup` 时会写入当前用户的登录自启注册表项。它不会替你填
+server/token，首次仍需运行 `agw-agent.exe -show-settings` 并保存配置。`uninstall.ps1 -RemoveData`
+会停止已安装实例并删除自启、程序、配置和默认本地数据；升级时重复运行 `install.ps1` 会保留这些配置。
 
 CI 的 `windows-client` job 每次都会验证这个 zip 能构建；打 `v*` tag 或手动触发 workflow 时上传
 `agw-agent-windows-release` artifact。本机可用

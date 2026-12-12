@@ -374,9 +374,17 @@ check('presence explanation contract stays explicit and additive', () => {
   assert(androidPresenter.includes('weight > 0.0'), 'Android participation must use the same weight > 0 rule as WebUI/Windows');
   const androidUi = read('clients/android/app/src/main/java/com/attentiongateway/android/ui/MainActivity.kt');
   assert(androidUi.includes('diag_contribution_not_participating'), 'Android UI must explain zero-weight non-participation');
-  for (const reason of ['primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback', 'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal']) {
-    assert(androidUi.includes(`"${reason}"`), `Android UI missing contribution reason ${reason}`);
+  const androidPresenter = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/PresenceContributionDisplay.kt');
+  assert(androidPresenter.includes('weight > 0.0'),
+    'Android participation decision must be strict server weight > 0, not a local freshness threshold');
+  for (const reason of constValues(presenceConsts, reasonNames)) {
+    assert(androidUi.includes(`"${reason}" ->`),
+      `Android UI missing exact server contributionReason mapping for ${reason}`);
   }
+  assert(androidUi.includes('contrib_reason_unknown'), 'Android UI must keep an unknown-reason fallback for future server enums');
+  const androidStrings = read('clients/android/app/src/main/res/values/strings.xml');
+  assert(androidStrings.includes('participation is unknown'), 'Android UI must treat missing deviceContributions as unknown on old servers');
+  assert(androidStrings.includes('Not influencing the decision · the gateway has no explainable signal'), 'Android UI must treat a missing device entry as non-participation');
 });
 
 check('Windows presence contribution consumer matches server contract', () => {

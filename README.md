@@ -269,6 +269,9 @@ Windows 真机验收在 PowerShell 里跑：
 powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-accessibility-audit.ps1
+
+# 构建 Windows 可分发 zip（amd64 + arm64 + README/INSTALL + install/uninstall）
+powershell -ExecutionPolicy Bypass -File scripts\build-windows-release.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-release-smoke.ps1
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
 ```

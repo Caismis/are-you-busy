@@ -63,13 +63,15 @@ What is in this zip
 - agw-agent-windows-amd64.exe: for normal 64-bit Intel/AMD Windows
 - agw-agent-windows-arm64.exe: for Windows on ARM64
 - install.ps1: optional helper that copies the right exe into %APPDATA%\attention-gateway\bin
+- uninstall.ps1: helper that removes the program, optionally including settings and queued data
+- INSTALL.md: step-by-step install, upgrade, and uninstall guide in Chinese and English
 
 Quick start
 1. Ask the server operator for:
    - server URL, for example http://server.example.com:8787
    - the device bearer token (the server AGW_TOKEN; this is not an MCP Agent token)
    - a device ID, or use the generated default
-2. Easiest setup: run this in PowerShell in the extracted folder:
+2. Easiest setup: run this in PowerShell in the extracted folder (see INSTALL.md for the full guide):
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
    If you want it to start at logon:
    powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Startup
@@ -89,6 +91,10 @@ The state is written in the tooltip text; color is not the only signal.
 
 SmartScreen / code signing
 This release is not code-signed. Windows SmartScreen or Smart App Control may warn that the publisher is unknown. That warning is expected for an unsigned binary. Only run it if you trust the source of this zip; in the SmartScreen dialog you may need "More info" -> "Run anyway". Do not treat the absence of a signature as a defect in your network or configuration.
+
+Upgrade and uninstall
+- Upgrade: extract the new zip and run install.ps1 again; settings and startup choice are kept.
+- Complete uninstall: run uninstall.ps1 -RemoveData from the installed bin folder. See INSTALL.md for exact steps and tray-icon notes.
 
 Logs and config
 - Config: %APPDATA%\attention-gateway\config.json
@@ -113,8 +119,25 @@ if (-not (Test-Path $src)) { throw "executable not found: $src" }
 $destDir = Join-Path $env:APPDATA "attention-gateway\bin"
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 $dest = Join-Path $destDir "agw-agent.exe"
+
+# Upgrades must be able to overwrite the exe even while the old agent is running.
+# The queue and settings are files outside the exe, so stopping that process does not lose them.
+$running = @(Get-CimInstance Win32_Process -Filter "Name='agw-agent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $dest })
+foreach ($proc in $running) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+}
+foreach ($proc in $running) {
+    # Stop-Process is asynchronous; overwriting immediately can still hit a locked exe.
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline -and (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue)) {
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 Copy-Item $src $dest -Force
 Copy-Item (Join-Path $scriptDir "README.txt") (Join-Path $destDir "README.txt") -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $scriptDir "INSTALL.md") (Join-Path $destDir "INSTALL.md") -Force -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $scriptDir "uninstall.ps1") (Join-Path $destDir "uninstall.ps1") -Force -ErrorAction SilentlyContinue
 
 if ($Startup) {
     $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
@@ -126,6 +149,45 @@ if ($Startup) {
 Write-Host "next: run `"$dest`" -show-settings and save server URL, device token, and device ID"
 '@
 Set-Content -Path (Join-Path $stage 'install.ps1') -Value $install -Encoding ASCII
+
+$uninstall = @'
+param([switch]$RemoveData)
+
+$ErrorActionPreference = "Stop"
+$appDir = Join-Path $env:APPDATA "attention-gateway"
+$binDir = Join-Path $appDir "bin"
+$dest = Join-Path $binDir "agw-agent.exe"
+$localDir = Join-Path $env:LOCALAPPDATA "attention-gateway"
+
+# Stop only the installed copy, not another exe that happens to have the same filename.
+$running = @(Get-CimInstance Win32_Process -Filter "Name='agw-agent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $dest })
+foreach ($proc in $running) {
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Milliseconds 300
+
+$key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+Remove-ItemProperty -Path $key -Name "AttentionGatewayAgent" -ErrorAction SilentlyContinue
+
+if (Test-Path $binDir) {
+    Remove-Item $binDir -Recurse -Force
+}
+
+if ($RemoveData) {
+    if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
+    if (Test-Path $localDir) { Remove-Item $localDir -Recurse -Force }
+    Write-Host "removed the program, startup entry, settings, queued data, and delivery records"
+} else {
+    Write-Host "removed the program and startup entry"
+    Write-Host "kept settings/data for a future reinstall: $appDir and $localDir"
+}
+Write-Host "If a dead tray icon remains, hover over it or sign out and back in; Windows clears it."
+'@
+Set-Content -Path (Join-Path $stage 'uninstall.ps1') -Value $uninstall -Encoding ASCII
+
+$installGuide = Join-Path $root 'clients/windows/INSTALL.md'
+if (-not (Test-Path $installGuide)) { throw "missing install guide: $installGuide" }
+Copy-Item $installGuide (Join-Path $stage 'INSTALL.md') -Force
 
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
@@ -140,7 +202,7 @@ try {
 } finally {
     $archive.Dispose()
 }
-foreach ($required in @('agw-agent-windows-amd64.exe', 'agw-agent-windows-arm64.exe', 'README.txt', 'install.ps1')) {
+foreach ($required in @('agw-agent-windows-amd64.exe', 'agw-agent-windows-arm64.exe', 'README.txt', 'INSTALL.md', 'install.ps1', 'uninstall.ps1')) {
     if ($entries -notcontains $required) { throw "release zip missing $required" }
 }
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()

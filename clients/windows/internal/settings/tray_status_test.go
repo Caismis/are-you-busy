@@ -151,7 +151,7 @@ func TestTraySummaryMatchesRenderedSettingsStatus(t *testing.T) {
 	if state != TrayOK {
 		t.Fatalf("tray state = %v", state)
 	}
-	if !tt.HasText(T(LangZH, MsgStatusConnected)) || !tt.HasText("本地缓存 3 条") {
+	if !tt.HasText(T(LangZH, MsgTrayOK)) || !tt.HasText("本地缓存 3 条") {
 		t.Fatalf("rendered settings status missing expected text: %q", tt.Texts())
 	}
 	for _, want := range []string{"已连接，上报正常", "本地缓存 3 条"} {

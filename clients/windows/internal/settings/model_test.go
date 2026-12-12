@@ -98,7 +98,7 @@ func TestBuildConfigValid(t *testing.T) {
 func TestBuildConfigErrors(t *testing.T) {
 	base := config.Default()
 	valid := Draft{
-		ServerURL: "https://gw.example.com", DeviceID: "desk",
+		ServerURL: "https://gw.example.com", Token: "tok", DeviceID: "desk",
 		Active: "20", Idle: "60", DeepIdle: "300", Poll: "15", LogLevel: "info",
 	}
 	cases := []struct {
@@ -108,6 +108,7 @@ func TestBuildConfigErrors(t *testing.T) {
 	}{
 		{"empty server", func(d *Draft) { d.ServerURL = "" }, MsgErrServerRequired},
 		{"bad url", func(d *Draft) { d.ServerURL = "gw.example.com" }, MsgErrServerURL},
+		{"empty token", func(d *Draft) { d.Token = " " }, MsgErrTokenRequired},
 		{"empty device", func(d *Draft) { d.DeviceID = " " }, MsgErrDeviceRequired},
 		{"non integer", func(d *Draft) { d.Active = "20s" }, MsgErrIntervalInteger},
 		{"zero", func(d *Draft) { d.Poll = "0" }, MsgErrIntervalPositive},
@@ -127,9 +128,17 @@ func TestBuildConfigErrors(t *testing.T) {
 			if ve.Key != tc.key {
 				t.Errorf("key = %q, want %q", ve.Key, tc.key)
 			}
-			// 错误要说清下一步：中文和英文都不能是空串。
-			if ve.Message(LangZH) == "" || ve.Message(LangEN) == "" {
+			// 错误要说清下一步：中文和英文都不能是空串，也不能把
+			// 不需要插入字段名的文案渲染成 fmt 的 EXTRA 诊断。
+			zh, en := ve.Message(LangZH), ve.Message(LangEN)
+			if zh == "" || en == "" {
 				t.Errorf("missing localized message for %q", tc.key)
+			}
+			if strings.Contains(zh, "%!(EXTRA") || strings.Contains(en, "%!(EXTRA") {
+				t.Errorf("message has fmt EXTRA output for %q: zh=%q en=%q", tc.key, zh, en)
+			}
+			if tc.key == MsgErrTokenRequired && zh != "请填写访问凭证" {
+				t.Errorf("token-required message = %q", zh)
 			}
 		})
 	}

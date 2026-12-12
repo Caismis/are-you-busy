@@ -263,9 +263,7 @@ func TestFillFormAndSave(t *testing.T) {
 	typeInto(t, tt, T(LangZH, MsgDevice), "win-laptop")
 
 	// Slider 拖动：拉取间隔的读数跟着变（点一下就移动到点击处）。
-	if err := tt.Click(T(LangZH, MsgPoll)); err != nil {
-		t.Fatalf("click slider: %v", err)
-	}
+	clickIn(t, tt, T(LangZH, MsgPoll))
 	pollVal := f.panel.Draft().Poll
 
 	if err := tt.Click(T(LangZH, MsgSave)); err != nil {

@@ -13,6 +13,7 @@ Usage: scripts/e2e-first-run.sh [e2e-cross-device options]
 One-command first-run acceptance. It creates a fresh artifact directory, database and credentials, then verifies:
 server startup, Agent credential issuance, Windows/Android client connection, notification delivery ACK,
 explicit state visibility across WebUI/MCP, and immediate credential revocation.
+On a Windows host it runs the real agw-agent; on Linux/macOS it cross-compiles that binary and uses the documented wire-protocol simulator for the Windows side.
 
 Requirements: Go, JDK 17 + Android SDK with a usable emulator/AVD, Node, Chrome/Chromium.
 Use --artifacts <dir> to override the default artifacts/e2e-first-run output directory.

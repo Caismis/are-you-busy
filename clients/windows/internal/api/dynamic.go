@@ -2,9 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
 	"sync"
 	"time"
 
@@ -18,6 +15,13 @@ type Stats struct {
 	LastError   string
 	// Devices 是网关上报过的设备数（来自 /api/v1/status，探测失败时保留上一次）。
 	Devices int
+	// Contribution* 是同一台网关对本机参与 presence 判断的解释。
+	// Fetched 区分「还没查过」和「旧 server 没有 deviceContributions 字段」。
+	ContributionFetched    bool
+	ContributionSupported  bool
+	ContributionPresent    bool
+	Contribution           protocol.DeviceContribution
+	ContributionComputedAt time.Time
 
 	connected bool
 }
@@ -58,6 +62,12 @@ func (d *Dynamic) Apply(baseURL, token, deviceID string, timeout time.Duration) 
 	}
 	d.mu.Lock()
 	d.client = c
+	// 换 server 或 deviceId 后，上一台网关/旧设备身份的贡献解释不再适用。
+	d.stats.ContributionFetched = false
+	d.stats.ContributionSupported = false
+	d.stats.ContributionPresent = false
+	d.stats.Contribution = protocol.DeviceContribution{}
+	d.stats.ContributionComputedAt = time.Time{}
 	d.mu.Unlock()
 	d.emitStatsChange()
 	return nil
@@ -88,25 +98,56 @@ func (d *Dynamic) DeviceID() string {
 // 设置窗口状态条用它显示「N 台设备」；失败时保持上一次的值不动，
 // 状态条仍然以最近一次通信结果为准（不因这一次探测失败就翻成未连接）。
 func (d *Dynamic) DeviceCount(ctx context.Context) (int, error) {
-	c := d.current()
-	data, err := c.do(ctx, http.MethodGet, "/api/v1/status", nil, nil,
-		http.StatusOK)
+	st, err := d.GatewayStatus(ctx)
 	if err != nil {
 		return 0, err
 	}
-	var body struct {
-		DeviceCount int `json:"deviceCount"`
-	}
-	if err := json.Unmarshal(data, &body); err != nil {
-		return 0, fmt.Errorf("api: decode status: %w", err)
-	}
-	return body.DeviceCount, nil
+	return st.DeviceCount, nil
+}
+
+// GatewayStatus 读取 /api/v1/status。它是展示探测，不调用 record：
+// 探测失败不能把实际上报链路翻成 disconnected，成功也不能替代信号上报时间。
+func (d *Dynamic) GatewayStatus(ctx context.Context) (protocol.GatewayStatus, error) {
+	return d.current().GatewayStatus(ctx)
 }
 
 // SetDeviceCount 记录网关上报过的设备数（设置窗口的状态条用）。
 func (d *Dynamic) SetDeviceCount(n int) {
 	d.mu.Lock()
 	d.stats.Devices = n
+	d.mu.Unlock()
+	d.emitStatsChange()
+}
+
+// InvalidateContribution 在一次 /api/v1/status 展示探测失败后，失效旧的贡献解释。
+// 它只清 contribution，不清 Devices：设备数本来就是「上一次成功读到的网关视图」，
+// 而 contribution 若继续展示会被用户误读成当前事实。
+func (d *Dynamic) InvalidateContribution() {
+	d.mu.Lock()
+	d.stats.ContributionFetched = false
+	d.stats.ContributionSupported = false
+	d.stats.ContributionPresent = false
+	d.stats.Contribution = protocol.DeviceContribution{}
+	d.stats.ContributionComputedAt = time.Time{}
+	d.mu.Unlock()
+	d.emitStatsChange()
+}
+
+// SetGatewayStatus 记录一次成功的 /api/v1/status 展示探测结果。
+// deviceContributions 是 additive 字段：旧 server 缺失时 Supported=false，不能误判成未参与。
+func (d *Dynamic) SetGatewayStatus(st protocol.GatewayStatus) {
+	contribution, present := st.ContributionFor(d.DeviceID())
+	computedAt := st.ComputedAt
+	if computedAt.IsZero() {
+		computedAt = st.ServerTime
+	}
+	d.mu.Lock()
+	d.stats.Devices = st.DeviceCount
+	d.stats.ContributionFetched = true
+	d.stats.ContributionSupported = st.HasDeviceContributions
+	d.stats.ContributionPresent = present
+	d.stats.Contribution = contribution
+	d.stats.ContributionComputedAt = computedAt
 	d.mu.Unlock()
 	d.emitStatsChange()
 }

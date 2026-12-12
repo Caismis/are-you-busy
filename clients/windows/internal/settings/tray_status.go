@@ -3,6 +3,7 @@ package settings
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/attention-gateway/client-windows/internal/config"
@@ -27,11 +28,15 @@ const (
 func TraySummary(lang Lang, cfg config.Config, st Status, now time.Time) (TrayState, string) {
 	state := ClassifyTray(cfg, st, now)
 	stateText := trayStateText(lang, state)
-	tip := fmt.Sprintf("%s: %s\n%s: %s\n%s",
-		T(lang, MsgTrayTitle), stateText,
-		T(lang, MsgTrayLastReport), lastReportText(lang, st.LastReport, now),
-		traySpoolText(lang, st.SpoolCount))
-	return state, tip
+	lines := []string{
+		fmt.Sprintf("%s: %s", T(lang, MsgTrayTitle), stateText),
+		fmt.Sprintf("%s: %s", T(lang, MsgTrayLastReport), lastReportText(lang, st.LastReport, now)),
+	}
+	if contribution := TrayContributionText(lang, st); contribution != "" {
+		lines = append(lines, contribution)
+	}
+	lines = append(lines, traySpoolText(lang, st.SpoolCount))
+	return state, strings.Join(lines, "\n")
 }
 
 // ClassifyTray 按用户关心的四类问题归纳状态，另保留启动初期的 waiting。

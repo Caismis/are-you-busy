@@ -208,6 +208,16 @@ func (c *Client) PendingNotifications(ctx context.Context, deviceID string) (pro
 	return protocol.DecodePending(data)
 }
 
+// GatewayStatus 读取 /api/v1/status 中与设备参与度相关的网关视图。
+// 它只用于状态展示，不表示这次探测本身是一次信号上报。
+func (c *Client) GatewayStatus(ctx context.Context) (protocol.GatewayStatus, error) {
+	data, err := c.do(ctx, http.MethodGet, "/api/v1/status", nil, nil, http.StatusOK)
+	if err != nil {
+		return protocol.GatewayStatus{}, err
+	}
+	return protocol.DecodeGatewayStatus(data)
+}
+
 // AckNotification 上报通知投递结果。
 func (c *Client) AckNotification(ctx context.Context, id string, req protocol.AckRequest) error {
 	if id == "" {

@@ -24,7 +24,7 @@ object PresenceContributionPresenter {
         else -> {
             val percent = (weight * 100).roundToInt().coerceIn(0, 100)
             ContributionDisplay(
-                state = if (weight <= 0.0) ContributionDisplayState.NOT_PARTICIPATING else ContributionDisplayState.PARTICIPATING,
+                state = if (weight > 0.0) ContributionDisplayState.PARTICIPATING else ContributionDisplayState.NOT_PARTICIPATING,
                 weightPercent = percent,
                 contributionReason = contributionReason,
             )

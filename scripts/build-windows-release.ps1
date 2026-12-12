@@ -8,6 +8,13 @@ $ErrorActionPreference = 'Stop'
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 if (-not $OutDir) { $OutDir = Join-Path $root 'artifacts/windows-release' }
+# The build step temporarily enters clients/windows. Resolve a caller-supplied
+# relative OutDir against the repo root up front; otherwise Go writes the exes
+# into clients/windows/artifacts while Compress-Archive reads the empty root folder.
+if (-not [System.IO.Path]::IsPathRooted($OutDir)) {
+    $OutDir = Join-Path $root $OutDir
+}
+$OutDir = [System.IO.Path]::GetFullPath($OutDir)
 if (-not $Version) {
     try {
         $Version = (& git -C $root describe --tags --always 2>$null | Select-Object -First 1).Trim()
@@ -122,6 +129,20 @@ Set-Content -Path (Join-Path $stage 'install.ps1') -Value $install -Encoding ASC
 
 Remove-Item $zip -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal
+
+# Fail the build if packaging missed the executables. This is not redundant with
+# go build succeeding: a relative -OutDir bug can otherwise produce a zip with only
+# README/install.ps1 while CI still looks green.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $entries = @($archive.Entries | ForEach-Object { $_.FullName })
+} finally {
+    $archive.Dispose()
+}
+foreach ($required in @('agw-agent-windows-amd64.exe', 'agw-agent-windows-arm64.exe', 'README.txt', 'install.ps1')) {
+    if ($entries -notcontains $required) { throw "release zip missing $required" }
+}
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 Set-Content -Path ($zip + '.sha256') -Value "$hash  $(Split-Path $zip -Leaf)" -Encoding ASCII
 

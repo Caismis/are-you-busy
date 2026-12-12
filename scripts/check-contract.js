@@ -370,11 +370,32 @@ check('presence explanation contract stays explicit and additive', () => {
     'Android parser must treat old servers without deviceContributions as unsupported, not malformed');
   assert(read('clients/android/app/src/main/java/com/attentiongateway/android/net/AgwApiClient.kt').includes('fetchOwnPresenceContribution'),
     'Android API client must expose presence contribution lookup');
+  const androidPresenter = read('clients/android/core/src/main/kotlin/com/attentiongateway/core/api/PresenceContributionDisplay.kt');
+  assert(androidPresenter.includes('weight > 0.0'), 'Android participation must use the same weight > 0 rule as WebUI/Windows');
   const androidUi = read('clients/android/app/src/main/java/com/attentiongateway/android/ui/MainActivity.kt');
   assert(androidUi.includes('diag_contribution_not_participating'), 'Android UI must explain zero-weight non-participation');
   for (const reason of ['primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback', 'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal']) {
     assert(androidUi.includes(`"${reason}"`), `Android UI missing contribution reason ${reason}`);
   }
+});
+
+check('Windows presence contribution consumer matches server contract', () => {
+  sameSet(goJsonFields('clients/windows/internal/protocol/protocol.go', 'DeviceContribution'),
+    ['deviceId', 'observedAt', 'weight', 'inferredState', 'contributionReason'],
+    'Windows DeviceContribution response fields');
+  const protocolText = read('clients/windows/internal/protocol/protocol.go');
+  assert(protocolText.includes('HasDeviceContributions'), 'Windows must distinguish old-server missing field from explicit empty array');
+  assert(protocolText.includes('DecodeGatewayStatus'), 'Windows must decode the status response through a shared protocol type');
+
+  const contributionText = read('clients/windows/internal/settings/contribution.go');
+  assert(contributionText.includes('c.Weight > 0'), 'Windows participation must use the same weight > 0 rule as WebUI');
+  for (const reason of ['primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback', 'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal']) {
+    assert(contributionText.includes(`"${reason}"`), `Windows must localize contribution reason ${reason}`);
+  }
+
+  const mainText = read('clients/windows/cmd/agw-agent/main.go');
+  assert(mainText.includes('client.GatewayStatus(ctx)'), 'Windows status refresh must fetch the gateway status response');
+  assert(mainText.includes('client.SetGatewayStatus(st)'), 'Windows status refresh must retain contribution data');
 });
 
 const presenceEngine = read('server/internal/presence/engine.go');

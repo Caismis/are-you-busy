@@ -18,6 +18,9 @@ type Status struct {
 	// Devices 是网关上报过的设备数（0 表示本机还没在网关留下信号）。
 	Devices   int
 	LastError string
+	// Contribution 是网关对本机参与 presence 判断的解释。
+	// 它与 WebUI 使用同一判定：有本机条目且 weight > 0 才算参与。
+	Contribution Contribution
 }
 
 // StatusSource 抽象运行时状态，main 用 reporter / spool / api 拼出来。

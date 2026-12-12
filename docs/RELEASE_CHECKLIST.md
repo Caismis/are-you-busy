@@ -142,6 +142,11 @@ bash scripts/android-accessibility-audit.sh --apk "$APK"
 bash scripts/android-verify.sh --apk "$APK" --include-soak
 ```
 
+此时预期变为 `SUMMARY PASS=31 FAIL=0 SKIP=0 MANUAL=1`。2026-12-12 已在最终 APK
+`attention-gateway-android-selfuse-v0.1.0-vc1.apk`（API 34 emulator）实际执行一次并达到该结果：
+15 分钟锁屏保活 soak PASS（灭屏+锁屏下 service 全程保持 foreground，server 侧 heartbeat 30 个采样持续推进）。
+MANUAL 仍只有 OEM 白名单一项——它只能在小米/华为/OPPO/vivo 真机上验证，emulator 通过不等于真机通过。
+
 ### 2.7 Android 覆盖安装数据保留验收
 
 ```bash

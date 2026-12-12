@@ -19,7 +19,7 @@ clients/android/
 │       ├── heartbeat/           亮屏/锁屏/熄屏三档间隔 + 失败退避 + 抖动
 │       ├── outbox/              本地缓存队列：容量、TTL、批量、退避、快照落盘
 │       ├── notify/              优先级 → 通道映射、投递计划（过期/未到时间/已投递）
-│       ├── api/                 HTTP 端点常量、批量报文形状、pending 响应解析
+│       ├── api/                 HTTP 端点常量、批量报文形状、pending/status contribution 响应解析
 │       └── time/                RFC3339 工具
 ├── app/                         Android 层（采集 / 服务 / 保活 / 通知 / UI）
 │   └── src/main/java/com/attentiongateway/android/
@@ -46,14 +46,45 @@ clients/android/
 
 # Android 应用（需要 local.properties 指向 SDK，或设置 ANDROID_HOME）
 ./gradlew :app:assembleDebug
+
+# 自用分发 APK（固定公开 debug 签名 + sha256；从仓库根目录运行）
+./scripts/build-android-release.sh
 ```
 
 环境要求：JDK 17、Android SDK Platform 34 + Build-Tools 34.0.0、Gradle wrapper 已自带（8.9）。
+上面的 `./gradlew` 命令在 `clients/android/` 下运行；`scripts/build-android-release.sh` 从仓库根目录运行。
+
+## 自用分发 APK 与签名
+
+`scripts/build-android-release.sh` 产出的是 **debug variant 的自用分发包**，不是应用商店 release：
+
+```bash
+./scripts/build-android-release.sh artifacts/android-selfuse
+# attention-gateway-android-selfuse-v<versionName>-vc<versionCode>.apk (+ .sha256)
+```
+
+为什么把 debug keystore 放进仓库：Android 默认 debug 签名由每台构建机生成。不同机器编译出的 APK 签名不同，
+覆盖安装会被系统拒绝；用户一旦卸载重装，设置、outbox、已投递去重缓存都会丢。仓库里的
+`keystore/selfuse-debug.keystore` 是**公开的固定 debug 签名**，任何机器构建出的自用 APK 都用同一证书，
+因此可以互相覆盖安装。它不是秘密，也不能提供发布密钥的防伪意义。
+
+升级时数据保留的条件：
+
+- 包名相同（当前 debug 包名是 `com.attentiongateway.android.debug`）；
+- 签名相同（即都来自这个固定 debug keystore）；
+- 正常升级而不是卸载重装；`versionCode` 对外分发应保持递增；
+- 设备未清除应用数据。项目 `allowBackup=false`，签名解决的是覆盖安装，不解决换机备份。
+
+如果你之前装过某台机器临时生成的 debug APK，第一次迁移到固定签名包仍会被 Android 要求卸载旧包；
+这一次数据丢失无法跨签名避免。之后的固定签名包之间覆盖安装会保留数据。
+
+真正上架 / 对外正式发布时必须使用单独保管的私有 release key（或 Play App Signing），不要使用这个公开 keystore；
+release 签名、压缩混淆、商店审核和版本策略是另一套发布工程。
 
 当前状态：
 
-- `:core`：**128 个 JVM 单测，127 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
-  连接测试判定、统一错误分类、token 加密降级）。
+- `:core`：**137 个 JVM 单测，136 通过、1 个仅在提供真实 server fixture 时运行的 skip**（分类、心跳、聚合、队列、投递计划、协议、时间、
+  连接测试判定、统一错误分类、presence contribution 前向兼容解析、token 加密降级）。
 - `:app`：`assembleDebug` 编译通过、产出 debug APK；**33 个 debug 单测通过**（厂商识别、地址归一化、
   连接结果判定、中英资源一致性）；`lintDebug` **0 warning 0 error**。
 - API 34 模拟器 + 真实 Go server 的端到端验收已收敛到
@@ -70,7 +101,7 @@ clients/android/
 ├ 采集      开关 + 说明
 ├ 连接      网关地址 · 访问凭证 · 设备标识 · 测试连接
 ├ 保活      通知权限 / 使用情况访问 / 电池优化 / 自启动白名单，每项状态 + 操作
-└ 诊断      前台应用 · 分类 · 连续时长 · 解锁次数 · 待传 · 最近上报 · 最近错误 · 清除投递记录
+└ 诊断      前台应用 · 分类 · 连续时长 · 解锁次数 · 待传 · 最近上报 · 本机对判断的影响 · 最近错误 · 清除投递记录
 ```
 
 - 配色、字号、间距、圆角集中在 `res/values/colors.xml`、`dimens.xml`（深色在 `values-night/`）。
@@ -211,6 +242,9 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
    即使 attempts 先耗尽、或恢复重排队后 `expiresAt` 到期形成管理性 `expired`，迟到的 `delivered`/`read`/`dismissed` ACK 也能把状态修正回来，所以不会因 ACK 晚到而静默丢失。
    作为移动端更合适的优化，网络恢复/切换回调会把队列的下一次重试提前到当前时刻、立刻补发并强制拉一次通知；
    它只在系统报告新默认网络可用时触发，不清失败计数，也不增加无事件时的轮询。网络恢复时若真实 `dismissed` ACK 还没发出甚至已经丢失，租约重投也会被这条持久化终态证据抑制。
+6. `GET /api/v1/status`：诊断区按通知轮询同一节奏读取 `deviceContributions`，只提取本设备的 `weight` / `contributionReason`。
+   该字段是 additive：旧 server 不返回时 UI 显示“网关版本过旧”，不是报错；新 server 返回空数组或没有本设备时显示“当前解释中没有这台设备”。
+   reason/state 在客户端按字符串保留，server 未来新增枚举值不会让旧客户端解析崩溃；`weight=0` 会明确显示“当前没有影响判断”和排除原因。
 
 仍属客户端扩展字段：`foregroundDurationSeconds` / `unlocksLast15m` / `batteryPercent` / `charging`。server 会把原始 payload 落库，但当前 presence 融合尚未使用它们。
 
@@ -234,11 +268,12 @@ token 用 `androidx.security:security-crypto` 的 `EncryptedSharedPreferences`
 ./scripts/android-verify.sh --artifacts artifacts/android-verify
 ./scripts/android-reliability.sh --artifacts artifacts/android-reliability
 ./scripts/android-accessibility-audit.sh --artifacts artifacts/android-accessibility
+./scripts/test-android-selfuse-overwrite.sh artifacts/android-selfuse-overwrite
 ```
 
 `android-verify.sh` 覆盖：安装/启动、未配置连接时阻止采集、浅深色、固定状态条、连接测试、token 显示隐藏和加密落盘、最大字号、语言切换、
 触控目标、前台服务、电池/用量/通知状态、JobScheduler 排程/强制执行、覆盖安装恢复、SIGKILL 恢复，
-以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态。
+以及通知「正常投递、划掉、权限关闭/恢复、断网重连、server 停机/恢复、领取后无 ACK 恢复、urgent vs breakpoint」端到端状态；另断言诊断区显示的 presence contribution 与 server `deviceContributions` 中本机 weight/reason 一致。
 stock emulator 还会真实 `adb reboot` 验证 BOOT_COMPLETED 恢复；`--include-soak` 会执行精确 15 分钟 asleep+locked soak。
 
 `android-reliability.sh` 是更深的故障注入负例（需要可 root 的 emulator 和脚本托管 server）：真实 `am force-stop`

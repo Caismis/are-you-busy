@@ -205,6 +205,57 @@ jobs:
           path: clients/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+  android-release:
+    name: android / self-use APK artifact
+    runs-on: ubuntu-latest
+    needs: android
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      - name: cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('clients/android/gradle/wrapper/gradle-wrapper.properties', 'clients/android/**/*.gradle.kts', 'clients/android/gradle/libs.versions.toml') }}
+          restore-keys: ${{ runner.os }}-gradle-
+
+      - name: cache Android SDK components
+        id: android-sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-34
+            /usr/local/lib/android/sdk/build-tools/34.0.0
+          key: ${{ runner.os }}-android-sdk-34-v1
+
+      - name: install Android SDK components
+        if: steps.android-sdk-cache.outputs.cache-hit != 'true'
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: build fixed-signature self-use APK
+        run: ./scripts/build-android-release.sh artifacts/android-selfuse
+        working-directory: ${{ github.workspace }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-selfuse-apk
+          path: artifacts/android-selfuse/*
+          if-no-files-found: error
+
   contract:
     name: contract / cross-client
     runs-on: ubuntu-latest

@@ -33,10 +33,9 @@
 
 | 优先级 | 问题 | 为什么不是本轮浅修 |
 |---|---|---|
-| P0 | 没有 Windows installer、Android release APK/AAB 或应用商店包；首次上手先要求编译环境 | 需要发布流水线、签名、版本策略和安装包测试，不是文案修补 |
+| P0 | 没有 Windows installer、Android 私有签名 release APK/AAB 或应用商店包；当前只有 Windows zip 与 Android 自用 debug artifact | 需要正式发布流水线、私有签名、版本策略和安装包测试，不是文案修补 |
 | P0 | Android 没有首次运行向导；用户要自己理解地址、token、通知权限、使用情况访问、电池/OEM 白名单的顺序 | 需要多步 UI、状态持久化和权限返回流程设计 |
 | P1 | Windows 托盘没有一个始终可见的简短连接状态；用户要打开设置窗口才看到完整状态 | 需要托盘 tooltip/图标状态设计和真机验证 |
-| P1 | 多设备时没有 server 暴露的「各设备权重/贡献」；WebUI 只能按 10 分钟信号新鲜度推断谁参与判断 | 需要 presence API 增加可解释字段，属于协议/UI 设计 |
 | P1 | WebUI 仍不是完整管理台，通知回执证据和设备详情不完整 | 已在已知缺口中；需要产品范围决策 |
 | P2 | server/MCP 日志和 CLI 错误以英文技术文本为主 | 面向自托管/Agent 开发者可接受，若要面向普通用户需单独做 CLI 文案层 |
 
@@ -61,7 +60,7 @@
 
 | 步骤 | 用户要做什么 | 卡点 |
 |---|---|---|
-| 7 | 获得 `agw-agent.exe` | 当前通常要自己用 Go 交叉编译；没有 installer |
+| 7 | 获得 `agw-agent.exe` 或 Windows zip artifact | 已有 zip；仍没有 installer，解压/放行 SmartScreen 需要用户理解 |
 | 8 | 运行 `agw-agent.exe -show-settings` | 文档有说明，但首次运行不会自动弹出向导 |
 | 9 | 填网关地址、访问凭证、设备标识 | 字段说明清楚；token 明文保存有提示 |
 | 10 | 点「测试连接」 | 两步探测能区分地址错和 token 错，体验较好 |
@@ -76,7 +75,7 @@ Windows 最短路径约 **12 个操作**。状态条、测试连接和错误文�
 
 | 步骤 | 用户要做什么 | 卡点 |
 |---|---|---|
-| 7 | 准备 JDK 17 + Android SDK 并构建 APK | 门槛最高；没有 release APK |
+| 7 | 下载 CI `android-selfuse-apk` artifact，或运行 `scripts/build-android-release.sh` | 已有固定签名自用 APK；仍没有私有签名 release/APK 商店包 |
 | 8 | 用 adb 或手动方式安装 APK | 普通用户不熟悉 sideload |
 | 9 | 首次打开应用 | 以前会看到假的默认 `192.168.1.2`；本轮已改为空白并在未配置时拦截采集 |
 | 10 | 填网关地址和 `AGW_TOKEN` | 字段说明清楚；物理机要填 LAN IP，模拟器要填 `10.0.2.2`，README 现在写明 |
@@ -86,7 +85,7 @@ Windows 最短路径约 **12 个操作**。状态条、测试连接和错误文�
 | 14 | 按需要授予使用情况访问、电池豁免、厂商白名单 | 对「收到第一条通知」不一定全部必需，但对可靠感知/长期运行必需；顺序需要向导化 |
 | 15 | 在 WebUI 提交 `immediate` 测试通知 | 同 Windows |
 
-Android 最短路径约 **15 个操作**，其中 7–8 步对非开发者是硬门槛。应用内状态展示已经较好，但首次配置仍像「诊断面板」而不是「引导流程」。
+Android 最短路径约 **15 个操作**。固定签名 artifact 去掉了编译门槛，但 sideload 和权限顺序对非开发者仍是硬门槛；首次配置仍像「诊断面板」而不是「引导流程」。
 
 ### 1.4 Agent 接入 MCP 需要理解的概念
 
@@ -189,11 +188,11 @@ Android 最短路径约 **15 个操作**，其中 7–8 步对非开发者是硬
 - Android 客户端只看本机，不知道其他设备。
 - WebUI 设备列表显示 deviceId、platform、前台/锁屏/媒体信号和最后上报时间；本轮新增每台「参与当前判断 / 信号过旧」标记，并在计数里显示 `参与数/总数`。
 
-已实现 presence explanation：`GET /api/v1/status` 现在附带可选 `deviceContributions`，直接来自 presence 引擎同一次内部计算，字段是 `deviceId / observedAt / weight / inferredState / contributionReason`。WebUI 用真实 `weight > 0` 判断是否参与，并显示百分比、推断状态和贡献原因；只有连接旧 server、字段缺失时才退回原来的 10 分钟新鲜度近似，并明确标注为近似。Windows/Android 客户端仍只看本机或总数，但 WebUI 已能回答多设备贡献问题。
+已实现 presence explanation：`GET /api/v1/status` 现在附带可选 `deviceContributions`，直接来自 presence 引擎同一次内部计算，字段是 `deviceId / observedAt / weight / inferredState / contributionReason`。WebUI 用真实 `weight > 0` 判断是否参与，并显示百分比、推断状态和贡献原因；只有连接旧 server、字段缺失时才退回原来的 10 分钟新鲜度近似，并明确标注为近似。Android 诊断区也显示本机真实 weight 和贡献原因；weight 为 0 时明确说明「当前没有影响判断」及排除原因，旧 server 缺失字段时按不支持降级。Windows 客户端仍只看本机或总数。
 
 ## 5. 后续优先级建议
 
-1. **P0：做安装产物**。Windows 至少提供 zip + 安装/卸载说明；Android 提供签名 release APK。没有这一步，「首次上手」始终主要是开发者路径。
+1. **P0：继续补正式安装产物**。Windows zip 与 Android 固定 debug 签名的自用 APK artifact 已降低门槛；下一步是 Windows installer 和 Android 私有签名 release APK/AAB。没有这一步，「首次上手」仍不是普通用户路径。
 2. **P0：Android 首次运行向导**。顺序应是：填网关/token → 测试连接 → 开采集 → 通知权限 → 使用情况访问 → 电池/OEM 白名单。每一步完成后进入下一步，避免用户在诊断面板里自己发现顺序。
 3. **P1：托盘状态摘要**。Windows 托盘 tooltip 或菜单第一行显示连接/最近上报/缓存，不用打开完整设置窗口。
 4. **P2：WebUI token 输入从 `window.prompt` 升级为可解释的登录卡片**。可说明 token 来源、保存位置和清除方式。

@@ -19,10 +19,22 @@ android {
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"\"")
     }
 
+    signingConfigs {
+        // 这是公开入库的自用 debug 签名，不是发布签名：任何人构建出的 APK 都用同一证书，
+        // 才能互相覆盖安装并保留本机数据。不要把真实上架密钥放进仓库。
+        create("selfuseDebug") {
+            storeFile = rootProject.file("keystore/selfuse-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            signingConfig = signingConfigs.getByName("selfuseDebug")
         }
         release {
             isMinifyEnabled = false

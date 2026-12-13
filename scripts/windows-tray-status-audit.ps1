@@ -1,4 +1,4 @@
-﻿# Windows tray status real-machine verification.
+# Windows tray status real-machine verification.
 # Requires built server and agent binaries; prints PASS/FAIL for externally visible tray tooltip updates.
 
 param(

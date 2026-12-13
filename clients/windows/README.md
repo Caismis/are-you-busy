@@ -1,4 +1,4 @@
-﻿# attention-gateway · Windows 客户端
+# attention-gateway · Windows 客户端
 
 采集本机活动信号上报给 server，并把 server 决定投递的通知弹给用户。
 

@@ -20,6 +20,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,7 +46,20 @@ func main() {
 	}
 }
 
+func quitFlagRequested(args []string) bool {
+	for _, arg := range args {
+		if arg == "-quit" || arg == "--quit" {
+			return true
+		}
+	}
+	return false
+}
+
 func run() error {
+	if quitFlagRequested(os.Args[1:]) {
+		return requestQuit()
+	}
+
 	res, err := config.LoadAll(os.Args[1:], os.Stderr)
 	if err != nil {
 		return err
@@ -144,6 +158,14 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	quitCtl, quitErr := listenQuitControl()
+	if quitErr != nil {
+		logger.Warn("graceful quit control unavailable; installers will have to force-stop this process", "error", quitErr)
+	}
+	if quitCtl != nil {
+		defer quitCtl.close()
+	}
+
 	notifier := notify.NewPlatformNotifier(logger)
 	if os.Getenv("AGW_TEST_FAIL_NOTIFICATIONS") == "1" {
 		// 端到端负例测试用故障注入：只在显式设置环境变量时让系统弹窗失败，
@@ -152,12 +174,6 @@ func run() error {
 		logger.Warn("test fault injection enabled: notification display will fail")
 	}
 	defer notifier.Close()
-	// 气泡通知需要一个隐藏的消息窗口：启动就建好，第一条通知到来时不必再等。
-	if aware, ok := notifier.(notify.NotifierEnsurer); ok {
-		if err := aware.Ensure(ctx); err != nil {
-			logger.Warn("notification window initialization failed; notifications will keep failing until restart", "error", err)
-		}
-	}
 
 	deliveryStorePath := filepath.Join(filepath.Dir(cfg.SpoolPath), "delivered-notifications.json")
 	deliveryStore, err := notify.OpenDeliveryStore(deliveryStorePath, 0)
@@ -200,7 +216,45 @@ func run() error {
 
 	// 图形界面（MyGo 原生 UI）。窗口创建失败不致命：退回「仅命令行模式」，
 	// 客户端照常上报，只是没有托盘和设置窗口。
+	var hostPtr atomic.Pointer[settings.Host]
+	var externalQuit atomic.Bool
 	host := startGUI(logger, store, client, rep, queue, worker)
+	if host == nil {
+		// 无 GUI 时通知只能走独立的 Win32 托盘后备：提前建好，让它的图标
+		// 从启动就存在，第一条通知也不必再等初始化。GUI 可用时绝不能提前建，
+		// 否则会多出第二个静态托盘图标。
+		if aware, ok := notifier.(notify.NotifierEnsurer); ok {
+			if err := aware.Ensure(ctx); err != nil {
+				logger.Warn("notification fallback initialization failed; notifications will fail until restart", "error", err)
+			}
+		}
+	}
+	if host != nil {
+		hostPtr.Store(host)
+		// Windows 上 MyGo 不把 Ctrl+C/SIGTERM 转成 App.Quit；上下文取消时
+		// 必须主动走 Host.Quit，托盘图标才有机会在主事件循环还活着时 Destroy。
+		go func() {
+			<-ctx.Done()
+			host.Quit()
+		}()
+	}
+	if quitCtl != nil {
+		go func() {
+			quitCtl.wait()
+			logger.Info("graceful quit requested")
+			externalQuit.Store(true)
+			if h := hostPtr.Load(); h != nil {
+				h.Quit()
+			} else {
+				stop()
+			}
+		}()
+		// -quit 可能在 GUI 完成初始化前到达；manual-reset event 不会丢，
+		// 这里补上那一次已经发生的请求。
+		if externalQuit.Load() && host != nil {
+			host.Quit()
+		}
+	}
 
 	errCh := make(chan error, 2)
 	var wg sync.WaitGroup

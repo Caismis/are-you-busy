@@ -1,4 +1,4 @@
-# attention-gateway · Windows 客户端
+﻿# attention-gateway · Windows 客户端
 
 采集本机活动信号上报给 server，并把 server 决定投递的通知弹给用户。
 
@@ -346,11 +346,15 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-verify.ps1 -ExePath pat
 真实 server + 真实 `agw-agent.exe` + 本地故障注入代理，逐项输出 PASS/FAIL。崩溃恢复负例由
 [`scripts/windows-crash-recovery.ps1`](../../scripts/windows-crash-recovery.ps1) 覆盖：spool 半截写入硬杀、
 非法 config.json、截断 delivery store。时间边界由 [`scripts/time-e2e.ps1`](../../scripts/time-e2e.ps1) 覆盖。
+托盘图标生命周期（单图标、正常退出/卸载后图标完全移除、`-no-gui` 后备路径）由
+[`scripts/windows-tray-lifecycle.ps1`](../../scripts/windows-tray-lifecycle.ps1) 覆盖；它需要交互式桌面会话，
+纯 CI 无桌面会话跑不了，原因写在脚本头部注释里。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\windows-lease-e2e.ps1
 powershell -ExecutionPolicy Bypass -File scripts\windows-crash-recovery.ps1
 powershell -ExecutionPolicy Bypass -File scripts\time-e2e.ps1
+powershell -ExecutionPolicy Bypass -File scripts\windows-tray-lifecycle.ps1
 ```
 
 设置窗口可访问性由 [`scripts/windows-accessibility-audit.ps1`](../../scripts/windows-accessibility-audit.ps1) 自动验收：

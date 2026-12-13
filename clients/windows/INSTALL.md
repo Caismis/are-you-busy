@@ -126,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveData
 powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
-托盘残留说明：程序退出后托盘图标应立即消失。Windows 偶尔会留下一个失效图标；把鼠标移到图标上，或注销再登录，它就会消失。这不是后台程序残留。
+托盘残留说明：正常退出（托盘菜单「退出」、卸载、升级）会先隐藏托盘图标再结束进程，图标会立即消失。唯一的例外是进程被强制结束的情况——例如在任务管理器里「结束任务」、断电或程序崩溃——这时程序没有机会执行清理，Windows 会留下一个失效图标。这是 Windows 平台的限制，任何程序都无法避免；把鼠标移到图标上，或注销再登录，它就会消失。失效图标可能藏在托盘面板的展开区（点任务栏右下角的小箭头才能看到）。这不是后台程序残留。
 
 其他说明：
 
@@ -206,6 +206,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveData
 
 To remove only the program while keeping settings for a future reinstall, omit `-RemoveData`.
 
-The tray icon should disappear when the program exits. Windows sometimes keeps a dead icon until you hover over it or sign out and back in; this does not mean the program is still running.
+On a normal exit (tray menu "Quit", uninstall, or upgrade) the program hides its tray icon before the process ends, so the icon disappears immediately. The only exception is a force kill — ending the task in Task Manager, a power loss, or a crash — where the program has no chance to clean up and Windows keeps a dead icon. This is a Windows platform limitation that no application can avoid; hover over the icon, or sign out and back in, and it disappears. The dead icon may be hidden in the overflow panel (click the small arrow in the bottom-right of the taskbar to see it). It does not mean the program is still running.
 
 The uninstaller removes only the default `%APPDATA%\attention-gateway` and `%LOCALAPPDATA%\attention-gateway` folders. If you chose a custom log location yourself, delete that file manually. It does not change the gateway server or delete history already received by the server.

@@ -120,19 +120,40 @@ $destDir = Join-Path $env:APPDATA "attention-gateway\bin"
 New-Item -ItemType Directory -Force -Path $destDir | Out-Null
 $dest = Join-Path $destDir "agw-agent.exe"
 
+function Test-AgentProcessesAlive([array]$Processes) {
+    foreach ($proc in $Processes) {
+        if (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue) { return $true }
+    }
+    return $false
+}
+
+function Stop-InstalledAgent([array]$Processes, [string]$ExePath) {
+    if ($Processes.Count -eq 0) { return }
+    # Newer agents expose -quit as an in-process graceful shutdown signal. It lets
+    # the UI thread destroy the notification-area icon before the process exits.
+    # Older installers did not know this flag, so failure here is expected and the
+    # force-stop below remains the compatibility fallback.
+    & $ExePath -quit 1>$null 2>$null
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline -and (Test-AgentProcessesAlive $Processes)) {
+        Start-Sleep -Milliseconds 150
+    }
+    foreach ($proc in $Processes) {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    foreach ($proc in $Processes) {
+        # Stop-Process is asynchronous; overwriting immediately can still hit a locked exe.
+        $deadline = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $deadline -and (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue)) {
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
+
 # Upgrades must be able to overwrite the exe even while the old agent is running.
 # The queue and settings are files outside the exe, so stopping that process does not lose them.
 $running = @(Get-CimInstance Win32_Process -Filter "Name='agw-agent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $dest })
-foreach ($proc in $running) {
-    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
-}
-foreach ($proc in $running) {
-    # Stop-Process is asynchronous; overwriting immediately can still hit a locked exe.
-    $deadline = (Get-Date).AddSeconds(5)
-    while ((Get-Date) -lt $deadline -and (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue)) {
-        Start-Sleep -Milliseconds 100
-    }
-}
+Stop-InstalledAgent $running $dest
 
 Copy-Item $src $dest -Force
 Copy-Item (Join-Path $scriptDir "README.txt") (Join-Path $destDir "README.txt") -Force -ErrorAction SilentlyContinue
@@ -159,11 +180,34 @@ $binDir = Join-Path $appDir "bin"
 $dest = Join-Path $binDir "agw-agent.exe"
 $localDir = Join-Path $env:LOCALAPPDATA "attention-gateway"
 
+function Test-AgentProcessesAlive([array]$Processes) {
+    foreach ($proc in $Processes) {
+        if (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue) { return $true }
+    }
+    return $false
+}
+
+function Stop-InstalledAgent([array]$Processes, [string]$ExePath) {
+    if ($Processes.Count -eq 0) { return }
+    # Ask the agent to quit through its own UI/event loop first. That path destroys
+    # the tray icon; immediate force-kill cannot run Go or MyGo cleanup.
+    & $ExePath -quit 1>$null 2>$null
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline -and (Test-AgentProcessesAlive $Processes)) {
+        Start-Sleep -Milliseconds 150
+    }
+    foreach ($proc in $Processes) {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline -and (Test-AgentProcessesAlive $Processes)) {
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 # Stop only the installed copy, not another exe that happens to have the same filename.
 $running = @(Get-CimInstance Win32_Process -Filter "Name='agw-agent.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath -ieq $dest })
-foreach ($proc in $running) {
-    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
-}
+Stop-InstalledAgent $running $dest
 Start-Sleep -Milliseconds 300
 
 $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"

@@ -1,4 +1,4 @@
-# Windows 设置窗口可访问性验收
+﻿# Windows 设置窗口可访问性验收
 
 自动化入口（在仓库根目录）：
 
@@ -15,6 +15,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-tray-status-
 ```
 
 它启动真实 server 和真实 `agw-agent.exe`，读取 Explorer 通知区 toolbar 的真实 tooltip，并验证未配置、首次上报成功、断网、恢复后的状态迁移。
+
+托盘图标生命周期另有真机脚本：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-tray-lifecycle.ps1
+```
+
+它验证 GUI 模式下只有一个托盘图标（通知气泡挂在同一个图标上，不再有第二个静态图标）、`-quit` 正常退出后图标被完全移除、`-no-gui` 后备路径的图标同样能清理、以及 `uninstall.ps1` 卸载后无残留图标。该脚本需要交互式桌面会话，原因见脚本头部注释。
 
 ## 已自动化的验收
 
@@ -37,6 +45,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows-tray-status-
 - 圆环：已配置，等待首次通信结果
 
 完整 tooltip 包含状态、最近一次成功上报时间、本地缓存待发条数；新 server 返回 presence 贡献时还会有一行紧凑权重。示例：`注意力网关: 已连接，上报正常 / 最近上报: 8 秒前 / 权重：100% / 本地缓存 0 条`（实际 tooltip 用换行分隔；旧 server 不提供贡献时不会有权重行，而不会误写成未参与）。
+
+GUI 模式下整个应用只有一个托盘图标：MyGo 的状态图标同时承载通知气泡（Windows Win32 气泡必须挂在某个图标上，挂在应用自己的状态图标上就不会多出第二个）。只有 `-no-gui` 或事件循环不可用时的后备通知器才会使用独立的静态图标——那种模式下没有 MyGo 托盘，它是唯一的图标。对屏幕阅读器用户这意味着通知区里不会出现两个难以区分的「注意力网关」条目。
 
 Windows 通知区本身不是普通应用窗口控件树；Explorer 把通知图标放在 `ToolbarWindow32` 里，tooltip 是这个 toolbar item 的文本/名称来源，也是 Narrator/NVDA 读通知区图标时使用的主要文本。因此应用层必须保证 tooltip 永远包含明确文字状态，而不是只写应用名。`windows-tray-status-audit.ps1` 用 Win32 toolbar 消息读取真实 tooltip，覆盖这条链路中应用能控制的部分。
 

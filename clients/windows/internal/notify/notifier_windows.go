@@ -159,8 +159,11 @@ type TrayNotifier struct {
 	closeOnce sync.Once
 }
 
-// NewPlatformNotifier 返回 Windows 平台的通知实现。
-func NewPlatformNotifier(logger *slog.Logger) Notifier {
+// newTrayNotifier 构造独立的 Win32 托盘气泡通知器。
+//
+// 它只作为无 GUI/事件循环不可用时的后备：正常 GUI 路径使用 MyGo 通知 API，
+// 让气泡挂在同一个 MyGo 托盘图标上，避免第二个静态托盘图标。
+func newTrayNotifier(logger *slog.Logger) *TrayNotifier {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -179,10 +182,10 @@ func (t *TrayNotifier) SetOnActivate(fn func(notificationID string)) {
 	t.mu.Unlock()
 }
 
-// Ensure 提前创建承载气泡的隐藏消息窗口（不显示任何图标）。
+// Ensure 提前创建后备通知器的隐藏消息窗口和它的静态托盘图标。
 //
-// 点开设置窗口和托盘菜单由 MyGo 的托盘负责，这里只需要一个能接收
-// Shell_NotifyIcon 回调的窗口。
+// Win32 气泡必须挂在图标上，所以后备路径的图标无法避免；GUI 模式下
+// 不应调用它（气泡改用 MyGo 托盘图标，见 HybridNotifier）。
 func (t *TrayNotifier) Ensure(ctx context.Context) error {
 	return t.ensure(ctx)
 }

@@ -19,12 +19,15 @@
 4. **200% 字体**：临时设置 `font_scale=2.0`，确认「采集 / 连接 / 保活 / 诊断」四组标题仍能滚动到达，并逐屏检查 7 个滚动位置的可见叶子文本，任何超过 20% 面积的矩形重叠都会失败；截图证据保存为 `accessibility-font-200.png`。
 5. **WCAG AA 对比度**：静态解析 `values/colors.xml` 与 `values-night/colors.xml`，按 DesignSystem 的真实用法计算正文、次文本、强调色、状态色在卡片/页面/控件/状态条背景上的对比度，全部必须 `>= 4.5:1`；主按钮文字与强调色也必须 `>= 4.5:1`。
 6. **深色模式真实渲染**：分别强制 `cmd uimode night no/yes`，截取 `accessibility-light.png` 与 `accessibility-dark.png`，断言应用内容区平均亮度在浅色下足够亮、深色下足够暗。这个检查防止「资源文件存在但界面实际没切换」。
+7. **朗读顺序的结构性前提**：TalkBack 滑动遍历按 accessibility tree 文档顺序进行，uiautomator dump 暴露同一棵树的顺序。脚本断言状态结论内容在最前，随后「采集 < 连接 < 保活 < 诊断」分组标题按滚动中首次出现的位置严格有序。这验证的是顺序正确的结构性前提，不是真实语音。
 
 ## 自动检查覆盖不到的语义
 
 自动化使用的是 uiautomator 暴露的 accessibility tree。它能回答「有没有名字、边界多大、有没有重叠」，不能完整回答「TalkBack 用户听起来是否自然」。以下项目必须人工验收。
 
-### 1. TalkBack 实际朗读顺序与语音提示
+### 1. TalkBack 实际语音、手势与播报
+
+> 朗读顺序的结构性前提（accessibility tree 文档顺序）已自动化断言，见上；本节剩下的只有机器听不到的语音链路本身。
 
 步骤：
 
@@ -63,3 +66,5 @@ Android 手机主要输入是触摸和 TalkBack 手势；TV/Chromebook/外接键
 - 「每个控件有可访问名称」是语义前提，不等价于 TalkBack 朗读体验已完成。
 - 「48dp」按 fully visible control 的最大边界计算，避免误报系统裁剪；如果某个控件只在极端滚动位置出现，仍应以人工抽查为补充。
 - 对比度检查按 DesignSystem 的真实用途配对，不假设所有颜色会出现在所有背景上；新增颜色或新增用途时应同步扩展 `scripts/android_accessibility_audit.py`。
+
+全部平台的人工/真机项（含本文件这些）的权威汇总与最后验证记录在 [`docs/MANUAL_VERIFICATION.md`](../../docs/MANUAL_VERIFICATION.md)。

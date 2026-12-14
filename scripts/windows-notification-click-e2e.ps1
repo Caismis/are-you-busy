@@ -1,0 +1,272 @@
+# Windows notification click end-to-end verification.
+#
+# REQUIRES AN INTERACTIVE DESKTOP SESSION, for two independent reasons:
+#   1. The notification area only exists inside an interactive Explorer shell;
+#   2. this script performs a REAL mouse click on the actual toast window
+#      region. There is no honest way to do that in a headless CI session.
+#
+# What it proves on a real interactive desktop:
+#   NEGATIVE CONTROL — a notification that is shown but NOT clicked stays in
+#     server state 'delivered' (never becomes 'read' by itself). This runs
+#     first and proves the test can tell clicked and unclicked apart; without
+#     it, a positive result could come from a bug that marks everything read.
+#   POSITIVE — after a real mouse click on the toast, the SERVER-side state
+#     becomes 'read'. The assertion reads GET /api/v1/notifications/{id}, not
+#     any client-local state. The chain this validates is the full user path:
+#     toast rendered by Windows -> real click -> Windows dispatches
+#     NIN_BALLOONUSERCLICK to the tray icon callback -> MyGo OnClick -> worker
+#     ack -> server 'read'.
+#
+# What it does NOT prove:
+#   - Exact visual rendering of the toast (layout, truncation, icon). The
+#     click targets the bottom-right toast region computed from the primary
+#     screen size; at very different DPI scaling the hit position may vary,
+#     which fails honestly (state never becomes read) rather than passing fake.
+#   - Behavior when Focus Assist / notification policies suppress the toast:
+#     then nothing renders, the click hits plain desktop, and the positive
+#     phase fails honestly. The script never reports PASS for a click it
+#     cannot confirm through the server.
+
+param(
+    [switch]$SkipBuild,
+    [int]$Port = 0
+)
+
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+$script:failed = $false
+$script:results = New-Object System.Collections.Generic.List[object]
+
+function Add-Result([string]$Name, [bool]$Pass, [string]$Detail = '') {
+    $script:results.Add([pscustomobject]@{ Name = $Name; Pass = $Pass; Detail = $Detail })
+    $status = if ($Pass) { 'PASS' } else { 'FAIL'; $script:failed = $true }
+    if ($Detail) { Write-Host "$status $Name - $Detail" } else { Write-Host "$status $Name" }
+}
+
+function Wait-For([scriptblock]$Condition, [int]$TimeoutMs, [int]$IntervalMs = 200) {
+    $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+    while ((Get-Date) -lt $deadline) {
+        $value = & $Condition
+        if ($value) { return $value }
+        Start-Sleep -Milliseconds $IntervalMs
+    }
+    return $null
+}
+
+function Get-FreeTcpPort {
+    $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $p = $listener.LocalEndpoint.Port
+    $listener.Stop()
+    return $p
+}
+
+function Start-AgwServer([string]$Exe, [string]$DbPath, [int]$ServerPort, [string]$Token) {
+    $oldAddr = $env:AGW_ADDR
+    $oldDb = $env:AGW_DB
+    $oldToken = $env:AGW_TOKEN
+    $oldTz = $env:AGW_TZ
+    try {
+        $env:AGW_ADDR = "127.0.0.1:$ServerPort"
+        $env:AGW_DB = $DbPath
+        $env:AGW_TOKEN = $Token
+        $env:AGW_TZ = 'UTC'
+        return Start-Process -FilePath $Exe -PassThru -WindowStyle Hidden
+    } finally {
+        $env:AGW_ADDR = $oldAddr
+        $env:AGW_DB = $oldDb
+        $env:AGW_TOKEN = $oldToken
+        $env:AGW_TZ = $oldTz
+    }
+}
+
+function Stop-AgentGracefully($Process, [string]$Exe) {
+    if ($Process -ne $null -and -not $Process.HasExited) {
+        # Graceful first: -quit lets the UI thread destroy the tray icon.
+        # A force kill cannot run that cleanup and would leave a dead icon
+        # in the notification area after every test run.
+        & $Exe -quit 1>$null 2>$null
+        [void](Wait-For { if ($Process.HasExited) { $true } else { $null } } 5000 150)
+    }
+    if ($Process -ne $null -and -not $Process.HasExited) {
+        Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        [void](Wait-For { if ($Process.HasExited) { $true } else { $null } } 3000 100)
+    }
+}
+
+function Stop-IfRunning($Process) {
+    if ($Process -ne $null -and -not $Process.HasExited) {
+        Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
+        [void](Wait-For { if ($Process.HasExited) { $true } else { $null } } 3000 100)
+    }
+}
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public class ToastMouse {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, IntPtr e);
+  public static void Click(int x, int y) {
+    SetCursorPos(x, y);
+    mouse_event(0x0002, 0, 0, 0, IntPtr.Zero);
+    mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+  }
+}
+'@
+Add-Type -AssemblyName System.Windows.Forms
+
+$root = Resolve-Path (Join-Path $PSScriptRoot '..')
+$serverExe = Join-Path $root 'server\dist\agw-windows-amd64.exe'
+$agentExe = Join-Path $root 'clients\windows\dist\agw-agent-windows-amd64.exe'
+
+if (-not $SkipBuild) {
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+        throw 'go is not on PATH; build the binaries first or pass -SkipBuild with existing dist binaries'
+    }
+    Write-Host 'building server and agent...'
+    Push-Location (Join-Path $root 'server')
+    try {
+        $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+        go build -o dist\agw-windows-amd64.exe .\cmd\agw
+        if ($LASTEXITCODE -ne 0) { throw 'server build failed' }
+    } finally {
+        Remove-Item Env:GOOS -ErrorAction SilentlyContinue
+        Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
+        Pop-Location
+    }
+    Push-Location (Join-Path $root 'clients\windows')
+    try {
+        $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
+        go build -o dist\agw-agent-windows-amd64.exe .\cmd\agw-agent
+        if ($LASTEXITCODE -ne 0) { throw 'agent build failed' }
+    } finally {
+        Remove-Item Env:GOOS -ErrorAction SilentlyContinue
+        Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
+        Pop-Location
+    }
+}
+if (-not (Test-Path $serverExe)) { throw "server exe not found: $serverExe" }
+if (-not (Test-Path $agentExe)) { throw "agent exe not found: $agentExe" }
+
+if ($Port -eq 0) { $Port = Get-FreeTcpPort }
+$token = 'click-e2e-token'
+$deviceID = 'click-e2e-device'
+$work = Join-Path $env:TEMP ('agw-click-e2e-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $work | Out-Null
+$deliveryPath = Join-Path $work 'delivered-notifications.json'
+$headers = @{ Authorization = "Bearer $token" }
+
+function Post-TestNotification([string]$Title) {
+    $body = @{
+        sourceAgent = 'click-e2e'
+        title = $Title
+        body = 'click end-to-end validation'
+        priority = 'urgent'
+        deliveryPolicy = 'immediate'
+        targetDevice = $deviceID
+    } | ConvertTo-Json -Compress
+    $created = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/api/v1/notifications" -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 10
+    return $created.notification.id
+}
+
+function Wait-ShownTight([string]$Nid, [int]$TimeoutSec) {
+    # Tight poll: the toast is only on screen for roughly five seconds, and the
+    # click must land inside that window.
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $deliveryPath) {
+            try {
+                $entries = @((Get-Content $deliveryPath -Raw | ConvertFrom-Json).entries | Where-Object { $_.id -eq $Nid -and $_.shownAt })
+                if ($entries.Count -gt 0) { return $true }
+            } catch { }
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    return $false
+}
+
+function Get-ServerNotificationState([string]$Nid) {
+    try {
+        $n = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$Port/api/v1/notifications/$Nid" -Headers $headers -TimeoutSec 5
+        return $n.notification.state
+    } catch {
+        return "error: $($_.Exception.Message)"
+    }
+}
+
+$server = $null
+$agent = $null
+try {
+    $dbPath = Join-Path $work 'server.db'
+    $server = Start-AgwServer $serverExe $dbPath $Port $token
+    $healthy = Wait-For {
+        try {
+            $resp = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/healthz" -TimeoutSec 1
+            if ($resp.StatusCode -eq 200) { $true } else { $null }
+        } catch { $null }
+    } 8000
+    Add-Result 'test server is healthy' ($healthy -eq $true)
+
+    $cfgPath = Join-Path $work 'config.json'
+    $cfg = @{
+        version = 1
+        serverUrl = "http://127.0.0.1:$Port"
+        token = $token
+        deviceId = $deviceID
+        spoolPath = (Join-Path $work 'spool.jsonl')
+        pollIntervalSeconds = 1
+        httpTimeoutSeconds = 2
+        logLevel = 'info'
+        logFile = (Join-Path $work 'agent.log')
+    }
+    [System.IO.File]::WriteAllText($cfgPath, ($cfg | ConvertTo-Json -Compress), [System.Text.Encoding]::ASCII)
+
+    $oldCfgEnv = $env:AGW_CONFIG
+    $env:AGW_CONFIG = $cfgPath
+    try {
+        $agent = Start-Process -FilePath $agentExe -PassThru -WindowStyle Hidden
+        Start-Sleep -Seconds 3
+
+        # ---------------- negative control: no click, state must NOT become read
+        $nidNeg = Post-TestNotification 'negative control: never clicked'
+        $shownNeg = Wait-ShownTight $nidNeg 45
+        Add-Result 'control notification is shown' $shownNeg "id=$nidNeg"
+        Start-Sleep -Seconds 8
+        $stateNeg = Get-ServerNotificationState $nidNeg
+        Add-Result 'control: unclicked notification stays delivered (never read)' ($stateNeg -eq 'delivered') "state=$stateNeg"
+
+        # ---------------- positive: real click on the toast, server must become read
+        $nidPos = Post-TestNotification 'positive: clicked for real'
+        $shownPos = Wait-ShownTight $nidPos 45
+        Add-Result 'test notification is shown' $shownPos "id=$nidPos"
+
+        $statePos = 'not-clicked'
+        if ($shownPos) {
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            # The toast sits in the bottom-right corner above the taskbar. Aim at
+            # its center-left body, away from the close button in the top-right.
+            $cx = [int]($bounds.Width - 260)
+            $cy = [int]($bounds.Height - 135)
+            Write-Host "clicking toast region at $cx,$cy (screen $($bounds.Width)x$($bounds.Height))"
+            for ($attempt = 0; $attempt -lt 4; $attempt++) {
+                [ToastMouse]::Click($cx, $cy)
+                Start-Sleep -Milliseconds 1500
+                $statePos = Get-ServerNotificationState $nidPos
+                if ($statePos -eq 'read') { break }
+            }
+        }
+        Add-Result 'real click on toast flips server state to read' ($statePos -eq 'read') "state=$statePos"
+    } finally {
+        $env:AGW_CONFIG = $oldCfgEnv
+    }
+} finally {
+    Stop-AgentGracefully $agent $agentExe
+    Stop-IfRunning $server
+}
+
+Write-Host ''
+Write-Host ('notification click e2e: {0}/{1} PASS' -f @($script:results | Where-Object { $_.Pass }).Count, $script:results.Count)
+if ($script:failed) { exit 1 }
+exit 0

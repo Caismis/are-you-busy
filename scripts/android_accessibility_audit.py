@@ -147,9 +147,10 @@ class AccessibilityRunner(av.Runner):
         self.check("200 percent font keeps essential UI visible without overlap", self.check_font_scale_200)
         self.check("light and dark color pairs satisfy WCAG AA contrast", self.check_color_contrast)
         self.check("dark mode renders a materially dark screen", self.check_dark_mode_pixels)
+        self.check("accessibility reading order matches the visible section order", self.check_reading_order)
         self.manual(
-            "actual TalkBack speech ordering and gestures",
-            "uiautomator can expose names/bounds but not hear TalkBack; verify with TalkBack per clients/android/docs/ACCESSIBILITY.md",
+            "actual TalkBack speech, gestures and live-region announcements",
+            "reading order is asserted via the accessibility tree, but uiautomator cannot hear TalkBack; verify speech per clients/android/docs/ACCESSIBILITY.md",
         )
 
         fails = [r for r in self.results if r.status == "FAIL"]
@@ -413,6 +414,63 @@ class AccessibilityRunner(av.Runner):
         if dark_mean > 90:
             raise av.Failure(f"dark theme mean luminance unexpectedly high: {dark_mean:.1f}")
         return f"{light_shot}/{dark_shot}: mean luminance light={light_mean:.1f}, dark={dark_mean:.1f}"
+
+    def check_reading_order(self) -> str:
+        # TalkBack 的滑动遍历按 accessibility tree 的文档顺序进行，而 uiautomator
+        # dump 暴露的正是同一棵树的顺序。这个检查断言的是「朗读顺序正确」的结构性
+        # 前提；它不能证明真实发音/停顿，那部分仍然是人工项。
+        # 内容静态时滚动只向下推进，因此每个分组标题「首次出现的滚动步 + dump 内
+        # 文档索引」必须按期望顺序单调不减。
+        self.relaunch()
+        self.wait_text(["Collection", "采集"], timeout=10)
+
+        # 首屏断言：状态结论内容在 Collection 分组标题之前。relaunch 停在顶部，
+        # 此刻还未发生任何滚动，第一个 dump 就是真实的阅读起点。
+        top_flat = [(n.get("text") or "").strip() for n in self.nodes() if n.get("package") == PKG]
+        top_flat = [t for t in top_flat if t]
+        header_texts = {"Collection", "采集"}
+        try:
+            collection_at = next(i for i, t in enumerate(top_flat) if t in header_texts)
+        except StopIteration:
+            raise av.Failure(f"Collection group header not visible at top of main screen: {top_flat[:8]}")
+        if collection_at == 0:
+            raise av.Failure("no status conclusion text appears before the Collection group header")
+
+        anchors = [
+            ("collection", {"Collection", "采集"}),
+            ("connection", {"Connection", "连接"}),
+            ("keepalive", {"Keep-alive", "保活"}),
+            ("diagnostics", {"Diagnostics", "诊断"}),
+        ]
+        found: dict[str, tuple[int, int]] = {}
+        for step in range(10):
+            dump_index = 0
+            for n in self.nodes():
+                if n.get("package") != PKG:
+                    continue
+                text = (n.get("text") or "").strip()
+                if not text:
+                    continue
+                for key, aliases in anchors:
+                    if text in aliases and key not in found:
+                        found[key] = (step, dump_index)
+                dump_index += 1
+            if len(found) == len(anchors):
+                break
+            if step < 9:
+                self.scroll_down()
+
+        missing = [key for key, _ in anchors if key not in found]
+        if missing:
+            raise av.Failure(f"group headers not reachable by scrolling: {missing}")
+        sequence = [found[key] for key, _ in anchors]
+        for (name_a, _), (name_b, _), pos_a, pos_b in zip(anchors, anchors[1:], sequence, sequence[1:]):
+            if pos_b < pos_a:
+                raise av.Failure(
+                    f"reading order violation: {name_b} at step/index {pos_b} appears before {name_a} at {pos_a}"
+                )
+        detail = " < ".join(key for key, _ in anchors)
+        return f"status conclusion first, then {detail}; steps={[found[key][0] for key, _ in anchors]}"
 
 
 def parse_args() -> argparse.Namespace:

@@ -68,9 +68,6 @@ const (
 	niifWarning = 0x00000002
 	niifError   = 0x00000003
 
-	// 托盘交互事件码（回调消息的 lParam 低 16 位有效）。
-	ninBalloonUserClick = 0x0405
-
 	// 默认应用图标资源 IDI_APPLICATION。
 	idiApplication = 32512
 
@@ -153,10 +150,12 @@ type TrayNotifier struct {
 	iconData  notifyIconData
 
 	mu        sync.Mutex
-	currentID string
 	closed    bool
-	activated func(string)
 	closeOnce sync.Once
+
+	// 气球点击的 id 关联与回调派发是平台无关逻辑，见 balloon_click.go；
+	// 它有自己的细粒度锁，与下面的句柄/图标字段没有共同不变量。
+	clicks clickActivation
 }
 
 // newTrayNotifier 构造独立的 Win32 托盘气泡通知器。
@@ -177,9 +176,7 @@ func newTrayNotifier(logger *slog.Logger) *TrayNotifier {
 
 // SetOnActivate 注册「用户点击通知」回调。
 func (t *TrayNotifier) SetOnActivate(fn func(notificationID string)) {
-	t.mu.Lock()
-	t.activated = fn
-	t.mu.Unlock()
+	t.clicks.setCallback(fn)
 }
 
 // Ensure 提前创建后备通知器的隐藏消息窗口和它的静态托盘图标。
@@ -213,7 +210,9 @@ func (t *TrayNotifier) Show(ctx context.Context, n protocol.Notification) error 
 	copyWide(data.SzInfoTitle[:], title)
 	copyWide(data.SzInfo[:], body)
 
-	t.currentID = n.ID
+	// 先关联 id 再改气泡：避免新气泡已显示但点击仍映射到旧通知的窗口期。
+	// 即便 NIM_MODIFY 失败也只是多留了一个 id，下一次 Show 会覆盖，没有一致性问题。
+	t.clicks.setCurrent(n.ID)
 	if ok, _, callErr := procShellNotifyIconW.Call(
 		uintptr(nimModify), uintptr(unsafe.Pointer(&data))); ok == 0 {
 		return fmt.Errorf("notify: Shell_NotifyIcon(NIM_MODIFY): %w", lastWinError(callErr))
@@ -381,21 +380,11 @@ func (t *TrayNotifier) messageLoop() {
 	}
 }
 
-// wmAppNotify 是托盘图标的回调消息号。
-const wmAppNotify = 0x0400 + 1 // WM_USER + 1
-
 func (t *TrayNotifier) wndProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 	switch msg {
 	case wmAppNotify:
-		if uint32(lparam)&0xFFFF == ninBalloonUserClick {
-			t.mu.Lock()
-			id := t.currentID
-			cb := t.activated
-			t.mu.Unlock()
-			if cb != nil && id != "" {
-				go cb(id)
-			}
-		}
+		// wmAppNotify/ninBalloonUserClick 常量与位解码在平台无关的 balloon_click.go。
+		t.clicks.dispatch(msg, lparam)
 		return 0
 	case wmClose:
 		t.removeIcon()

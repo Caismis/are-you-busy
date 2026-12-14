@@ -134,7 +134,7 @@ bash scripts/android-accessibility-audit.sh --apk "$APK"
 
 - `android-verify.sh`：`SUMMARY PASS=30 FAIL=0 SKIP=1 MANUAL=1`。SKIP 只应是未显式开启的 15 分钟 soak；MANUAL 只应是 OEM 白名单。
 - `android-reliability.sh`：`SUMMARY PASS=5 FAIL=0 SKIP=0 MANUAL=0`。
-- `android-accessibility-audit.sh`：`SUMMARY PASS=7 FAIL=0 SKIP=0 MANUAL=1`。MANUAL 是 TalkBack 实际语音顺序，发布前需要在真机人工听一遍。
+- `android-accessibility-audit.sh`：`SUMMARY PASS=8 FAIL=0 SKIP=0 MANUAL=1`。MANUAL 只剩 TalkBack 实际语音/手势——朗读顺序本身已由 accessibility tree 断言自动化；发布前需要在真机人工听一遍发音与播报。
 
 如果要跑完整 15 分钟锁屏 soak，第一项改用：
 

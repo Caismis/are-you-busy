@@ -375,6 +375,6 @@ AutomationId 的 MyGo 框架限制，以及 100%/125%/150%/200% DPI 中文字形
 
 - MyGo 的 Direct3D 渲染观感：emoji（👁）字形、字体回退；
 - 高分屏 / 多显示器下的字号、缩放与清晰度，窗口跨屏拖动（DPI 清单见 `ACCESSIBILITY.md`）；
-- `Ctrl+S`、Esc 关闭；Narrator/NVDA 实际朗读效果；
+- Narrator/NVDA 实际朗读效果；
 - 托盘气泡的视觉观感（标题/正文截断、图标）；通知点击 → ack `read` 的完整链路已由 `windows-notification-click-e2e.ps1` 在真实桌面自动化（见 `docs/MANUAL_VERIFICATION.md` 第 11 项）；
 - arm64 exe 的实际执行（x64 机器只能验证它是合法 AArch64 PE）。

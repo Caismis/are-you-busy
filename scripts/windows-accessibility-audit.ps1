@@ -1,7 +1,8 @@
 ﻿# Windows settings accessibility acceptance for agw-agent.
 # Drives a real MyGo settings window through UI Automation and the keyboard.
 # Automated checks cover semantic names/control types, keyboard focusability,
-# Tab order, radio-group arrow keys, and accent focus-ring pixels in light/dark.
+# Tab order, radio-group arrow keys, Ctrl+S/Esc accelerators, and accent
+# focus-ring pixels in light/dark.
 
 param(
     [string]$ExePath = "",
@@ -351,6 +352,56 @@ try {
     } else {
         Add-Result 'arrow keys operate the language radio group' $false '中文 radio not found'
     }
+
+    # Keyboard accelerators: Ctrl+S must persist the draft, Esc must hide the window
+    # back to the tray without killing the process. Typing uses real SendKeys input
+    # (not UIA SetValue) so the draft binding sees the same events a user's hands produce.
+    $serverEdit = Find-Control $window ([System.Windows.Automation.ControlType]::Edit) '网关地址'
+    $tokenEdit = Find-Control $window ([System.Windows.Automation.ControlType]::Edit) '访问凭证'
+    if ($serverEdit -eq $null -or $tokenEdit -eq $null) {
+        Add-Result 'Ctrl+S persists the draft to config.json' $false 'server/token edit control not found'
+    } else {
+        Set-Foreground $window
+        try { $serverEdit.SetFocus() } catch {}
+        Start-Sleep -Milliseconds 250
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('http://accelerator-test.invalid')
+        Start-Sleep -Milliseconds 200
+        try { $tokenEdit.SetFocus() } catch {}
+        Start-Sleep -Milliseconds 250
+        [System.Windows.Forms.SendKeys]::SendWait('^a')
+        [System.Windows.Forms.SendKeys]::SendWait('accelerator-test-token')
+        Start-Sleep -Milliseconds 200
+
+        # Negative control: before the keystroke the sentinel must NOT be in the
+        # config file; otherwise a positive result could come from an unrelated
+        # save path rather than Ctrl+S.
+        $preSaveContent = ''
+        if (Test-Path $configFile) { $preSaveContent = Get-Content $configFile -Raw -ErrorAction SilentlyContinue }
+        $sentinelAbsentBefore = ($preSaveContent -notmatch 'accelerator-test')
+
+        Set-Foreground $window
+        [System.Windows.Forms.SendKeys]::SendWait('^s')
+        $saved = Wait-For {
+            if (Test-Path $configFile) {
+                $content = Get-Content $configFile -Raw -ErrorAction SilentlyContinue
+                if ($content -match 'accelerator-test\.invalid' -and $content -match 'accelerator-test-token') { return $true }
+            }
+            return $null
+        } 5000
+        Add-Result 'Ctrl+S persists the draft to config.json' ($sentinelAbsentBefore -and ($saved -eq $true)) "sentinel absent before keystroke=$sentinelAbsentBefore, saved after=$($saved -eq $true)"
+    }
+
+    Set-Foreground $window
+    [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $windowGone = Wait-For {
+        $still = Get-MyGoWindow $proc.Id
+        if ($still -eq $null) { return $true }
+        return $null
+    } 5000
+    Start-Sleep -Milliseconds 300
+    $processAlive = ($proc -ne $null -and -not $proc.HasExited)
+    Add-Result 'Esc hides the settings window while the agent keeps running' (($windowGone -eq $true) -and $processAlive) "window gone=$($windowGone -eq $true), process alive=$processAlive"
 
 } catch {
     Add-Result 'accessibility audit completed' $false $_.Exception.Message

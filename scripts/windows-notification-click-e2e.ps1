@@ -115,7 +115,42 @@ public class ToastMouse {
   }
 }
 '@
-Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+
+function Capture-ToastRegion([string]$Path) {
+    # The toast occupies the bottom-right corner above the taskbar. Capture that
+    # region only: the taskbar clock (inside the taskbar) is excluded, so a
+    # quiet desktop produces a near-zero baseline diff.
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $w = 480; $h = 230
+    $x = $bounds.Width - $w - 10
+    $y = $bounds.Height - $h - 45
+    $bmp = New-Object System.Drawing.Bitmap $w, $h
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($x, $y, 0, 0, (New-Object System.Drawing.Size $w, $h))
+    $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+}
+
+function Measure-RegionDiff([string]$A, [string]$B) {
+    # Fraction of sampled pixels whose channels differ by more than 32.
+    $ba = [System.Drawing.Bitmap]::FromFile($A)
+    $bb = [System.Drawing.Bitmap]::FromFile($B)
+    $w = [Math]::Min($ba.Width, $bb.Width)
+    $h = [Math]::Min($ba.Height, $bb.Height)
+    $changed = 0; $total = 0
+    for ($y = 0; $y -lt $h; $y += 3) {
+        for ($x = 0; $x -lt $w; $x += 3) {
+            $pa = $ba.GetPixel($x, $y); $pb = $bb.GetPixel($x, $y)
+            $total++
+            if ([Math]::Abs($pa.R - $pb.R) -gt 32 -or [Math]::Abs($pa.G - $pb.G) -gt 32 -or [Math]::Abs($pa.B - $pb.B) -gt 32) { $changed++ }
+        }
+    }
+    $ba.Dispose(); $bb.Dispose()
+    if ($total -eq 0) { return 0 }
+    return [math]::Round($changed / $total, 4)
+}
+
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $serverExe = Join-Path $root 'server\dist\agw-windows-amd64.exe'
@@ -229,6 +264,27 @@ try {
         $agent = Start-Process -FilePath $agentExe -PassThru -WindowStyle Hidden
         Start-Sleep -Seconds 3
 
+        # Pixel-detector negative control: two quiet screenshots must be nearly
+        # identical. If the desktop is too noisy for that, the rendering check
+        # below cannot tell toast-present from toast-absent and fails honestly
+        # here instead of passing fake later.
+        $shotA = Join-Path $work 'baseline-a.png'
+        $shotB = Join-Path $work 'baseline-b.png'
+        Capture-ToastRegion $shotA
+        Start-Sleep -Milliseconds 1200
+        Capture-ToastRegion $shotB
+        $baselineDiff = Measure-RegionDiff $shotA $shotB
+        Add-Result 'pixel detector negative control: quiet desktop diff is low' ($baselineDiff -lt 0.02) "baselineDiff=$baselineDiff"
+
+        # Reference capture for the rendering assertion. Must happen before ANY
+        # notification is posted: balloons stay visible for tens of seconds on
+        # this system and a later toast replaces the earlier one in the same
+        # spot, so a pre-capture taken after the negative control would already
+        # contain a toast and diff to ~0 (proven by timing probe: diff 0 ->
+        # 0.3868 once shown, and it stays).
+        $shotPre = Join-Path $work 'before-toast.png'
+        Capture-ToastRegion $shotPre
+
         # ---------------- negative control: no click, state must NOT become read
         $nidNeg = Post-TestNotification 'negative control: never clicked'
         $shownNeg = Wait-ShownTight $nidNeg 45
@@ -241,6 +297,14 @@ try {
         $nidPos = Post-TestNotification 'positive: clicked for real'
         $shownPos = Wait-ShownTight $nidPos 45
         Add-Result 'test notification is shown' $shownPos "id=$nidPos"
+
+        # Rendering assertion: shownAt only proves Shell_NotifyIcon(NIM_MODIFY)
+        # returned success. The pixel diff proves Windows actually painted a
+        # toast in the region the click will target.
+        $shotToast = Join-Path $work 'with-toast.png'
+        Capture-ToastRegion $shotToast
+        $toastDiff = Measure-RegionDiff $shotPre $shotToast
+        Add-Result 'toast is actually painted on screen (pixel diff, not just shownAt)' ($shownPos -and $toastDiff -gt 0.08) "toastDiff=$toastDiff baseline=$baselineDiff evidence=$shotToast"
 
         $statePos = 'not-clicked'
         if ($shownPos) {

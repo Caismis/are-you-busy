@@ -151,6 +151,26 @@ function Measure-RegionDiff([string]$A, [string]$B) {
     return [math]::Round($changed / $total, 4)
 }
 
+function Measure-ToastDarkness([string]$Path) {
+    # Fraction of pixels that are dark on all channels. The balloon renders as
+    # a large dark card: empirical separation on this system is ~0.37 with a
+    # toast present vs ~0.0007 on a quiet desktop (white background + blue
+    # taskbar; the taskbar blue has B>80 and is not counted). Content-based, so
+    # unlike a diff it does not depend on a possibly contaminated reference
+    # capture.
+    $b = [System.Drawing.Bitmap]::FromFile($Path)
+    $dark = 0; $total = 0
+    for ($y = 0; $y -lt $b.Height; $y += 2) {
+        for ($x = 0; $x -lt $b.Width; $x += 2) {
+            $px = $b.GetPixel($x, $y); $total++
+            if ($px.R -lt 80 -and $px.G -lt 80 -and $px.B -lt 80) { $dark++ }
+        }
+    }
+    $b.Dispose()
+    if ($total -eq 0) { return 0 }
+    return [math]::Round($dark / $total, 4)
+}
+
 
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $serverExe = Join-Path $root 'server\dist\agw-windows-amd64.exe'
@@ -264,6 +284,27 @@ try {
         $agent = Start-Process -FilePath $agentExe -PassThru -WindowStyle Hidden
         Start-Sleep -Seconds 3
 
+        # Decontamination first: balloons survive across runs (they stay
+        # visible for tens of seconds and queue per tray icon), so leftovers
+        # from a previous run must be clicked away before any measurement.
+        # Clicking a balloon provably dismisses it (probe: darkFrac 0.386 -> 0
+        # immediately after the click). Blind clicks on empty desktop are
+        # harmless.
+        $boundsDc = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $dcx = [int]($boundsDc.Width - 260)
+        $dcy = [int]($boundsDc.Height - 135)
+        $shotDc = Join-Path $work 'decontamination.png'
+        $clean = $false
+        $darkDc = -1
+        for ($dcTry = 0; $dcTry -lt 5; $dcTry++) {
+            Capture-ToastRegion $shotDc
+            $darkDc = Measure-ToastDarkness $shotDc
+            if ($darkDc -lt 0.05) { $clean = $true; break }
+            [ToastMouse]::Click($dcx, $dcy)
+            Start-Sleep -Milliseconds 1200
+        }
+        Add-Result 'toast region is decontaminated before the run (no leftover balloons)' $clean "darkFrac after cleanup=$darkDc"
+
         # Pixel-detector negative control: two quiet screenshots must be nearly
         # identical. If the desktop is too noisy for that, the rendering check
         # below cannot tell toast-present from toast-absent and fails honestly
@@ -276,15 +317,6 @@ try {
         $baselineDiff = Measure-RegionDiff $shotA $shotB
         Add-Result 'pixel detector negative control: quiet desktop diff is low' ($baselineDiff -lt 0.02) "baselineDiff=$baselineDiff"
 
-        # Reference capture for the rendering assertion. Must happen before ANY
-        # notification is posted: balloons stay visible for tens of seconds on
-        # this system and a later toast replaces the earlier one in the same
-        # spot, so a pre-capture taken after the negative control would already
-        # contain a toast and diff to ~0 (proven by timing probe: diff 0 ->
-        # 0.3868 once shown, and it stays).
-        $shotPre = Join-Path $work 'before-toast.png'
-        Capture-ToastRegion $shotPre
-
         # ---------------- negative control: no click, state must NOT become read
         $nidNeg = Post-TestNotification 'negative control: never clicked'
         $shownNeg = Wait-ShownTight $nidNeg 45
@@ -292,6 +324,25 @@ try {
         Start-Sleep -Seconds 8
         $stateNeg = Get-ServerNotificationState $nidNeg
         Add-Result 'control: unclicked notification stays delivered (never read)' ($stateNeg -eq 'delivered') "state=$stateNeg"
+
+        # Dismiss the control toast now that its state is recorded, and VERIFY
+        # the dismissal: Windows shows only one balloon per tray icon, so a
+        # surviving control toast makes the positive toast queue invisibly and
+        # would fake the rendering assertion with its own pixels.
+        $boundsNeg = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $nx = [int]($boundsNeg.Width - 260)
+        $ny = [int]($boundsNeg.Height - 135)
+        $shotGone = Join-Path $work 'control-gone.png'
+        $gone = $false
+        $darkGone = -1
+        for ($gTry = 0; $gTry -lt 6; $gTry++) {
+            [ToastMouse]::Click($nx, $ny)
+            Start-Sleep -Milliseconds 1300
+            Capture-ToastRegion $shotGone
+            $darkGone = Measure-ToastDarkness $shotGone
+            if ($darkGone -lt 0.05) { $gone = $true; break }
+        }
+        Add-Result 'control toast is verifiably dismissed after its measurement' $gone "darkFrac after dismiss clicks=$darkGone"
 
         # ---------------- positive: real click on the toast, server must become read
         $nidPos = Post-TestNotification 'positive: clicked for real'
@@ -301,10 +352,22 @@ try {
         # Rendering assertion: shownAt only proves Shell_NotifyIcon(NIM_MODIFY)
         # returned success. The pixel diff proves Windows actually painted a
         # toast in the region the click will target.
+        # Content-based rendering assertion: the toast region must actually
+        # contain the large dark balloon card. Polling covers the paint lag
+        # after delivery confirmation. Unlike a diff against a pre-capture,
+        # this cannot be fooled by leftover balloons contaminating the
+        # reference (empirically observed: a cross-run leftover made the
+        # reference itself contain a toast, collapsing the diff to ~0.03).
         $shotToast = Join-Path $work 'with-toast.png'
-        Capture-ToastRegion $shotToast
-        $toastDiff = Measure-RegionDiff $shotPre $shotToast
-        Add-Result 'toast is actually painted on screen (pixel diff, not just shownAt)' ($shownPos -and $toastDiff -gt 0.08) "toastDiff=$toastDiff baseline=$baselineDiff evidence=$shotToast"
+        $toastDark = 0
+        for ($shotTry = 0; $shotTry -lt 12; $shotTry++) {
+            Capture-ToastRegion $shotToast
+            $d = Measure-ToastDarkness $shotToast
+            if ($d -gt $toastDark) { $toastDark = $d }
+            if ($toastDark -gt 0.2) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        Add-Result 'toast is actually painted on screen (dark card content, not just shownAt)' ($shownPos -and $toastDark -gt 0.2) "toastDark=$toastDark (empirical: toast~0.37, quiet~0.0007) evidence=$shotToast"
 
         $statePos = 'not-clicked'
         if ($shownPos) {

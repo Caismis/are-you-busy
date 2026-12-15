@@ -9,8 +9,17 @@
 //
 // HONEST SCOPE — what this tool covers:
 //   R1  absence-assertions whose filter includes a positive liveness property
-//       (OwnerWindowAlive etc.) — the exact PR #26 pattern: a filter that is
-//       necessarily false for the failure object makes `.Count -eq 0` vacuous.
+//       that the failure object necessarily fails — generalized from the PR #26
+//       pattern in two tiers: (a) owner-liveness (`$_.Owner*(Alive|Responding)`,
+//       `OwnerWindowAlive`): a leftover object's owner is dead by definition, so
+//       any absence assertion downstream is vacuous; (b) direct-liveness
+//       (`.IsAlive`/`.Responding`): flagged only in removal-ish context, because
+//       elsewhere the failure object is usually the LIVE thing and the assertion
+//       is sound. Covers inline and variable-assignment dataflow forms, and the
+//       `.Count -eq 0` / `.Count -lt 1` / `-eq $null` / `-not $x` shapes.
+//       Deliberately NOT covered as vacuous: `HasExited`-based process filters —
+//       in process-exit assertions the failure object is a running process which
+//       passes the filter, so those assertions can fail and are sound.
 //   R2  assertions nested inside `if (Test-Path ...)`-style preconditions
 //       whose else branch does not fail — silently skipped when the file or
 //       state never appears.
@@ -50,28 +59,126 @@ function lineNumbersOf(src, re) {
 }
 
 function findR1(src) {
-  // A Where-Object filter containing a positive liveness property that feeds
-  // an absence assertion (Count -eq 0, -eq $null) or an Add-Result whose name
-  // sounds like a removal/residual assertion.
+  // Vacuous absence assertions: the filter uses a liveness property that the
+  // failure object necessarily fails, so the absence assertion can never see it.
+  //
+  // Two precision tiers, both requiring an absence assertion shape downstream:
+  //  - owner-liveness `$_.Owner*(Alive|Responding)` / OwnerWindowAlive: a
+  //    leftover/dead object's owner window is dead BY DEFINITION of "leftover"
+  //    — vacuous regardless of assertion naming. Generalized PR #26 pattern.
+  //  - direct-liveness `.IsAlive` / `.Responding` on the subject itself:
+  //    flagged only when the assertion context is removal-ish, because for
+  //    non-cleanup assertions the failure object is usually the LIVE thing
+  //    (e.g. a process that failed to exit) which passes the filter — not
+  //    vacuous, must not be flagged.
+  //
+  // `HasExited -eq $false` / `-not $_.HasExited` are deliberately NOT treated
+  // as vacuous filters: in process-exit assertions the failure object is a
+  // running process, which passes the filter, so the assertion can fail.
+  //
+  // Dataflow: covers both inline use and the variable-assignment form
+  // `$x = @(... | Where-Object ...)`, later asserted as `$x.Count -eq 0`,
+  // `$x -eq $null`, or `-not $x` anywhere in the file.
   const findings = [];
   const lines = src.split('\n');
-  const windowText = lines.map((l, i) => `${i + 1}: ${l}`).join('\n');
-  const filterRe = /Where-Object\s*\{[^}]*(\$_[\w.]*(?:OwnerWindowAlive)[^}]*)\}/g;
-  let m;
-  while ((m = filterRe.exec(windowText))) {
-    const startLine = windowText.slice(0, m.index).split('\n').length;
-    // inspect the surrounding 12 lines for absence assertion shapes
-    const context = lines.slice(Math.max(0, startLine - 8), startLine + 8).join('\n');
-    const absenceShape = /\.Count\s*-eq\s+0|-eq\s+\$null|\.Count\s*-eq\s*\$?0\b/.test(context);
-    const namedAbsence = /Add-Result\s+'[^']*'/m.test(context) && ABSENCE_HINTS.test(context);
-    if (absenceShape || namedAbsence) {
-      findings.push({
-        line: startLine,
-        text: lines[startLine - 1].trim(),
-        why: 'absence assertion filtered by OwnerWindowAlive: the failure object (a dead icon/window) necessarily fails this filter, so the assertion can never see it',
-      });
+  const OWNER_LIVE = /\$_[\w.]*Owner\w*(?:Alive|Responding)|\$_[\w.]*OwnerWindowAlive/;
+  const DIRECT_LIVE = /\$_[\w.]*(?:IsAlive|Responding)\b|\$_[\w.]*OwnerWindowAlive/;
+  const ABSENCE_COUNT = /\.Count\s*-eq\s*0|\.Count\s*-lt\s*1|-eq\s*\$null/;
+
+  function absenceContext(hitLine) {
+    return lines.slice(Math.max(0, hitLine - 8), hitLine + 8).join('\n');
+  }
+
+  function pushFinding(line, text, tier) {
+    findings.push({
+      line,
+      text: text.trim(),
+      why: tier === 'owner'
+        ? "absence assertion filtered by owner-liveness: a leftover object's owner window is dead by definition, so the filter can never pass the failure object (generalized PR #26 pattern)"
+        : 'absence assertion in removal-ish context filtered by subject liveness: dead leftovers necessarily fail this filter',
+    });
+  }
+
+  function classifyFilter(filterText) {
+    if (OWNER_LIVE.test(filterText)) return 'owner';
+    if (DIRECT_LIVE.test(filterText)) return 'direct';
+    return null;
+  }
+
+  // pass 1: single-line filters and assignments. A `$var =` opener owns the
+  // next few lines, so multi-line `@( ... | Where-Object ... )` forms stitch
+  // into the variable.
+  const filters = []; // {line, tier, text}
+  const tainted = new Map(); // var -> {line, tier, text}
+  lines.forEach((line, i) => {
+    const re = /Where-Object\s*\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(line))) {
+      const tier = classifyFilter(m[1]);
+      if (!tier) continue;
+      filters.push({ line: i + 1, tier, text: line });
+    }
+    const open = line.match(/^\s*\$(\w+)\s*=/);
+    if (open && !tainted.has(open[1])) {
+      const block = lines.slice(i, Math.min(lines.length, i + 12)).join('\n');
+      const wm = block.match(/Where-Object\s*\{([^}]*)\}/);
+      if (wm) {
+        const tier = classifyFilter(wm[1]);
+        if (tier) tainted.set(open[1], { line: i + 1, tier, text: line });
+      }
+    }
+  });
+
+  const reported = new Set();
+
+  // pass 2a: inline form — filter and absence assertion within a small window
+  for (const f of filters) {
+    const ctx = absenceContext(f.line);
+    // a bare comparison is not an assertion: the absence shape must sit on an
+    // assertion-verb line (or its immediate continuation), otherwise
+    // polling-loop conditions (`while (... $x.Count -eq 0)`) false-positive
+    const ctxLines = ctx.split('\n');
+    let asserted = false;
+    for (let k = 0; k < ctxLines.length; k++) {
+      if (/Add-Result|assert|throw/i.test(ctxLines[k])) {
+        const pair = ctxLines[k] + '\n' + (ctxLines[k + 1] || '');
+        if (ABSENCE_COUNT.test(pair)) { asserted = true; break; }
+      }
+    }
+    if (!asserted) continue;
+    const removalish = ABSENCE_HINTS.test(ctx);
+    if (f.tier === 'owner' || (f.tier === 'direct' && removalish)) {
+      const key = `inline:${f.line}`;
+      if (!reported.has(key)) { reported.add(key); pushFinding(f.line, f.text, f.tier); }
     }
   }
+
+  // pass 2b: dataflow form — tainted variable asserted empty anywhere later
+  for (const [varName, info] of tainted) {
+    const useRe = new RegExp('\\$' + varName + '\\b');
+    const absenceRe = new RegExp(
+      '\\$' + varName + '\\s*\\.Count\\s*-eq\\s*0|' +
+      '\\$' + varName + '\\s*\\.Count\\s*-lt\\s*1|' +
+      '\\$' + varName + '\\s*-eq\\s*\\$null|' +
+      '-not\\s*\\$' + varName + '\\b'
+    );
+    lines.forEach((line, i) => {
+      if (i + 1 <= info.line) return;
+      if (!useRe.test(line) || !absenceRe.test(line)) return;
+      // the absence usage must be an actual assertion, not a polling-loop
+      // condition waiting for presence (real FP encountered in
+      // windows-tray-lifecycle.ps1: `while (... -and $icons.Count -eq 0)` is a
+      // wait loop, and the variable is reassigned inside the loop body)
+      if (!/Add-Result|assert|throw/i.test(line)) return;
+      const ctx = absenceContext(i + 1);
+      const removalish = ABSENCE_HINTS.test(ctx);
+      if (info.tier === 'owner' || (info.tier === 'direct' && removalish)) {
+        const key = `df:${varName}`;
+        if (!reported.has(key)) { reported.add(key); pushFinding(info.line, info.text, info.tier); }
+      }
+    });
+  }
+
   return findings;
 }
 
@@ -158,6 +265,70 @@ Add-Result 'notification area contains live status tray icon' ($live.Count -ge 1
     Add-Result 'config has device id' ($cfg.deviceId -eq 'x')
 }`,
       expectRules: ['R2-testpath-gated-assertion'],
+    },
+    {
+      name: 'R1 dataflow fixture: variable-assignment form with distant assertion is flagged',
+      src: `$remaining = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerWindowAlive })
+Start-Sleep -Seconds 2
+$proc.WaitForExit()
+Add-Result 'tray icons are removed after process exit' ($remaining.Count -eq 0)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+    },
+    {
+      name: 'R1 dataflow fixture: -eq $null assertion shape is flagged',
+      src: `$leftover = @(Get-TrayIcons | Where-Object { $_.OwnerWindowAlive })
+Add-Result 'dead icons are cleaned after exit' ($leftover -eq $null)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+    },
+    {
+      name: 'R1 fixture: direct .Responding filter in removal-ish absence is flagged',
+      src: `$dead = @(Get-Windows | Where-Object { $_.Responding })
+Add-Result 'windows are cleaned after exit' ($dead.Count -eq 0)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+    },
+    {
+      name: 'R1 negative fixture: process-exit assertion with HasExited filter is NOT vacuous and not flagged',
+      src: `$stillRunning = @(Get-Process agw-agent -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
+Add-Result 'tray menu Quit exits the process' ($stillRunning.Count -eq 0)`,
+      expectRules: [],
+    },
+    {
+      name: 'R1 negative fixture: dataflow presence detection with liveness filter is NOT flagged',
+      src: `$live = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerWindowAlive })
+Add-Result 'notification area contains live status tray icon' ($live.Count -ge 1)`,
+      expectRules: [],
+    },
+    {
+      name: 'R1 negative fixture: direct liveness in non-removal absence (duplicate-instance check) is NOT flagged',
+      src: `$extra = @(Get-Process agw-agent -ErrorAction SilentlyContinue | Where-Object { $_.Responding })
+Add-Result 'no duplicate agent instances' ($extra.Count -eq 0)`,
+      expectRules: [],
+    },
+    {
+      name: 'R1 fixture: owner-liveness variant is flagged even without removal-ish wording',
+      src: `$leftover = @(Get-TrayIcons | Where-Object { $_.OwnerWindowResponding })
+Add-Result 'notification area is quiet after exit' ($leftover.Count -eq 0)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+    },
+    {
+      name: 'R1 dataflow fixture: -not $x assertion shape is flagged',
+      src: `$dead = @(Get-TrayIcons | Where-Object { $_.OwnerWindowAlive })
+Add-Result 'dead icons are removed after exit' (-not $dead)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+    },
+    {
+      name: 'R1 negative fixture: polling-loop count condition is NOT an absence assertion (real FP regression)',
+      src: `function Get-LiveAgentIcons([int]$ProcId) {
+    $icons = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $ProcId -and $_.OwnerWindowAlive })
+    return $icons
+}
+$icons = @()
+while ((Get-Date) -lt $deadline -and $icons.Count -eq 0) {
+    $icons = @(Get-LiveAgentIcons $agent.Id)
+    if ($icons.Count -eq 0) { Start-Sleep -Milliseconds 200 }
+}
+Add-Result 'running agent shows exactly one tray icon' ($icons.Count -eq 1)`,
+      expectRules: [],
     },
     {
       name: 'R3 fixture: empty catch is flagged as warning',

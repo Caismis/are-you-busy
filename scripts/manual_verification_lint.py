@@ -29,20 +29,23 @@ import sys
 # 诚实否定表述（未验证/未执行/无需）不含「已」前缀，天然不匹配。
 CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|验证通过|已通过")
 EVIDENCE_PATTERNS = (
-    re.compile(r"`[0-9a-f]{7,40}`"),          # backtick-quoted commit hash
+    re.compile(r"`[0-9a-f]{7,64}`"),          # backtick-quoted commit hash (SHA-256 = 64 hex)
     re.compile(r"PR\s*#\d+"),                  # PR reference
     re.compile(r"[\w.-]+\.(?:ps1|sh|py|js)"),  # script filename
     re.compile(r"\d{4}-\d{2}-\d{2}"),          # ISO date
 )
 
 ITEM_RE = re.compile(r"^### (\d+)\. .+?\s*—\s*(.+)$", re.M)
+# 字段标签必须出现在行首（mid-paragraph 的散文提及不算），且标签行内必须有
+# 非空白内容——只留标签清空内容的「空字段」不算填了字段。本文件约定字段内容
+# 从标签行内联开始，lint 强制的就是这个约定。
 FIELD_RES = {
-    "机器已证": re.compile(r"\*\*机器已证"),
-    "人工还剩": re.compile(r"\*\*人工还剩"),
-    "人工怎么验": re.compile(r"\*\*人工怎么验\*\*"),
-    "验不过的后果": re.compile(r"\*\*验不过的后果\*\*"),
-    "最后验证记录": re.compile(r"\*\*最后验证记录\*\*"),
-    "为什么": re.compile(r"\*\*为什么"),
+    "机器已证": re.compile(r"^\*\*机器已证[^*]*\*\*[：:]?[^\S\n]*\S", re.M),
+    "人工还剩": re.compile(r"^\*\*人工还剩[^*]*\*\*[：:]?[^\S\n]*\S", re.M),
+    "人工怎么验": re.compile(r"^\*\*人工怎么验\*\*[：:][^\S\n]*\S", re.M),
+    "验不过的后果": re.compile(r"^\*\*验不过的后果\*\*[：:][^\S\n]*\S", re.M),
+    "最后验证记录": re.compile(r"^\*\*最后验证记录\*\*[：:][^\S\n]*\S", re.M),
+    "为什么": re.compile(r"^\*\*为什么[^*]*\*\*[：:][^\S\n]*\S", re.M),
 }
 
 
@@ -66,15 +69,20 @@ def lint(text: str) -> list[str]:
     # Split item bodies: from each item heading to the next heading of any level
     # (### item or ## section), so trailing sections like the audit don't bleed in.
     boundaries = [m.start() for m in re.finditer(r"^#{2,3} ", text, re.M)]
-    bodies: dict[str, tuple[str, str]] = {}
+    bodies: list[tuple[str, str, str]] = []
+    seen_numbers: set[str] = set()
     for m in items:
         start = m.end()
         later = [b for b in boundaries if b >= start]
         end = later[0] if later else len(text)
-        bodies[m.group(1)] = (m.group(2), text[start:end])
+        num = m.group(1)
+        if num in seen_numbers:
+            errors.append(f"duplicate item number #{num} — later heading shadows the earlier one")
+        seen_numbers.add(num)
+        bodies.append((num, m.group(2), text[start:end]))
 
     counts = {"A": 0, "B": 0, "out-of-scope": 0, "unknown": 0}
-    for num, (suffix, body) in bodies.items():
+    for num, suffix, body in bodies:
         cls = classify(suffix)
         counts[cls] += 1
         label = f"item #{num}"
@@ -95,11 +103,14 @@ def lint(text: str) -> list[str]:
                 errors.append(f"{label} ({cls} 类): missing field 「{field}」")
 
         # evidence rule on the verification record
-        rec = FIELD_RES["最后验证记录"].search(body)
+        rec = re.search(r"^\*\*最后验证记录\*\*", body, re.M)
         if rec:
             rec_text = body[rec.end():]
-            # record ends at the next bolded field or end of item body
-            nxt = re.search(r"\n\*\*", rec_text)
+            # 记录结束于下一个已知字段标签或条目末尾。不能切在任意 \n\*\* ——
+            # 记录内容自己以加粗段落开头时，后半截会逃出证据检查（review 实测抓住）。
+            nxt = re.search(
+                r"\n\*\*(?:机器已证|人工还剩|人工怎么验|验不过的后果|为什么)", rec_text
+            )
             if nxt:
                 rec_text = rec_text[: nxt.start()]
             if CONCLUSION_RE.search(rec_text):

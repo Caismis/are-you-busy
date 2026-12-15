@@ -277,6 +277,15 @@ jobs:
       - name: assertion audit (vacuous-pattern scan of validation scripts)
         run: node scripts/assertion-audit.js
 
+      - name: assertion audit fixture self-test
+        run: node scripts/assertion-audit.js --self-test
+
+      - name: CI coverage check (CI runs what we think it runs)
+        run: python3 scripts/ci_coverage_check.py
+
+      - name: CI coverage check self-test
+        run: python3 scripts/ci_coverage_check.py --self-test
+
       - name: negative-control tests for device-independent script logic
         run: python3 scripts/test_reading_order_logic.py
 

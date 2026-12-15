@@ -259,6 +259,11 @@ node scripts/check-contract.js
 # 验证基础设施自身的负对照（契约检查器变异自测 + 空断言静态扫描，方法见 docs/NEGATIVE_CONTROL.md）
 node scripts/check-contract-selftest.js
 node scripts/assertion-audit.js
+node scripts/assertion-audit.js --self-test
+
+# CI 覆盖核对：CI 里该跑的检查一项不少、引用的脚本都存在（自带变异自测）
+python3 scripts/ci_coverage_check.py
+python3 scripts/ci_coverage_check.py --self-test
 
 # Android artifact、覆盖安装、可靠性、可访问性
 ./scripts/build-android-release.sh artifacts/android-selfuse

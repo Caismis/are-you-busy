@@ -242,12 +242,14 @@ function selfTest() {
   const fixtures = [
     {
       name: 'R1 fixture: PR#26-era vacuous residual assertion is flagged',
+      mustContain: ['OwnerWindowAlive', 'Where-Object'],
       src: `$remaining = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $proc.Id -and $_.OwnerWindowAlive })
 Add-Result 'tray icons are removed after process exit' ($remaining.Count -eq 0)`,
       expectRules: ['R1-liveness-filtered-absence'],
     },
     {
       name: 'R1 negative fixture: fixed hwnd:uid key matching is NOT flagged',
+      mustContain: ['Where-Object', 'Hwnd'],
       src: `$remainingLive = @(Parse-TrayButtons | Where-Object { $_.Attention -and ($iconKeys -contains "$($_.Hwnd):$($_.IconUid)") })
 Add-Result 'tray icons are removed after process exit' ($remainingLive.Count -eq 0)`,
       expectRules: [],
@@ -288,6 +290,7 @@ Add-Result 'windows are cleaned after exit' ($dead.Count -eq 0)`,
     },
     {
       name: 'R1 negative fixture: process-exit assertion with HasExited filter is NOT vacuous and not flagged',
+      mustContain: ['HasExited', 'Where-Object'],
       src: `$stillRunning = @(Get-Process agw-agent -ErrorAction SilentlyContinue | Where-Object { -not $_.HasExited })
 Add-Result 'tray menu Quit exits the process' ($stillRunning.Count -eq 0)`,
       expectRules: [],
@@ -318,6 +321,7 @@ Add-Result 'dead icons are removed after exit' (-not $dead)`,
     },
     {
       name: 'R1 negative fixture: polling-loop count condition is NOT an absence assertion (real FP regression)',
+      mustContain: ['OwnerWindowAlive', 'Count -eq 0'],
       src: `function Get-LiveAgentIcons([int]$ProcId) {
     $icons = @(Parse-TrayButtons | Where-Object { $_.Attention -and $_.OwnerPid -eq $ProcId -and $_.OwnerWindowAlive })
     return $icons
@@ -347,6 +351,20 @@ Add-Result 'stale leftovers removed' ($left.Count -eq 0)`,
   let pass = 0;
   let fail = 0;
   for (const fx of fixtures) {
+    // fixture integrity guard: a fixture whose key pattern drifted (typo,
+    // accidental edit) must fail loudly here instead of silently testing
+    // nothing — the same trap as a mutation that silently no-ops
+    if (fx.mustContain) {
+      let broken = null;
+      for (const needle of fx.mustContain) {
+        if (!fx.src.includes(needle)) { broken = needle; break; }
+      }
+      if (broken) {
+        fail += 1;
+        console.log(`FAIL ${fx.name} - fixture lost its key pattern ${JSON.stringify(broken)}; the fixture itself is broken`);
+        continue;
+      }
+    }
     const findings = auditSource('fixture', fx.src);
     const got = findings.map((f) => f.rule);
     const missing = fx.expectRules.filter((r) => !got.includes(r));

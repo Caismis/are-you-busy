@@ -22,17 +22,58 @@
 | `scripts/windows-crash-recovery.ps1` | 直接制造故障：spool 半截写入硬杀、非法 config.json、截断 delivery store |
 | `scripts/windows-lease-e2e.ps1` | 故障注入代理拦断 ack，制造租约过期场景 |
 | `AGW_TEST_FAIL_NOTIFICATIONS=1` | 显式环境变量让系统弹窗失败，验证投递失败负例路径 |
+| `scripts/check-contract-selftest.js` | 检查器自身的负对照：对干净副本逐条注入变异（DTO 改名/判定式反转/枚举删除/文件删除），要求每次都红；未变异基线必须绿，排除 harness 自身故障 |
+| click-e2e 像素渲染断言 | 探测器负对照：安静桌面两连拍 diff 必须 < 0.02（实测 0），证明探测器非恒真；正向实测 diff 0.386，分离度约 45 倍 |
+| `scripts/assertion-audit.js` | 工具自带 `--self-test`：坏 fixture 必须被抓、修复后写法必须不误报 |
 
-## 仍然「只能证明看得见」的检查（盘点，未全改）
+## 六类薄弱检查的裁决与处置（2025-12 本轮）
 
-按「绿色时不能排除什么」列出，供后续加强时参考：
+逐条结论。「不可修」的意思是：缺口来自平台/静态检查的固有结构，不存在能把它变成硬断言的写法，只能靠其他层缓解并如实标注。
 
-1. **`scripts/check-contract.js`（静态契约检查）**：用正则证明源码里**存在**某个模式，不证明运行时行为。例如它证明 Android 用 `weight > 0`，但不证明该判断在运行时真的被走到；实现绕过正则（如同义改写后忘更新正则）时会静默失效。这是静态检查的固有边界，缓解方式是保持「断言引用的符号名与实现强绑定」并配合运行时端到端检查。
-2. **`scripts/windows-tray-status-audit.ps1`**：证明 Explorer toolbar 里 tooltip 文本正确、状态迁移正确。不证明图标位于用户**可见**的通知区（溢出区的图标同样被枚举到）；也不证明图标的视觉渲染（形状是否可辨）。
-3. **`scripts/windows-release-smoke.ps1` 的 confirmed delivery**：证明 agent 上报了 `shownAt` 且 server 确认。如上所述，`shownAt` 不证明 toast 真实渲染——渲染事实目前只有人工截屏证据（本仓库 `desktop-after-toast.png` 实验）和点击 e2e 的间接证据（点击命中的前提是有东西可点）。
-4. **Docker container smoke**：证明容器内 server 行为正确，不证明 Windows 主机部署路径（服务安装、防火墙、路径差异）。
-5. **Windows Go 单测 / `ui.Tester`**：证明渲染逻辑与状态机正确，不覆盖 Win32 集成层（托盘、消息循环、DPI），该边界已有真机脚本补充，但两层之间仍可能有缝隙（例如 reactive graph 线程约束这类只在真机并发下暴露的问题）。
-6. **`windows-accessibility-audit.ps1` 焦点环像素断言**：证明聚焦后边框像素变化，不证明人眼可辨的对比度/观感；也不证明 Narrator/NVDA 真实朗读（已在 ACCESSIBILITY.md 人工清单中）。
+| # | 检查 | 裁决 | 处置 |
+|---|---|---|---|
+| 1 | `check-contract.js` 静态正则 | **可修（检查器自身的可信度）** | 新增 `scripts/check-contract-selftest.js`：git worktree 干净副本 + 逐条变异（server DTO 字段改名、Android 判定式反转、WebUI 枚举删除、整文件删除），要求检查器每次都红。首轮自测即钓出真空洞：`deviceDTO` 被 WebUI 消费（`deviceId`/`lastObservedAt`/`signal`）但从未进契约检查——已补 `sameSet` 钉死。剩余边界（见下）不可修：正则只证明模式存在，不证明运行时走到；同义改写可绕过。这是静态检查的固有边界 |
+| 2 | tray-status-audit 不证明图标在**可见区**而非溢出区 | **不可修（结构性）** | 图标进可见区还是溢出区是 Windows shell 的策略决定，不是应用行为，应用无可遵守/违背的契约。探针两个区域都枚举，所以「已注册进通知区」是真断言；「用户肉眼可见」保持人工项 |
+| 3 | confirmed delivery 不证明 toast 渲染 | **可修** | `windows-notification-click-e2e.ps1` 新增像素断言：toast 区域截图前后 diff 必须 > 0.08（实测 0.386），且探测器自带负对照——安静桌面基线 diff 必须 < 0.02（实测 0），证明探测器不是恒真。另有时序探针实证：toast 未出现阶段 diff 恒 0，若渲染缺失断言必红 |
+| 4 | Docker container smoke 不证明 Windows 主机部署 | **不可修（结构性）** | 容器内没有 Windows 主机路径（服务安装、防火墙、shell 集成）。缓解已存在：`windows-release-smoke.ps1` 在真机覆盖部署路径。容器检查保持其原有命题不动 |
+| 5 | Go 单测/`ui.Tester` 不覆盖 Win32 集成缝 | **不可修（结构性）** | 单测进程内没有真消息循环/真托盘/真 DPI。缓解已存在：真机脚本群（verify/lifecycle/click-e2e/status-audit）。缝隙诚实保留 |
+| 6 | accessibility 像素断言不证明人眼可辨/读屏 | **不可修（结构性）** | 像素变化是机器命题，「可辨对比度」「Narrator 朗读」是感知命题，自动化无法闭环。保持人工清单（ACCESSIBILITY.md）|
+
+## `windows-verify.ps1` 全断言负对照清单
+
+11 条实质断言逐条分类。**「构造即健全」**指：失败对象必然使断言变红，无需外加故障注入——因为它们断言的是正向存在/结果，而不是「过滤后无残留」这类可能被过滤器吞掉的命题。
+
+| 断言 | 负对照状态 |
+|---|---|
+| process starts and stays running | 构造即健全：进程起不来/退出则 `HasExited` 使断言红 |
+| -show-settings opens the settings window | 构造即健全：窗口不出现则 `$window` 为 null |
+| exposes server/token/device inputs | 构造即健全：输入框缺失则 count<3 |
+| inputs accept automation edits | 构造即健全：写入失败则值不等 |
+| Save button can be invoked | 构造即健全：`$invoked` 来自真实调用结果 |
+| saving writes the expected config.json | 构造即健全：文件不写/内容错则轮询超时为 null。已知弱点：依赖前面断言链，不是独立检查——链断则跳过而非失败，但跳过发生时上游断言已经红了，不构成假绿 |
+| closing hides window without exiting | 构造即健全 |
+| notification area contains live tray icon | 构造即健全的**正向**用法：`OwnerWindowAlive` 用于检测存活是正确方向（PR #26 的空断言是把它用在残留检测上）。语义缝隙：count≥1 不排斥双图标——该命题由 `windows-tray-lifecycle.ps1` 的「恰好 1 个」断言覆盖 |
+| right-clicking opens the tray menu | 构造即健全：菜单不弹则 null |
+| tray menu Quit exits the process | 构造即健全 |
+| tray icons are removed after process exit | **有真实负对照**：`hwnd:uid` 精确键匹配、不区分 owner 存亡；探针看见死图标的能力已在 PR #26 对照实验实证（强杀 residual=1 / 优雅退出 residual=0）|
+
+结论：当前无空断言。唯一曾经空过的就是最后一条（PR #26 已修），它也是 `assertion-audit` R1 规则的直接来源。
+
+## `scripts/assertion-audit.js`（断言体检工具）
+
+对 `scripts/*.ps1` 做静态反查。**覆盖范围（诚实声明）**：
+
+- **R1** 活性过滤的缺失断言：`Where-Object` 含正向 `OwnerWindowAlive` 且喂给 `.Count -eq 0`/残留类断言——即 PR #26 空断言模式。fixture 自测证明能抓住原 pattern、不误报修复后的写法与正向存活检测
+- **R2** `Test-Path` 门控断言无失败 else：文件不出现时检查被静默跳过而非失败
+- **R3** 空 catch 吞没（警告级）：轮询循环里合法，但永久性误配置与瞬时错误无法区分——逐条人工核对后记入清单
+
+**明确不覆盖**：语义错误（语法对但意思错）、错误常量/状态、时序竞态、错误的 endpoint、正则无法表达的复杂控制流。**干净输出只表示「无已知空断言模式」，绝不表示「所有断言都有意义」。** 全覆盖的唯一机制仍是人工审查。
+
+工具自带 `--self-test` 负对照：含已知坏 pattern 的 fixture 必须被抓，修复后的写法必须不被抓。规则抓不住自己的 fixture 就算工具自身失败。当前扫描结果：11 个脚本 0 suspect、19 条 R3 警告——警告逐条核对过，均在轮询循环或启动状态捕获里，属合法用法。
+
+## 仍然「只能证明看得见」的检查（未修项的当前状态）
+
+见上方裁决表第 2/4/5/6 行。这些是结构性边界，不是缺陷清单——列出是为了让「绿色」的含义保持诚实。
 
 ## 写新检查时的要求
 

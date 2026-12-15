@@ -256,6 +256,10 @@ bash scripts/mcp-agent-onboarding.sh
 # 跨端契约一致性
 node scripts/check-contract.js
 
+# 验证基础设施自身的负对照（契约检查器变异自测 + 空断言静态扫描，方法见 docs/NEGATIVE_CONTROL.md）
+node scripts/check-contract-selftest.js
+node scripts/assertion-audit.js
+
 # Android artifact、覆盖安装、可靠性、可访问性
 ./scripts/build-android-release.sh artifacts/android-selfuse
 ./scripts/test-android-selfuse-overwrite.sh artifacts/android-selfuse-overwrite

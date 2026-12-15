@@ -260,6 +260,7 @@ const serverNotificationDTOFields = goJsonFields('server/internal/api/dto.go', '
 const serverPullResponseFields = goJsonFields('server/internal/api/dto.go', 'pullResponse');
 const serverAgentDTOFields = goJsonFields('server/internal/api/dto.go', 'agentDTO');
 const serverMessageDTOFields = goJsonFields('server/internal/api/dto.go', 'messageDTO');
+const serverDeviceDTOFields = goJsonFields('server/internal/api/dto.go', 'deviceDTO');
 const presenceUserStatusFields = goJsonFields('server/internal/presence/types.go', 'UserStatus');
 const presenceDeviceContributionFields = goJsonFields('server/internal/presence/types.go', 'DeviceContribution');
 const mcpTypes = 'server/internal/mcp/types.go';
@@ -349,6 +350,9 @@ check('presence explanation contract stays explicit and additive', () => {
     'primary_state', 'meeting_override', 'focus_override', 'sleeping_fallback',
     'absence_evidence', 'supporting_signal', 'stale_signal', 'invalid_signal',
   ], 'presence contribution reason values');
+
+  sameSet(serverDeviceDTOFields, ['deviceId', 'platform', 'firstSeenAt', 'lastSeenAt', 'lastObservedAt', 'signal'],
+    'device DTO fields consumed by the WebUI device list');
 
   const statusHandler = extractGoFunction('server/internal/api/handlers_status.go', 'handleStatus');
   assert(statusHandler.includes('ExplanationReadOnly'), 'status endpoint must use the read-only presence explanation');

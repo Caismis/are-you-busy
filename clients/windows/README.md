@@ -349,7 +349,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-verify.ps1 -ExePath pat
 托盘图标生命周期（单图标、正常退出/卸载后图标完全移除、`-no-gui` 后备路径）由
 [`scripts/windows-tray-lifecycle.ps1`](../../scripts/windows-tray-lifecycle.ps1) 覆盖；它需要交互式桌面会话，
 纯 CI 无桌面会话跑不了，原因写在脚本头部注释里。
-通知点击 → server 状态变 read 的完整链路（含「不点击不得变 read」负对照）由
+通知点击 → server 状态变 read 的完整链路（含「不点击不得变 read」负对照、toast 真实渲染的像素断言及其探测器负对照）由
 [`scripts/windows-notification-click-e2e.ps1`](../../scripts/windows-notification-click-e2e.ps1) 覆盖；它对真实 toast 做真实鼠标点击，
 同样需要交互式桌面会话。
 

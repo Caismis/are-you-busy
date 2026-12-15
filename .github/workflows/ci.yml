@@ -271,6 +271,12 @@ jobs:
       - name: validate cross-client wire contract
         run: node scripts/check-contract.js
 
+      - name: negative-control self-test for the contract checker
+        run: node scripts/check-contract-selftest.js
+
+      - name: assertion audit (vacuous-pattern scan of validation scripts)
+        run: node scripts/assertion-audit.js
+
   webui:
     name: webui / embedded assets
     runs-on: ubuntu-latest

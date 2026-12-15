@@ -27,7 +27,7 @@ import sys
 
 # 结论词用正则而非子串：「已人工验证」不包含「已验证」子串（负对照实测抓出过这个洞）。
 # 诚实否定表述（未验证/未执行/无需）不含「已」前缀，天然不匹配。
-CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|验证通过|已通过")
+CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|(?:验证|验收|测试|实测)通过|已通过")
 EVIDENCE_PATTERNS = (
     re.compile(r"`[0-9a-f]{7,64}`"),          # backtick-quoted commit hash (SHA-256 = 64 hex)
     re.compile(r"PR\s*#\d+"),                  # PR reference
@@ -131,6 +131,12 @@ def lint(text: str) -> list[str]:
             )
     if "A" not in stats or "B" not in stats:
         errors.append("stats table rows for A 类/B 类 counts not found")
+
+    oos = re.search(r"另有\s*(\d+)\s*项", text)
+    if oos and int(oos.group(1)) != counts["out-of-scope"]:
+        errors.append(
+            f"prose says 另有 {oos.group(1)} 项 out-of-scope but body has {counts['out-of-scope']}"
+        )
 
     return errors
 

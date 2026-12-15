@@ -162,12 +162,29 @@ def main() -> int:
         "without traceable evidence",
     )
 
+    # 9. 「真机验收通过」这类未列出的同义结论词也必须被抓
+    expect_failure(
+        "alternative success wording (验收通过) is caught",
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               "**最后验证记录**：真机验收通过。\n\n### 2.", "accept-pass"),
+        "without traceable evidence",
+    )
+
+    # 10. 范围外计数（散文「另有 N 项」）与正文不一致被抓
+    oos_doc = SYNTHETIC.replace("## 统计", "## 统计\n\n另有 1 项（某范围外）是明确的范围外非目标。", 1)
+    assert "另有 1 项" in oos_doc
+    expect_failure(
+        "out-of-scope prose count mismatch is caught",
+        oos_doc,
+        "out-of-scope",
+    )
+
     if failures:
         for f in failures:
             print(f"FAIL {f}")
         print(f"SUMMARY PASS=0 FAIL={len(failures)}")
         return 1
-    print("SUMMARY PASS=9 FAIL=0")
+    print("SUMMARY PASS=11 FAIL=0")
     return 0
 
 

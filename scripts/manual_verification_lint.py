@@ -27,7 +27,7 @@ import sys
 
 # 结论词用正则而非子串：「已人工验证」不包含「已验证」子串（负对照实测抓出过这个洞）。
 # 诚实否定表述（未验证/未执行/无需）不含「已」前缀，天然不匹配。
-CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|(?:验证|验收|测试|实测)通过|已通过")
+CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|(?<!未)(?:验证|验收|测试|实测)通过|已通过")
 EVIDENCE_PATTERNS = (
     re.compile(r"`[0-9a-f]{7,64}`"),          # backtick-quoted commit hash (SHA-256 = 64 hex)
     re.compile(r"PR\s*#\d+"),                  # PR reference
@@ -35,7 +35,7 @@ EVIDENCE_PATTERNS = (
     re.compile(r"\d{4}-\d{2}-\d{2}"),          # ISO date
 )
 
-ITEM_RE = re.compile(r"^### (\d+)\. .+?\s*—\s*(.+)$", re.M)
+ITEM_RE = re.compile(r"^### (\d+)\. .+\s*—\s*(A 类[^\n]*|B 类[^\n]*|范围外[^\n]*)$", re.M)
 # 字段标签必须出现在行首（mid-paragraph 的散文提及不算），且标签行内必须有
 # 非空白内容——只留标签清空内容的「空字段」不算填了字段。本文件约定字段内容
 # 从标签行内联开始，lint 强制的就是这个约定。

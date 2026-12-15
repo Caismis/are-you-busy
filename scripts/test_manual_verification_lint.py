@@ -179,12 +179,27 @@ def main() -> int:
         "out-of-scope",
     )
 
+    # 11. 「尚未验证通过」是否定不是结论——没有证据要求，不应误报
+    expect_pass(
+        "negated success wording (尚未验证通过) is not a false positive",
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               "**最后验证记录**：尚未验证通过。\n\n### 2.", "negated-pass"),
+    )
+
+    # 12. 标题含破折号不应破坏分类解析（在未污染标题的文档上加一条带破折号标题的项，
+    # 统计同步加一，lint 应保持干净）
+    dashed = SYNTHETIC.replace(
+        "| B 类：已部分自动化 | 1 |", "| B 类：已部分自动化 | 2 |", 1
+    ) + "\n### 3. 标题——自带破折号 — B 类\n\n**机器已证**：x。\n\n**人工还剩**：y。\n\n**人工怎么验**：z。\n\n**验不过的后果**：w。\n\n**最后验证记录**：未验证。\n"
+    assert "### 3. 标题——自带破折号" in dashed
+    expect_pass("em dash inside a title does not break category parsing", dashed)
+
     if failures:
         for f in failures:
             print(f"FAIL {f}")
         print(f"SUMMARY PASS=0 FAIL={len(failures)}")
         return 1
-    print("SUMMARY PASS=11 FAIL=0")
+    print("SUMMARY PASS=13 FAIL=0")
     return 0
 
 

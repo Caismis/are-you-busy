@@ -148,7 +148,7 @@ function findR1(src) {
     if (!asserted) continue;
     const removalish = ABSENCE_HINTS.test(ctx);
     if (f.tier === 'owner' || (f.tier === 'direct' && removalish)) {
-      const key = `inline:${f.line}`;
+      const key = `r1:${f.line}`;
       if (!reported.has(key)) { reported.add(key); pushFinding(f.line, f.text, f.tier); }
     }
   }
@@ -173,7 +173,7 @@ function findR1(src) {
       const ctx = absenceContext(i + 1);
       const removalish = ABSENCE_HINTS.test(ctx);
       if (info.tier === 'owner' || (info.tier === 'direct' && removalish)) {
-        const key = `df:${varName}`;
+        const key = `r1:${info.line}`;
         if (!reported.has(key)) { reported.add(key); pushFinding(info.line, info.text, info.tier); }
       }
     });
@@ -331,6 +331,14 @@ Add-Result 'running agent shows exactly one tray icon' ($icons.Count -eq 1)`,
       expectRules: [],
     },
     {
+      name: 'R1 regression fixture: inline+dataflow double-hit is reported once, not twice',
+      src: `$left = @(Get-Process | Where-Object { $_.Responding })
+if ($left -eq $null) { Add-Result "stale leftovers removed" PASS }
+Add-Result 'stale leftovers removed' ($left.Count -eq 0)`,
+      expectRules: ['R1-liveness-filtered-absence'],
+      maxCount: 1,
+    },
+    {
       name: 'R3 fixture: empty catch is flagged as warning',
       src: `try { Invoke-WebRequest -Uri $u } catch { $null }`,
       expectRules: ['R3-empty-catch'],
@@ -339,10 +347,15 @@ Add-Result 'running agent shows exactly one tray icon' ($icons.Count -eq 1)`,
   let pass = 0;
   let fail = 0;
   for (const fx of fixtures) {
-    const got = auditSource('fixture', fx.src).map((f) => f.rule);
+    const findings = auditSource('fixture', fx.src);
+    const got = findings.map((f) => f.rule);
     const missing = fx.expectRules.filter((r) => !got.includes(r));
     const extra = fx.expectRules.length === 0 ? got.filter((r) => r !== 'R3-empty-catch') : [];
-    const ok = missing.length === 0 && extra.length === 0;
+    let ok = missing.length === 0 && extra.length === 0;
+    if (ok && fx.maxCount != null) {
+      const total = findings.filter((f) => fx.expectRules.includes(f.rule)).length;
+      if (total > fx.maxCount) ok = false;
+    }
     if (ok) pass += 1; else fail += 1;
     console.log(`${ok ? 'PASS' : 'FAIL'} ${fx.name}${ok ? '' : ` - got rules: [${got.join(', ')}]`}`);
   }

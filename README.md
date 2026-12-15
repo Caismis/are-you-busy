@@ -253,7 +253,7 @@ bash scripts/verify-server.sh
 # Agent 从零接入验收
 bash scripts/mcp-agent-onboarding.sh
 
-# 跨端契约一致性
+# 跨端契约一致性（写验证代码前先读 CONTRIBUTING.md 的负对照纪律）
 node scripts/check-contract.js
 
 # 验证基础设施自身的负对照（契约检查器变异自测 + 空断言静态扫描，方法见 docs/NEGATIVE_CONTROL.md）

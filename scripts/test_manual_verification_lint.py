@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """manual_verification_lint.py 的负对照测试。
 
-检验器抓不住坏数据就是装饰品。本测试对真实文档做定向变异，
-断言 lint 必须变红且报错命中预期规则；未变异的真实文档必须干净。
+检验器抓不住坏数据就是装饰品。架构说明：**负对照变异作用于一份静态的
+合成最小清单，不作用于真实文档**——若锚定真实文档内容（比如「#4 的
+最后验证记录是未验证」），那么未来回填验证记录这个清单存在的意义本身
+就会让 CI 变红，形成反向激励。真实文档只作阳性对照（必须干净）。
+
+每个变异先断言注入真的发生，再断言 lint 变红且诊断命中——变异静默失败
+时测的是没变的文档，会假绿（用户实测踩过的坑）。
 
 运行：python3 scripts/test_manual_verification_lint.py（任意目录可跑，无需设备）
 """
@@ -18,6 +23,39 @@ LINT = os.path.join(REPO, "scripts", "manual_verification_lint.py")
 
 failures = []
 
+# 合成最小清单：统计行与正文一致、字段齐全、记录诚实。所有变异从它出发。
+SYNTHETIC = """# 人工 / 真机验证权威清单
+
+## 统计
+
+| 类别 | 数量 | 说明 |
+|---|---|---|
+| A 类：只能人工 | 1 | x |
+| B 类：已部分自动化 | 1 | x |
+
+### 1. 某项 A 类 — A 类
+
+**为什么**：机器没有接口。
+
+**人工怎么验**：照做某步骤。
+
+**验不过的后果**：用户看到某坏事。
+
+**最后验证记录**：未验证。
+
+### 2. 某项 B 类 — B 类
+
+**机器已证**：脚本 X 断言了某事。
+
+**人工还剩**：只剩发音。
+
+**人工怎么验**：照做某步骤。
+
+**验不过的后果**：用户看到某坏事。
+
+**最后验证记录**：未验证。
+"""
+
 
 def run_lint(text: str) -> tuple[int, str]:
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as f:
@@ -32,13 +70,19 @@ def run_lint(text: str) -> tuple[int, str]:
         os.unlink(path)
 
 
+def mutate(text: str, old: str, new: str, label: str) -> str:
+    if old not in text:
+        raise AssertionError(f"mutation {label!r} did not apply — anchor text missing")
+    return text.replace(old, new, 1)
+
+
 def expect_failure(name: str, text: str, must_contain: str) -> None:
     code, out = run_lint(text)
     if code == 0:
         failures.append(f"{name}: lint PASSED on corrupted document (vacuous checker!)")
     elif must_contain not in out:
         failures.append(
-            f"{name}: failed but with wrong diagnosis — expected {must_contain!r} in output, got: {out.strip()[:200]}"
+            f"{name}: failed but with wrong diagnosis — expected {must_contain!r}, got: {out.strip()[:200]}"
         )
     else:
         print(f"PASS {name}")
@@ -52,59 +96,78 @@ def expect_pass(name: str, text: str) -> None:
         print(f"PASS {name}")
 
 
-def mutate_remove_field(text: str) -> str:
-    """删掉 #7 的「人工怎么验」字段行。"""
-    marker = "**人工怎么验**：`clients/windows/ACCESSIBILITY.md` 第 1 节"
-    idx = text.index(marker)
-    line_end = text.index("\n", idx)
-    return text[:idx] + text[line_end + 1:]
-
-
-def mutate_evidence_free_conclusion(text: str) -> str:
-    """把 #4 的「未验证」改写成无证据的结论词。"""
-    target = "**最后验证记录**：未验证。\n\n### 5."
-    assert target in text
-    return text.replace(target, "**最后验证记录**：已人工验证，没有问题。\n\n### 5.", 1)
-
-
-def mutate_stats(text: str) -> str:
-    """把统计表 A 类计数改错。"""
-    assert "| A 类：只能人工 | 6 |" in text
-    return text.replace("| A 类：只能人工 | 6 |", "| A 类：只能人工 | 5 |", 1)
-
-
 def main() -> int:
+    # 阳性对照：真实文档必须干净
     real = open(DOC, encoding="utf-8").read()
+    expect_pass("real document passes lint", real)
+    expect_pass("synthetic fixture passes lint", SYNTHETIC)
 
-    expect_pass("healthy document passes lint", real)
-    expect_failure("missing required field is caught", mutate_remove_field(real), "missing field")
+    # 1. 缺字段被抓
+    expect_failure(
+        "missing required field is caught",
+        mutate(SYNTHETIC, "**人工怎么验**：照做某步骤。\n\n**验不过的后果**：用户看到某坏事。\n\n**最后验证记录**：未验证。\n\n### 2.",
+               "**验不过的后果**：用户看到某坏事。\n\n**最后验证记录**：未验证。\n\n### 2.", "remove-field"),
+        "missing field",
+    )
+
+    # 2. 无证据结论被抓（「已人工验证」不含「已验证」子串——这个洞是真实抓出来过的）
     expect_failure(
         "evidence-free conclusion is caught",
-        mutate_evidence_free_conclusion(real),
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               "**最后验证记录**：已人工验证，没问题。\n\n### 2.", "conclusion-no-evidence"),
         "without traceable evidence",
     )
-    expect_failure("stats/body mismatch is caught", mutate_stats(real), "stats table says")
 
-    # 日期本身也算最低限度证据（维护规则允许「明确的环境+日期」）——
-    # 变异 2 的反面：有日期的结论不应误报。
-    def mutate_conclusion_with_date(text: str) -> str:
-        target = "**最后验证记录**：未验证。\n\n### 5."
-        # 变异测试必须先断言注入真的发生了——否则测的是没变的文档（用户实测踩过的坑）。
-        assert target in text
-        return text.replace(
-            target,
-            "**最后验证记录**：2026-12-10 在 Pixel 6 / Android 14 上人工验证通过。\n\n### 5.",
-            1,
-        )
+    # 3. 统计与正文不一致被抓
+    expect_failure(
+        "stats/body mismatch is caught",
+        mutate(SYNTHETIC, "| A 类：只能人工 | 1 |", "| A 类：只能人工 | 2 |", "stats"),
+        "stats table says",
+    )
 
-    expect_pass("conclusion WITH a date is not a false positive", mutate_conclusion_with_date(real))
+    # 4. 有日期的结论不误报（维护规则允许「明确的环境+日期」作证据）
+    expect_pass(
+        "conclusion WITH a date is not a false positive",
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               "**最后验证记录**：2026-12-10 在 Pixel 6 上人工验证通过。\n\n### 2.", "conclusion-with-date"),
+    )
+
+    # 5. 空字段（标签还在、内容清空）被抓
+    expect_failure(
+        "blank field content is caught",
+        mutate(SYNTHETIC, "**人工怎么验**：照做某步骤。", "**人工怎么验**：", "blank-field"),
+        "missing field",
+    )
+
+    # 6. 完整 64 位 SHA-256 commit hash 算证据（本仓库就是 SHA-256）
+    full_hash = "f" * 64
+    expect_pass(
+        "full SHA-256 commit hash counts as evidence",
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               f"**最后验证记录**：自动化通过（commit `{full_hash}`）。\n\n### 2.", "full-hash"),
+    )
+
+    # 7. 重复条目编号被抓（后写的会遮蔽先写的，先写的字段永远不被检查）
+    expect_failure(
+        "duplicate item number is caught",
+        SYNTHETIC + "\n### 1. 重复编号 — A 类\n\n**最后验证记录**：已验证无证据。\n",
+        "duplicate item number",
+    )
+
+    # 8. 记录内部的加粗段落不能逃出证据检查
+    expect_failure(
+        "bold paragraph inside record cannot escape evidence check",
+        mutate(SYNTHETIC, "**最后验证记录**：未验证。\n\n### 2.",
+               "**最后验证记录**：未验证。\n\n**已人工验证** 没问题。\n\n### 2.", "bold-escape"),
+        "without traceable evidence",
+    )
 
     if failures:
         for f in failures:
             print(f"FAIL {f}")
         print(f"SUMMARY PASS=0 FAIL={len(failures)}")
         return 1
-    print("SUMMARY PASS=5 FAIL=0")
+    print("SUMMARY PASS=9 FAIL=0")
     return 0
 
 

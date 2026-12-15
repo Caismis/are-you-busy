@@ -133,6 +133,55 @@ def contrast_ratio(foreground: str, background: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
+READING_ORDER_ANCHORS = [
+    ("collection", {"Collection", "采集"}),
+    ("connection", {"Connection", "连接"}),
+    ("keepalive", {"Keep-alive", "保活"}),
+    ("diagnostics", {"Diagnostics", "诊断"}),
+]
+
+
+def evaluate_reading_order(scans: list[list[str]]) -> str:
+    """朗读顺序的纯判定逻辑，与设备无关，可离线负对照。
+
+    输入：scans[i] 是第 i 个滚动位置可见的文本序列（按 accessibility tree 文档
+    顺序），且 scans[0] 必须是尚未滚动的首屏——这样 (step=0, index=0) 就是整个
+    文档的第一个可读文本。
+
+    判定两条不变量，报错的顺序刻意先顺序后起点：
+    1. 分组标题按期望顺序出现：每个标题「首次出现的滚动步 + dump 内文档索引」
+       必须单调不减；违反时报 reading order violation 而不是含混的「找不到」。
+    2. Collection 不能是文档的第一个可读文本：状态结论必须先于一切分组。
+       删除状态区会让 Collection 变成 (0,0)，这正是要抓的回归。
+
+    TalkBack 的滑动遍历按同一棵树的文档顺序进行，所以这是对「朗读顺序正确」
+    结构性前提的断言；发音/停顿仍是人工项。
+    """
+    if not scans or not any(scans):
+        raise av.Failure("no viewport text captured")
+    found: dict[str, tuple[int, int]] = {}
+    for step, texts in enumerate(scans):
+        for dump_index, text in enumerate(texts):
+            for key, aliases in READING_ORDER_ANCHORS:
+                if text in aliases and key not in found:
+                    found[key] = (step, dump_index)
+    missing = [key for key, _ in READING_ORDER_ANCHORS if key not in found]
+    if missing:
+        raise av.Failure(f"group headers not reachable by scrolling: {missing}")
+    sequence = [found[key] for key, _ in READING_ORDER_ANCHORS]
+    for (name_a, _), (name_b, _), pos_a, pos_b in zip(
+        READING_ORDER_ANCHORS, READING_ORDER_ANCHORS[1:], sequence, sequence[1:]
+    ):
+        if pos_b < pos_a:
+            raise av.Failure(
+                f"reading order violation: {name_b} at step/index {pos_b} appears before {name_a} at {pos_a}"
+            )
+    if found["collection"] == (0, 0):
+        raise av.Failure("no status conclusion text appears before the Collection group header")
+    detail = " < ".join(key for key, _ in READING_ORDER_ANCHORS)
+    return f"status conclusion first, then {detail}; steps={[found[key][0] for key, _ in READING_ORDER_ANCHORS]}"
+
+
 class AccessibilityRunner(av.Runner):
     def run(self) -> int:
         if not self.is_emulator():
@@ -416,61 +465,22 @@ class AccessibilityRunner(av.Runner):
         return f"{light_shot}/{dark_shot}: mean luminance light={light_mean:.1f}, dark={dark_mean:.1f}"
 
     def check_reading_order(self) -> str:
-        # TalkBack 的滑动遍历按 accessibility tree 的文档顺序进行，而 uiautomator
-        # dump 暴露的正是同一棵树的顺序。这个检查断言的是「朗读顺序正确」的结构性
-        # 前提；它不能证明真实发音/停顿，那部分仍然是人工项。
-        # 内容静态时滚动只向下推进，因此每个分组标题「首次出现的滚动步 + dump 内
-        # 文档索引」必须按期望顺序单调不减。
+        # 设备侧只负责采集：relaunch 回到顶部后逐步向下滚动，记录每个滚动位置
+        # 可见的文本序列（文档顺序），交给纯逻辑 evaluate_reading_order 判定。
+        # 判定逻辑本身由 scripts/test_reading_order_logic.py 做负对照。
         self.relaunch()
         self.wait_text(["Collection", "采集"], timeout=10)
-
-        # 首屏断言：状态结论内容在 Collection 分组标题之前。relaunch 停在顶部，
-        # 此刻还未发生任何滚动，第一个 dump 就是真实的阅读起点。
-        top_flat = [(n.get("text") or "").strip() for n in self.nodes() if n.get("package") == PKG]
-        top_flat = [t for t in top_flat if t]
-        header_texts = {"Collection", "采集"}
-        try:
-            collection_at = next(i for i, t in enumerate(top_flat) if t in header_texts)
-        except StopIteration:
-            raise av.Failure(f"Collection group header not visible at top of main screen: {top_flat[:8]}")
-        if collection_at == 0:
-            raise av.Failure("no status conclusion text appears before the Collection group header")
-
-        anchors = [
-            ("collection", {"Collection", "采集"}),
-            ("connection", {"Connection", "连接"}),
-            ("keepalive", {"Keep-alive", "保活"}),
-            ("diagnostics", {"Diagnostics", "诊断"}),
-        ]
-        found: dict[str, tuple[int, int]] = {}
+        scans: list[list[str]] = []
+        seen: set[str] = set()
+        all_alias_texts = {t for _, aliases in READING_ORDER_ANCHORS for t in aliases}
         for step in range(10):
-            dump_index = 0
-            for n in self.nodes():
-                if n.get("package") != PKG:
-                    continue
-                text = (n.get("text") or "").strip()
-                if not text:
-                    continue
-                for key, aliases in anchors:
-                    if text in aliases and key not in found:
-                        found[key] = (step, dump_index)
-                dump_index += 1
-            if len(found) == len(anchors):
+            texts = [(n.get("text") or "").strip() for n in self.nodes() if n.get("package") == PKG]
+            scans.append([t for t in texts if t])
+            seen |= set(scans[-1]) & all_alias_texts
+            if len(seen) == len(all_alias_texts) or step == 9:
                 break
-            if step < 9:
-                self.scroll_down()
-
-        missing = [key for key, _ in anchors if key not in found]
-        if missing:
-            raise av.Failure(f"group headers not reachable by scrolling: {missing}")
-        sequence = [found[key] for key, _ in anchors]
-        for (name_a, _), (name_b, _), pos_a, pos_b in zip(anchors, anchors[1:], sequence, sequence[1:]):
-            if pos_b < pos_a:
-                raise av.Failure(
-                    f"reading order violation: {name_b} at step/index {pos_b} appears before {name_a} at {pos_a}"
-                )
-        detail = " < ".join(key for key, _ in anchors)
-        return f"status conclusion first, then {detail}; steps={[found[key][0] for key, _ in anchors]}"
+            self.scroll_down()
+        return evaluate_reading_order(scans)
 
 
 def parse_args() -> argparse.Namespace:

@@ -280,6 +280,12 @@ jobs:
       - name: negative-control tests for device-independent script logic
         run: python3 scripts/test_reading_order_logic.py
 
+      - name: manual verification inventory self-lint
+        run: python3 scripts/manual_verification_lint.py
+
+      - name: negative-control tests for the manual verification lint
+        run: python3 scripts/test_manual_verification_lint.py
+
   webui:
     name: webui / embedded assets
     runs-on: ubuntu-latest

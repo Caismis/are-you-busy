@@ -2,6 +2,10 @@
 """真实 server + Windows agent + Android emulator + WebUI + 两个 MCP Agent 的联通验收。"""
 from __future__ import annotations
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import argparse
 import json
 import os

@@ -17,6 +17,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import android_verify as av  # noqa: E402
 from android_accessibility_audit import evaluate_reading_order  # noqa: E402
 

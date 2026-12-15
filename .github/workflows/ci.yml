@@ -295,6 +295,12 @@ jobs:
       - name: negative-control tests for the manual verification lint
         run: python3 scripts/test_manual_verification_lint.py
 
+      - name: Windows console encoding guard (pyconsole module tests)
+        run: python3 scripts/test_pyconsole.py
+
+      - name: every Chinese-printing script is encoding-hardened
+        run: python3 scripts/check_pyconsole_coverage.py
+
   webui:
     name: webui / embedded assets
     runs-on: ubuntu-latest

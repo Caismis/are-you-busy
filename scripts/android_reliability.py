@@ -8,6 +8,10 @@ capacity boundaries, then checks the real server/APK end-to-end evidence.
 
 from __future__ import annotations
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import argparse
 import base64
 import json

@@ -8,6 +8,10 @@ physical devices where root-only or emulator-only checks are unavailable.
 
 from __future__ import annotations
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import argparse
 import base64
 import json

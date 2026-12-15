@@ -25,6 +25,10 @@ scripts/test_manual_verification_lint.py——本检查器抓不住坏数据就�
 import re
 import sys
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 # 结论词用正则而非子串：「已人工验证」不包含「已验证」子串（负对照实测抓出过这个洞）。
 # 诚实否定表述（未验证/未执行/无需）不含「已」前缀，天然不匹配。
 CONCLUSION_RE = re.compile(r"PASS|已(?:人工)?验证|(?<!未)(?:验证|验收|测试|实测)通过|已通过")

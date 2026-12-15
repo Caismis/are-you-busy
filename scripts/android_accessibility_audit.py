@@ -9,6 +9,10 @@ dark mode really render?" on a stock emulator.
 
 from __future__ import annotations
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import argparse
 import json
 import xml.etree.ElementTree as ET

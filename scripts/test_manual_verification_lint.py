@@ -13,9 +13,12 @@
 """
 
 import os
-import subprocess
 import sys
 import tempfile
+
+from pyconsole import harden_stdio, run_capture
+
+harden_stdio()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(REPO, "docs", "MANUAL_VERIFICATION.md")
@@ -62,9 +65,9 @@ def run_lint(text: str) -> tuple[int, str]:
         f.write(text)
         path = f.name
     try:
-        proc = subprocess.run(
-            [sys.executable, LINT, path], capture_output=True, text=True, timeout=60
-        )
+        # run_capture 显式按 UTF-8 解码：lint 打印的是中文诊断，
+        # Windows 的 cp1252/cp936 locale 下直接 text=True 会 UnicodeDecodeError。
+        proc = run_capture([sys.executable, LINT, path], timeout=60)
         return proc.returncode, proc.stdout
     finally:
         os.unlink(path)

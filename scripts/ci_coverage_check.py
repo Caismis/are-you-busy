@@ -25,6 +25,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 ROOT = Path(__file__).resolve().parent.parent
 CI_YML = ROOT / '.github' / 'workflows' / 'ci.yml'
 
@@ -37,6 +41,8 @@ REQUIRED_CHECKS = [
     ('assertion audit scan', 'node scripts/assertion-audit.js', 'scripts/assertion-audit.js'),
     ('assertion audit fixture self-test', 'assertion-audit.js --self-test', 'scripts/assertion-audit.js'),
     ('reading-order logic negative-control tests', 'python3 scripts/test_reading_order_logic.py', 'scripts/test_reading_order_logic.py'),
+    ('Windows console encoding guard tests', 'python3 scripts/test_pyconsole.py', 'scripts/test_pyconsole.py'),
+    ('pyconsole coverage of Chinese-printing scripts', 'python3 scripts/check_pyconsole_coverage.py', 'scripts/check_pyconsole_coverage.py'),
     ('webui asset validation', 'node scripts/check-webui.js', 'scripts/check-webui.js'),
     ('webui enum label rendering', 'node scripts/test-webui-enum-labels.js', 'scripts/test-webui-enum-labels.js'),
     ('windows release packaging validation', 'build-windows-release.ps1', 'scripts/build-windows-release.ps1'),

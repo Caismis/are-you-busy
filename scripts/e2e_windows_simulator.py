@@ -7,6 +7,10 @@
 """
 from __future__ import annotations
 
+from pyconsole import harden_stdio
+
+harden_stdio()
+
 import argparse
 import json
 import os

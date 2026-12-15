@@ -128,6 +128,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 语言切换只重建 Activity、不杀进程，Application.onCreate 不会重跑，
+        // 通道名就会停在旧语言。平台实证（API 34 emulator）：同名重建通道
+        // 会更新名称/描述（只有 importance 等行为字段锁定），所以在 Activity
+        // 重建点按当前 locale 重建一次通道——幂等，且不会清用户通道设置。
+        NotificationDispatcher.ensureChannels(this)
         setContentView(buildContent())
         handleNotificationIntent(intent)
 

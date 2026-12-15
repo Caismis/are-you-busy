@@ -210,9 +210,12 @@ class NotificationDispatcher(
          * 而通道名会显示在系统设置里，必须跟着应用语言变。
          * 所以 core 只定义 id 与行为（重要性/声音/震动），文案在 app 层映射。
          *
-         * **已知限制**：通道一旦创建，系统就不允许改名称和重要性。
-         * 用户在中文下创建过通道、之后切到英文，系统设置里仍显示中文。
-         * 这是 Android 的既定行为，不改（删了重建会把用户自定义的通道设置一起清掉）。
+         * **平台事实（API 34 emulator 实证）**：同名重建通道**会**更新名称和描述——
+         * 锁定的只是 importance/声音/震动等行为字段（用户改过后系统忽略）。
+         * 之前注释声称「名称创建后不可变」是错的，这个错误认知曾导致切语言后
+         * 通道名残留旧语言（已在 MainActivity.onCreate 修复：重建时按当前
+         * locale 重跑 ensureChannels）。不需要 delete+recreate——那会清掉
+         * 用户自定义的通道设置，而同名重建不会。
          */
         private fun NotificationChannelSpec.localizedName(context: Context): String =
             context.getString(channelNameRes(this))

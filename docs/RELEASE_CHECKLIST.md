@@ -132,7 +132,7 @@ bash scripts/android-accessibility-audit.sh --apk "$APK"
 
 当前预期：
 
-- `android-verify.sh`：`SUMMARY PASS=30 FAIL=0 SKIP=1 MANUAL=1`。SKIP 只应是未显式开启的 15 分钟 soak；MANUAL 只应是 OEM 白名单。
+- `android-verify.sh`：`SUMMARY PASS=32 FAIL=0 SKIP=1 MANUAL=1`。SKIP 只应是未显式开启的 15 分钟 soak；MANUAL 只应是 OEM 白名单。
 - `android-reliability.sh`：`SUMMARY PASS=5 FAIL=0 SKIP=0 MANUAL=0`。
 - `android-accessibility-audit.sh`：`SUMMARY PASS=8 FAIL=0 SKIP=0 MANUAL=1`。MANUAL 只剩 TalkBack 实际语音/手势——朗读顺序本身已由 accessibility tree 断言自动化；发布前需要在真机人工听一遍发音与播报。
 
@@ -142,7 +142,7 @@ bash scripts/android-accessibility-audit.sh --apk "$APK"
 bash scripts/android-verify.sh --apk "$APK" --include-soak
 ```
 
-此时预期变为 `SUMMARY PASS=31 FAIL=0 SKIP=0 MANUAL=1`。2026-12-12 已在最终 APK
+此时预期变为 `SUMMARY PASS=33 FAIL=0 SKIP=0 MANUAL=1`。2026-12-12 已在最终 APK
 `attention-gateway-android-selfuse-v0.1.0-vc1.apk`（API 34 emulator）实际执行一次并达到该结果：
 15 分钟锁屏保活 soak PASS（灭屏+锁屏下 service 全程保持 foreground，server 侧 heartbeat 30 个采样持续推进）。
 MANUAL 仍只有 OEM 白名单一项——它只能在小米/华为/OPPO/vivo 真机上验证，emulator 通过不等于真机通过。

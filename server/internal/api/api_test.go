@@ -747,3 +747,99 @@ func TestPendingRequiresDevice(t *testing.T) {
 		t.Fatalf("pending without device = %d %v", code, body)
 	}
 }
+
+// WebUI 的筛选按钮直接拼 ?state=<枚举> 发给 /api/v1/notifications。
+// 这些按钮是硬编码在 index.html 里的，所以每个按钮都必须真能被 server 过滤出来——
+// 否则点了以后列表永远为空，而界面上不会有任何报错。
+// 这里用真实状态流转造出每种终态，再逐个按钮验证。
+func TestWebUIFilterButtonsReturnMatchingNotifications(t *testing.T) {
+	h := newAPIHarness(t)
+
+	create := func(title string) string {
+		code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+			"sourceAgent": "webui", "title": title, "priority": "normal", "deliveryPolicy": "immediate",
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("create %s = %d %v", title, code, body)
+		}
+		return obj(body, "notification")["id"].(string)
+	}
+	ack := func(id, state string) {
+		code, body := h.call(http.MethodPost, "/api/v1/notifications/"+id+"/ack", map[string]any{"state": state})
+		if code != http.StatusOK {
+			t.Fatalf("ack %s as %s = %d %v", id, state, code, body)
+		}
+	}
+
+	// delivered 只能由「设备领取」产生（queued -> delivered 是 Claim 写的，不是 ACK 写的），
+	// 所以这里必须走真实领取路径，而不是伪造一次 ACK。
+	h.recordSignals(map[string]any{
+		"deviceId": "win-1", "platform": "windows",
+		"observedAt": baseTime.Add(-5 * time.Second),
+		"signals":    json.RawMessage(idleSignalJSON),
+	})
+
+	claimedID := create("已投递")
+	readID := create("已读")
+	dismissedID := create("已忽略")
+	cancelledID := create("已取消")
+
+	// 先取消：领取会把窗口内所有待投递通知一起写成 delivered，之后再取消就 409 了。
+	if code, body := h.call(http.MethodPost, "/api/v1/notifications/"+cancelledID+"/cancel", nil); code != http.StatusOK {
+		t.Fatalf("cancel = %d %v", code, body)
+	}
+
+	// 领取会把窗口内所有待投递的通知一起写进 delivered，所以这轮领取的断言只看目标那条。
+	code, body := h.call(http.MethodGet, "/api/v1/notifications/pending?deviceId=win-1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("pending = %d %v", code, body)
+	}
+	claimed := false
+	for _, raw := range list(t, body, "notifications") {
+		if n := raw.(map[string]any); n["id"] == claimedID {
+			claimed = true
+			if n["state"] != "delivered" {
+				t.Fatalf("claimed notification state = %v, want delivered", n["state"])
+			}
+		}
+	}
+	if !claimed {
+		t.Fatalf("pending did not claim %s; got %v", claimedID, body)
+	}
+
+	// 领取会把当时所有待投递通知一起写走，所以 queued 这条必须在领取之后再创建，
+	// 否则它也会变成 delivered，筛不出 queued。
+	queuedID := create("排队中")
+
+	// read / dismissed 只能从 delivered 走。
+	ack(readID, "read")
+	ack(dismissedID, "dismissed")
+
+	// index.html 里的按钮顺序与取值，缺一个都要在这里补上。
+	for _, tc := range []struct {
+		state string
+		want  string
+	}{
+		{"queued", queuedID},
+		{"delivered", claimedID},
+		{"read", readID},
+		{"dismissed", dismissedID},
+		{"cancelled", cancelledID},
+	} {
+		code, body := h.call(http.MethodGet, "/api/v1/notifications?state="+tc.state+"&limit=50", nil)
+		if code != http.StatusOK {
+			t.Fatalf("filter %s = %d %v", tc.state, code, body)
+		}
+		list, _ := body["notifications"].([]any)
+		if len(list) != 1 {
+			t.Fatalf("filter %s returned %d notifications, want exactly 1: %v", tc.state, len(list), body)
+		}
+		got := list[0].(map[string]any)
+		if got["id"] != tc.want {
+			t.Fatalf("filter %s returned id %v, want %s", tc.state, got["id"], tc.want)
+		}
+		if got["state"] != tc.state {
+			t.Fatalf("filter %s returned state %v", tc.state, got["state"])
+		}
+	}
+}

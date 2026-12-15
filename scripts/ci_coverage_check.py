@@ -38,6 +38,7 @@ REQUIRED_CHECKS = [
     ('assertion audit fixture self-test', 'assertion-audit.js --self-test', 'scripts/assertion-audit.js'),
     ('reading-order logic negative-control tests', 'python3 scripts/test_reading_order_logic.py', 'scripts/test_reading_order_logic.py'),
     ('webui asset validation', 'node scripts/check-webui.js', 'scripts/check-webui.js'),
+    ('webui enum label rendering', 'node scripts/test-webui-enum-labels.js', 'scripts/test-webui-enum-labels.js'),
     ('windows release packaging validation', 'build-windows-release.ps1', 'scripts/build-windows-release.ps1'),
     ('CI coverage check itself', 'python3 scripts/ci_coverage_check.py', 'scripts/ci_coverage_check.py'),
     ('CI coverage check self-test', 'ci_coverage_check.py --self-test', 'scripts/ci_coverage_check.py'),

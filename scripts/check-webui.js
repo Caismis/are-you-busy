@@ -86,5 +86,61 @@ if (!app.includes('AgwErrors.classifyHttp') || !app.includes('AgwErrors.classify
   fail('app.js must use the shared WebUI error classifier');
 }
 
+// 机器枚举值不得裸渲染进界面。server 的 state/priority/deliveryPolicy 是英文机器码
+// （queued/delivered/urgent/next_breakpoint…），直接 esc() 出去就会在中文界面里
+// 露出半截英文——这正是本次修掉的缺陷。这里逐个枚举断言：每种取值在 zh 与 en
+// 里都必须有对应文案，且文案不等于 key 本身（t() 找不到 key 时会回退成 key）。
+// 枚举值从 Go 常量里读，而不是在 JS 里手抄一份——手抄清单会随 server 增删枚举
+// 而悄悄过期，那时这个检查就在验证一份不存在的清单（本项目已经踩过同类坑）。
+const storeGo = fs.readFileSync(path.join(root, 'server/internal/store/notifications.go'), 'utf8');
+function goConsts(prefix) {
+  const out = [];
+  for (const m of storeGo.matchAll(new RegExp('^\\s*' + prefix + '[A-Za-z]*\\s*=\\s*"([^"]+)"', 'gm'))) {
+    out.push(m[1]);
+  }
+  return out;
+}
+const enumFamilies = [
+  { label: 'notification state', prefix: 'ns_', values: goConsts('Notification') },
+  { label: 'priority', prefix: 'pr_', values: goConsts('Priority') },
+  { label: 'delivery policy', prefix: 'pol_', values: goConsts('Policy') },
+];
+for (const fam of enumFamilies) {
+  // 空清单意味着正则失效或常量搬家了：此时「全部通过」是最危险的假绿。
+  if (!fam.values.length) fail(`could not read ${fam.label} constants from notifications.go`);
+}
+// 反向：文案里不得残留 server 已删除的枚举（孤儿文案会让界面显示一个不存在的状态）。
+for (const fam of enumFamilies) {
+  const known = new Set(fam.values);
+  for (const key of Object.keys(zh)) {
+    if (!key.startsWith(fam.prefix)) continue;
+    const value = key.slice(fam.prefix.length);
+    if (!known.has(value)) {
+      fail(`${key} is an orphan label: no ${fam.label} constant named ${JSON.stringify(value)}`);
+    }
+  }
+}
+for (const fam of enumFamilies) {
+  for (const v of fam.values) {
+    const key = fam.prefix + v;
+    if (!(key in zh)) fail(`missing zh label for ${fam.label} ${JSON.stringify(v)} (key ${key})`);
+    if (!(key in en)) fail(`missing en label for ${fam.label} ${JSON.stringify(v)} (key ${key})`);
+    if (zh[key] === key || en[key] === key) fail(`${key} is a placeholder, not a real label`);
+  }
+}
+
+// 徽章渲染必须走本地化函数，而不是把机器码直接 esc() 进 HTML。
+// 只针对「文本槽」：`">` 收掉 class 属性之后紧跟的就是给用户看的文字。
+// class 名里的 esc(n.state) 是正确的（CSS 需要机器码），不能误报。
+for (const [pattern, what] of [
+  [/'"\s*>\s*'\s*\+\s*esc\(\s*n\.state\s*\)/, 'notification state badge'],
+  [/'"\s*>\s*'\s*\+\s*esc\(\s*n\.priority\s*\)/, 'priority badge'],
+]) {
+  if (pattern.test(app)) fail(`${what} renders the raw enum value; use the localized label helper`);
+}
+if (!app.includes('noteStateLabel') || !app.includes('priorityLabel') || !app.includes('policyLabel')) {
+  fail('app.js must define noteStateLabel/priorityLabel/policyLabel');
+}
+
 if (failed) process.exit(1);
 console.log(`webui assets OK; ${zhKeys.length} i18n keys consistent`);

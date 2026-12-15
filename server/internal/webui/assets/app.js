@@ -131,6 +131,27 @@ function stateLabel(state) {
   return t('s_' + (state || 'idle'));
 }
 
+// 通知枚举值必须有本地化文案。这些值是 server 的机器码（queued/delivered/urgent…），
+// 直接渲染会在中文界面里露出英文半截；t() 找不到 key 时会回退成 key 本身，
+// 所以未知枚举宁可显示原文，也不要显示空白。
+function noteStateLabel(state) {
+  const key = 'ns_' + (state || '');
+  const label = t(key);
+  return label === key ? (state || t('dash')) : label;
+}
+
+function priorityLabel(priority) {
+  const key = 'pr_' + (priority || '');
+  const label = t(key);
+  return label === key ? (priority || t('dash')) : label;
+}
+
+function policyLabel(policy) {
+  const key = 'pol_' + (policy || '');
+  const label = t(key);
+  return label === key ? (policy || t('dash')) : label;
+}
+
 const DEVICE_STALE_AFTER_MS = 10 * 60 * 1000;
 
 // server 在 /api/v1/status 的 deviceContributions 里返回 presence 引擎真实使用的新鲜度权重。
@@ -340,7 +361,7 @@ function renderNotes(list) {
     const canCancel = n.state === 'queued' || n.state === 'scheduled';
     const meta = [
       t('noteSource', { v: n.sourceAgent || t('dash') }),
-      t('notePolicy', { v: n.deliveryPolicy || t('dash') }),
+      t('notePolicy', { v: policyLabel(n.deliveryPolicy) }),
       t('noteCreated', { t: fmtTime(n.createdAt) }),
     ];
     if (n.deliveredAt) meta.push(t('noteDelivered', { t: fmtTime(n.deliveredAt) }));
@@ -355,8 +376,8 @@ function renderNotes(list) {
       '<div class="note__meta">' + meta.map(esc).join(' · ') + '</div>' +
       '</div>' +
       '<div class="note__right">' +
-      '<span class="badge p-' + esc(n.priority) + '">' + esc(n.priority) + '</span>' +
-      '<span class="badge st-' + esc(n.state) + '">' + esc(n.state) + '</span>' +
+      '<span class="badge p-' + esc(n.priority) + '">' + esc(priorityLabel(n.priority)) + '</span>' +
+      '<span class="badge st-' + esc(n.state) + '">' + esc(noteStateLabel(n.state)) + '</span>' +
       (canCancel
         ? '<button data-cancel="' + esc(n.id) + '">' + esc(t('cancel')) + '</button>'
         : '') +

@@ -310,6 +310,9 @@ jobs:
       - name: validate embedded assets and i18n
         run: node scripts/check-webui.js
 
+      - name: notification enum labels render localized, not raw machine codes
+        run: node scripts/test-webui-enum-labels.js
+
   deployment:
     name: deployment / container smoke
     runs-on: ubuntu-latest

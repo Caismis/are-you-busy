@@ -307,7 +307,7 @@ CI 每次 push 和 PR 跑单测、lint、构建、server 全链路验证、跨�
 - **Android 国产 ROM 保活仍需真机验收。** stock API 34 emulator 已覆盖前台服务、电池豁免、JobScheduler、覆盖安装、进程恢复和真实 reboot；厂商白名单只能按 [KEEP_ALIVE.md](clients/android/docs/KEEP_ALIVE.md) 第 3 节上机验收。
 - **Windows 麦克风/摄像头检测只覆盖走系统隐私授权层的应用**，只能当「是否在开会」的辅助信号。
 - **MCP 层仍有两个小限制**：`list_notifications` 的候选窗口外匹配可能被截断；`cancel_notification` 的 `reason` 接受但不持久化。单用户自托管够用；`get_inbox` 的 unreadCount 是完整总数。
-- **WebUI 还不是完整管理台。** 已有测试通知、专注和取消操作，但通知筛选缺少 `dismissed` 快捷项，列表还不展示完整回执证据。
+- **WebUI 还不是完整管理台。** 已有测试通知、专注、取消操作，筛选覆盖全部七种通知状态（含 `dismissed`），列表展示投递/已读时间、尝试次数和最后错误。仍缺批量操作和分页，列表默认只取最近 50 条。
 - **Windows 客户端仍是 console subsystem**，双击运行会带黑色控制台窗口；改成 `windowsgui` 会丢命令行输出和日志排查能力。
 
 ### 开发

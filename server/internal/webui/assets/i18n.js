@@ -45,6 +45,7 @@ const I18N = {
     f_scheduled: '已排期',
     f_delivered: '已投递',
     f_read: '已读',
+    f_dismissed: '已忽略',
     f_expired: '已过期',
     f_cancelled: '已取消',
 
@@ -120,6 +121,22 @@ const I18N = {
     noteAttempts: '尝试 {n} 次',
     noteError: '错误 {e}',
     cancel: '取消',
+
+    // 通知状态与优先级徽章（这些枚举值原样渲染过英文，中文界面里是半截英文）
+    ns_queued: '排队中',
+    ns_scheduled: '已排期',
+    ns_delivered: '已投递',
+    ns_read: '已读',
+    ns_dismissed: '已忽略',
+    ns_expired: '已过期',
+    ns_cancelled: '已取消',
+    pr_low: '低',
+    pr_normal: '普通',
+    pr_high: '高',
+    pr_urgent: '紧急',
+    pol_immediate: '立即投递',
+    pol_next_breakpoint: '等下一个间歇',
+    pol_batch: '批量攒着',
 
     // 设备
     noDevices: '还没有设备上报信号。',
@@ -227,6 +244,7 @@ const I18N = {
     f_scheduled: 'Scheduled',
     f_delivered: 'Delivered',
     f_read: 'Read',
+    f_dismissed: 'Dismissed',
     f_expired: 'Expired',
     f_cancelled: 'Cancelled',
 
@@ -291,6 +309,21 @@ const I18N = {
     noteAttempts: '{n} attempts',
     noteError: 'error {e}',
     cancel: 'Cancel',
+
+    ns_queued: 'Queued',
+    ns_scheduled: 'Scheduled',
+    ns_delivered: 'Delivered',
+    ns_read: 'Read',
+    ns_dismissed: 'Dismissed',
+    ns_expired: 'Expired',
+    ns_cancelled: 'Cancelled',
+    pr_low: 'Low',
+    pr_normal: 'Normal',
+    pr_high: 'High',
+    pr_urgent: 'Urgent',
+    pol_immediate: 'Deliver now',
+    pol_next_breakpoint: 'Next pause',
+    pol_batch: 'Batched',
 
     noDevices: 'No device has reported yet.',
     devForeground: 'foreground {v}',

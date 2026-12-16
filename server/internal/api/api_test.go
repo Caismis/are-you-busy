@@ -909,3 +909,64 @@ func TestWebUIFilterButtonsReturnMatchingNotifications(t *testing.T) {
 		}
 	}
 }
+
+// 租约感知封顶：客户端逐条展示通知，上报 displayDwellSeconds 后 server 必须把
+// 本轮领取条数封到租约安全窗口（租约 120s 的 3/4 = 90s）能覆盖的范围，
+// 否则排在后面的条目还没弹出就被回收重投、空耗 attempts。
+func TestPendingLeaseAwareBatchCap(t *testing.T) {
+	seedUrgent := func(h *apiHarness, n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+				"sourceAgent": "probe", "title": fmt.Sprintf("cap-%02d", i), "body": "x",
+				"priority": "urgent", "deliveryPolicy": "immediate",
+			})
+			if code != http.StatusCreated {
+				t.Fatalf("seed %d = %d %v", i, code, body)
+			}
+		}
+	}
+	pull := func(h *apiHarness, query string) int {
+		t.Helper()
+		code, body := h.call(http.MethodGet, "/api/v1/notifications/pending?deviceId=win-1"+query, nil)
+		if code != http.StatusOK {
+			t.Fatalf("pending = %d %v", code, body)
+		}
+		return len(list(t, body, "notifications"))
+	}
+
+	// dwell 7s：cap = floor(90/7) = 12，默认 limit 20 被封到 12。
+	h := newAPIHarness(t)
+	seedUrgent(h, 20)
+	if got := pull(h, "&displayDwellSeconds=7"); got != 12 {
+		t.Errorf("dwell=7 batch = %d, want 12", got)
+	}
+
+	// 不上报 dwell：保持旧行为不封顶，默认 limit 20 全给。
+	h2 := newAPIHarness(t)
+	seedUrgent(h2, 20)
+	if got := pull(h2, ""); got != 20 {
+		t.Errorf("no-dwell batch = %d, want 20", got)
+	}
+
+	// dwell 1s：cap = 90 高于默认 limit 20，仍受 limit 约束。
+	h3 := newAPIHarness(t)
+	seedUrgent(h3, 20)
+	if got := pull(h3, "&displayDwellSeconds=1"); got != 20 {
+		t.Errorf("dwell=1 batch = %d, want 20", got)
+	}
+
+	// dwell 超过安全窗口：cap 为 0 时至少给 1 条，不能整批卡死。
+	h4 := newAPIHarness(t)
+	seedUrgent(h4, 20)
+	if got := pull(h4, "&displayDwellSeconds=200"); got != 1 {
+		t.Errorf("dwell=200 batch = %d, want 1", got)
+	}
+
+	// 显式 limit 小于 cap 时不放大。
+	h5 := newAPIHarness(t)
+	seedUrgent(h5, 20)
+	if got := pull(h5, "&displayDwellSeconds=7&limit=5"); got != 5 {
+		t.Errorf("dwell=7 limit=5 batch = %d, want 5", got)
+	}
+}

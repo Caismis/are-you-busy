@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,11 +193,16 @@ func (c *Client) PostSignals(ctx context.Context, sigs []protocol.Signal) error 
 //
 // 返回的 NextPollAfter 来自 server 的 breakpoint 调度器：没到通知窗口时
 // 它会建议更大的间隔，客户端应尊重，避免空转打 server。
-func (c *Client) PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error) {
+func (c *Client) PendingNotifications(ctx context.Context, deviceID string, displayDwell time.Duration) (protocol.PendingResult, error) {
 	if deviceID == "" {
 		deviceID = c.deviceID
 	}
 	q := url.Values{"deviceId": []string{deviceID}}
+	// 上报逐条展示间隔，server 按它给本轮领取条数封顶（租约感知），
+	// 避免排在后面的条目还没弹出就被回收重投。0/负值不上报，server 不封顶。
+	if displayDwell > 0 {
+		q.Set("displayDwellSeconds", strconv.Itoa(int(displayDwell/time.Second)))
+	}
 	data, err := c.do(ctx, http.MethodGet, "/api/v1/notifications/pending", q, nil,
 		http.StatusOK, http.StatusNoContent)
 	if err != nil {

@@ -230,6 +230,19 @@ func (s *Server) handlePending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := queryInt(r, "limit", 20, 100)
+	// 租约感知封顶：客户端逐条展示通知，每条约占 displayDwell 秒。租约从领取
+	// 那一刻起算（delivered_at），一轮领太多时排在后面的条目还没弹出租约就到期，
+	// 被恢复任务回收重投、空耗 attempts。安全窗口取租约的 3/4（120s 租约即 90s），
+	// 余量吸收 Show 耗时、网络抖动和调度延迟。未上报 dwell 的旧客户端不受限。
+	if dwell := queryInt(r, "displayDwellSeconds", 0, 3600); dwell > 0 {
+		lease := notify.DeliveryConfirmationTimeout()
+		safeWindow := int(lease.Seconds() * 3 / 4)
+		if cap := safeWindow / dwell; cap < 1 {
+			limit = 1
+		} else if cap < limit {
+			limit = cap
+		}
+	}
 	res, err := s.deps.Scheduler.Pull(r.Context(), deviceID, limit)
 	if err != nil {
 		s.fail(w, err)

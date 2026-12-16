@@ -29,7 +29,7 @@ type fakeSource struct {
 	lastDevice string
 }
 
-func (s *fakeSource) PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error) {
+func (s *fakeSource) PendingNotifications(ctx context.Context, deviceID string, displayDwell time.Duration) (protocol.PendingResult, error) {
 	s.calls++
 	s.lastDevice = deviceID
 	if s.err != nil {

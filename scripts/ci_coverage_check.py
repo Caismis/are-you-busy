@@ -46,6 +46,7 @@ REQUIRED_CHECKS = [
     ('webui asset validation', 'node scripts/check-webui.js', 'scripts/check-webui.js'),
     ('webui enum label rendering', 'node scripts/test-webui-enum-labels.js', 'scripts/test-webui-enum-labels.js'),
     ('webui pagination negative control', 'node scripts/test-webui-pagination.js', 'scripts/test-webui-pagination.js'),
+    ('webui note body negative control', 'node scripts/test-webui-note-body.js', 'scripts/test-webui-note-body.js'),
     ('windows release packaging validation', 'build-windows-release.ps1', 'scripts/build-windows-release.ps1'),
     ('CI coverage check itself', 'python3 scripts/ci_coverage_check.py', 'scripts/ci_coverage_check.py'),
     ('CI coverage check self-test', 'ci_coverage_check.py --self-test', 'scripts/ci_coverage_check.py'),

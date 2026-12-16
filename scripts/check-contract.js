@@ -627,6 +627,17 @@ check('REST query parameters match client usage', () => {
   if (paginationLines.some((l) => /\b500\b/.test(l))) {
     throw new Error('pagination logic must not hardcode 500 — the cap comes from the server response');
   }
+
+  // 正文排防护是内容正确性不是审美：white-space 默认 normal 会把 \n 折叠成
+  // 空格，结构化正文在界面上被压成一团——用户看到的和发送者写的不是同一个东西。
+  // 静态钉住，防止以后被人「清理 CSS」时静默回退（下一个人删了没有任何测试会红）。
+  const css = read('server/internal/webui/assets/style.css');
+  const bodyBlock = (css.match(/\.note__body\s*\{[^}]*\}/) || [''])[0];
+  assert(bodyBlock.includes('white-space: pre-wrap'), '.note__body must preserve newlines with pre-wrap');
+  assert(bodyBlock.includes('overflow-wrap'), '.note__body must wrap unbroken strings');
+  // 长正文必须截断渲染（server 允许 20000 字符，全量进列表会让列表不可用）。
+  assert(app.includes('NOTE_BODY_PREVIEW'), 'long note bodies must be truncated with an expand entry');
+  assert(app.includes('data-body-full'), 'truncated bodies must keep the complete text expandable');
   // 切筛选重置分页是正确性要求：不重置会让新筛选首页跳过前 N 条。
   assert(/filterState = b\.dataset\.state[^;]*;\s*notesLimit = 50/.test(app),
     'filter switch must reset pagination state');

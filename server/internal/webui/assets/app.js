@@ -15,6 +15,9 @@ const REFRESH_MAX = 30000;
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let filterState = '';
+// 正文超过此长度时截断显示、可展开。server 允许正文最长 20000 字符——
+// 列表轮询渲染全量长正文会把其余通知全推下去，一条长文让列表不可用。
+const NOTE_BODY_PREVIEW = 300;
 // 首屏只拉 50 条；「加载更多」每次 +50。切筛选必须重置，否则旧筛选
 // 累积下来的分页状态会让新筛选的首页直接跳过前 N 条。
 let notesLimit = 50;
@@ -365,6 +368,21 @@ function renderAgents(list) {
   )).join('');
 }
 
+// 长正文截断：预览与全文都进 DOM（hidden 切换），展开/收起只是翻 hidden——
+// 无状态、轮询重渲染不丢展开状态的反面是接受刷新后回到折叠，此处选简单正确。
+function bodyHtml(n) {
+  if (!n.body) return '';
+  if (n.body.length <= NOTE_BODY_PREVIEW) {
+    return '<div class="note__body">' + esc(n.body) + '</div>';
+  }
+  const id = esc(n.id);
+  return (
+    '<div class="note__body" data-body-short="' + id + '">' + esc(n.body.slice(0, NOTE_BODY_PREVIEW)) + '…</div>' +
+    '<div class="note__body" data-body-full="' + id + '" hidden>' + esc(n.body) + '</div>' +
+    '<button class="note__expand" data-expand="' + id + '">' + esc(t('expand')) + '</button>'
+  );
+}
+
 function renderNotes(list, total, maxLimit) {
   $('nCount').textContent = list ? String(list.length) : '0';
   if (!list || !list.length) {
@@ -386,7 +404,7 @@ function renderNotes(list, total, maxLimit) {
       '<div class="note">' +
       '<div class="note__left">' +
       '<div class="note__title">' + esc(n.title) + '</div>' +
-      (n.body ? '<div class="note__body">' + esc(n.body) + '</div>' : '') +
+      bodyHtml(n) +
       '<div class="note__meta">' + meta.map(esc).join(' · ') + '</div>' +
       '</div>' +
       '<div class="note__right">' +
@@ -607,6 +625,19 @@ $('notes').addEventListener('click', (e) => {
     notesLimit += 50;
     if (typeof notesMaxLimit === 'number') notesLimit = Math.min(notesLimit, notesMaxLimit);
     loadAll();
+    return;
+  }
+  const ex = e.target.closest('button[data-expand]');
+  if (ex) {
+    const id = ex.dataset.expand;
+    const short = $('notes').querySelector('[data-body-short="' + id + '"]');
+    const full = $('notes').querySelector('[data-body-full="' + id + '"]');
+    if (short && full) {
+      const expanding = full.hidden;
+      full.hidden = !expanding;
+      short.hidden = expanding;
+      ex.textContent = expanding ? t('collapse') : t('expand');
+    }
     return;
   }
   const b = e.target.closest('button[data-cancel]');

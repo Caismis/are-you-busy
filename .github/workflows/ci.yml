@@ -319,6 +319,12 @@ jobs:
       - name: notification enum labels render localized, not raw machine codes
         run: node scripts/test-webui-enum-labels.js
 
+      - name: negative-control tests for notification list pagination/truncation
+        run: node scripts/test-webui-pagination.js
+
+      - name: negative-control tests for note body truncation/expand
+        run: node scripts/test-webui-note-body.js
+
   deployment:
     name: deployment / container smoke
     runs-on: ubuntu-latest

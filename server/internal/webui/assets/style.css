@@ -519,6 +519,13 @@ input::placeholder { color: var(--text-3); }
 }
 
 .notes { display: grid; gap: 8px; }
+.notes-more {
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+  padding: 6px 0 2px;
+}
+.notes-more button { margin-left: 6px; }
 
 .note {
   display: flex;

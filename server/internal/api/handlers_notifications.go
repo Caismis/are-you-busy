@@ -70,8 +70,17 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		s.fail(w, err)
 		return
 	}
+	// total 与 count 语义不同：count 是本页条数（受 limit 截断），total 是同一
+	// 筛选条件下的全量条数。客户端靠 total > count 判断「数据被截断」并提示，
+	// 否则超过 limit 的通知在界面上静默消失。CountNotifications 忽略 Limit，
+	// 与列表的 WHERE 完全同源，不会出现两处筛选口径漂移。
+	total, err := s.deps.Notify.Count(r.Context(), f)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	out := toNotificationDTOs(ns)
-	writeJSON(w, http.StatusOK, map[string]any{"notifications": out, "count": len(out)})
+	writeJSON(w, http.StatusOK, map[string]any{"notifications": out, "count": len(out), "total": total})
 }
 
 // handleGetNotification 查询单条通知。

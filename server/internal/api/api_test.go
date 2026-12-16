@@ -748,6 +748,63 @@ func TestPendingRequiresDevice(t *testing.T) {
 	}
 }
 
+// 列表响应必须同时给出 count（本页条数）与 total（同筛选全量条数）。
+// WebUI 靠 total > count 判断数据被截断并给出提示/加载入口；如果 total 缺失
+// 或恒等于 count，超过 limit 的通知会在界面上静默消失。limit 截断是真实查询，
+// 不是mock，所以这个测试在 total 被变异（比如恒写 0 或 =count）时必须变红。
+func TestListNotificationsTotalCountsBeyondPageLimit(t *testing.T) {
+	h := newAPIHarness(t)
+	create := func(title string) {
+		code, body := h.call(http.MethodPost, "/api/v1/notifications", map[string]any{
+			"sourceAgent": "webui", "title": title, "priority": "normal", "deliveryPolicy": "immediate",
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("create %s = %d %v", title, code, body)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		create("截断夹具")
+	}
+
+	// limit=2 截断 3 条：count 是本页，total 是全量。
+	code, body := h.call(http.MethodGet, "/api/v1/notifications?limit=2", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list = %d %v", code, body)
+	}
+	if got := len(list(t, body, "notifications")); got != 2 {
+		t.Fatalf("page size = %d, want 2", got)
+	}
+	total, ok := body["total"].(float64)
+	if !ok {
+		t.Fatalf("response has no numeric total field: %v", body)
+	}
+	if int(total) != 3 {
+		t.Fatalf("total = %d, want 3 (count beyond page limit)", int(total))
+	}
+	count, ok := body["count"].(float64)
+	if !ok || int(count) != 2 {
+		t.Fatalf("count = %v, want 2 (page size, unchanged semantics)", body["count"])
+	}
+
+	// 同筛选口径：加 state 过滤后 total 必须跟着筛选走，不是全表计数。
+	code, body = h.call(http.MethodGet, "/api/v1/notifications?state=read&limit=1", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list filtered = %d %v", code, body)
+	}
+	if total := int(body["total"].(float64)); total != 0 {
+		t.Fatalf("filtered total = %d, want 0 (no read notifications yet)", total)
+	}
+
+	// 不截断时 total == count，前端此时不得显示截断提示。
+	code, body = h.call(http.MethodGet, "/api/v1/notifications?limit=50", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list full = %d %v", code, body)
+	}
+	if int(body["total"].(float64)) != 3 || int(body["count"].(float64)) != 3 {
+		t.Fatalf("untruncated total/count = %v/%v, want 3/3", body["total"], body["count"])
+	}
+}
+
 // WebUI 的筛选按钮直接拼 ?state=<枚举> 发给 /api/v1/notifications。
 // 这些按钮是硬编码在 index.html 里的，所以每个按钮都必须真能被 server 过滤出来——
 // 否则点了以后列表永远为空，而界面上不会有任何报错。

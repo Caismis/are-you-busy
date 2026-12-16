@@ -113,6 +113,8 @@ const I18N = {
 
     // 通知
     noNotes: '队列是空的。可以用下面的表单发一条测试。',
+    notesTruncated: '显示最近 {shown} 条，共 {total} 条',
+    loadMore: '加载更多',
     noteSource: '来自 {v}',
     notePolicy: '策略 {v}',
     noteCreated: '创建 {t}',
@@ -305,6 +307,8 @@ const I18N = {
     durMin: '{m}m {s}s',
 
     noNotes: 'The queue is empty. Use the form below to send a test.',
+    notesTruncated: 'Showing latest {shown} of {total}',
+    loadMore: 'Load more',
     noteSource: 'from {v}',
     notePolicy: 'policy {v}',
     noteCreated: 'created {t}',

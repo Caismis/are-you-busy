@@ -15,6 +15,9 @@ const REFRESH_MAX = 30000;
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let filterState = '';
+// 首屏只拉 50 条；「加载更多」每次 +50。切筛选必须重置，否则旧筛选
+// 累积下来的分页状态会让新筛选的首页直接跳过前 N 条。
+let notesLimit = 50;
 let pollTimer = null;
 
 function toast(msg, kind) {
@@ -360,7 +363,7 @@ function renderAgents(list) {
   )).join('');
 }
 
-function renderNotes(list) {
+function renderNotes(list, total) {
   $('nCount').textContent = list ? String(list.length) : '0';
   if (!list || !list.length) {
     $('notes').innerHTML = '<div class="empty">' + esc(t('noNotes')) + '</div>';
@@ -394,6 +397,15 @@ function renderNotes(list) {
       '</div>'
     );
   }).join('');
+  // total 是 server 在同一筛选下的全量条数；total > 本页条数说明数据被截断。
+  // 截断时必须明示并给出加载入口——静默只显示 50 条是真实发生过的用户可感知缺口。
+  if (typeof total === 'number' && total > list.length) {
+    $('notes').innerHTML +=
+      '<div class="notes-more">' +
+      esc(t('notesTruncated', { shown: list.length, total: total })) +
+      ' <button data-more="1">' + esc(t('loadMore')) + '</button>' +
+      '</div>';
+  }
 }
 
 // ---------- load ----------
@@ -404,8 +416,8 @@ async function loadAll() {
     return;
   }
   try {
-    const q = filterState ? ('?state=' + encodeURIComponent(filterState) + '&limit=50')
-                          : '?limit=50';
+    const q = filterState ? ('?state=' + encodeURIComponent(filterState) + '&limit=' + notesLimit)
+                          : '?limit=' + notesLimit;
     const [st, pull, notes, devs, agents, focus, explicit] = await Promise.all([
       api('/api/v1/status'),
       api('/api/v1/breakpoint'),
@@ -422,7 +434,7 @@ async function loadAll() {
     const hasExplicit = renderExplicit(explicit);
     const hasFocus = renderFocus(focus);
     $('focusEmpty').hidden = hasExplicit || hasFocus;
-    renderNotes(notes && notes.notifications ? notes.notifications : notes);
+    renderNotes(notes && notes.notifications ? notes.notifications : notes, notes && notes.total);
     renderDevices(devList, st);
     renderAgents(agents && agents.agents ? agents.agents : agents);
 
@@ -575,11 +587,18 @@ $('filters').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-state]');
   if (!b) return;
   filterState = b.dataset.state || '';
+  notesLimit = 50;
   for (const x of $('filters').querySelectorAll('button')) x.classList.toggle('on', x === b);
   loadAll();
 });
 
 $('notes').addEventListener('click', (e) => {
+  const more = e.target.closest('button[data-more]');
+  if (more) {
+    notesLimit += 50;
+    loadAll();
+    return;
+  }
   const b = e.target.closest('button[data-cancel]');
   if (!b) return;
   cancelNote(b.dataset.cancel);

@@ -609,8 +609,16 @@ check('REST query parameters match client usage', () => {
     assert(listHandler.includes(`q.Get("${param}")`) || listHandler.includes(`queryInt(r, "${param}"`),
       `notification list endpoint must read ${param}`);
   }
+  // 列表响应必须带 total（同筛选全量条数）：WebUI 靠 total > count 判断截断。
+  // 没有它，超过 limit 的通知在界面上静默消失——这是真实修补过的缺口。
+  assert(listHandler.includes('"total"'), 'notification list response must include total alongside count');
   const app = read('server/internal/webui/assets/app.js');
-  assert(app.includes("'?state='") && app.includes('limit=50'), 'WebUI notification filters must use state/limit query parameters');
+  assert(app.includes("'?state='") && app.includes('limit='), 'WebUI notification filters must use state/limit query parameters');
+  assert(app.includes('notes.total'), 'WebUI must consume the total field for truncation detection');
+  assert(app.includes('data-more'), 'WebUI must render a load-more entry when truncated');
+  // 切筛选重置分页是正确性要求：不重置会让新筛选首页跳过前 N 条。
+  assert(/filterState = b\.dataset\.state[^;]*;\s*notesLimit = 50/.test(app),
+    'filter switch must reset pagination state');
 });
 
 check('REST error envelope stays stable', () => {

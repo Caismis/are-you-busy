@@ -104,6 +104,28 @@ for (const lang of ['zh', 'en']) {
   ctx.renderNotes(list50, 50);
   if (els['notes'].innerHTML.includes('data-more')) fail(`${lang}: untruncated list (50/50) wrongly shows load-more`);
 
+  // 到达 server 硬上限（500/520, maxLimit=500）：不得再出现可点的「加载更多」——
+  // 否则就是死按钮；但必须如实说明上限。
+  const list500 = Array.from({ length: 500 }, (_, i) => note(i));
+  ctx.renderNotes(list500, 520, 500);
+  const htmlCapped = els['notes'].innerHTML;
+  if (htmlCapped.includes('data-more')) fail(`${lang}: capped list (500/520, maxLimit 500) still shows a dead load-more button`);
+  if (!/notes-more/.test(htmlCapped)) fail(`${lang}: capped list shows no hint at all`);
+  if (!htmlCapped.includes('500') || !htmlCapped.includes('520')) {
+    fail(`${lang}: capped hint does not carry correct numbers`);
+  }
+  if (lang === 'zh' && !htmlCapped.includes('最多显示')) fail('zh: capped hint does not state the server limit');
+  if (lang === 'en' && !htmlCapped.includes('server limit')) fail('en: capped hint does not state the server limit');
+
+  // 未到上限（450/520, maxLimit 500）：按钮必须还在。
+  const list450 = Array.from({ length: 450 }, (_, i) => note(i));
+  ctx.renderNotes(list450, 520, 500);
+  if (!els['notes'].innerHTML.includes('data-more')) fail(`${lang}: uncapped list (450/520) wrongly hides load-more`);
+
+  // maxLimit 缺失（旧 server）：按未达上限处理，按钮在——向后兼容。
+  ctx.renderNotes(list500, 520, undefined);
+  if (!els['notes'].innerHTML.includes('data-more')) fail(`${lang}: missing maxLimit wrongly hides load-more`);
+
   // total 缺失（旧 server 响应）：不得出现提示，也不得崩。
   ctx.renderNotes(list50, undefined);
   if (els['notes'].innerHTML.includes('data-more')) fail(`${lang}: missing total wrongly shows load-more`);
@@ -126,7 +148,7 @@ async function behavior(lang) {
     // 形状必须贴近真实 server：devices/agents 缺数组会让 render* 抛错，
     // loadAll 的 catch 把渲染中断——那不是产品 bug，是夹具不像。
     const payload = u.includes('/api/v1/notifications')
-      ? { notifications: page, count: 50, total: 120 }
+      ? { notifications: page, count: 50, total: 120, maxLimit: 500 }
       : u.includes('/api/v1/devices')
         ? { devices: [] }
         : u.includes('/api/v1/agents')
@@ -193,6 +215,27 @@ async function behavior(lang) {
     fail(`${lang}: filter switch request missing state param: ${afterFilter}`);
   } else {
     pass(`${lang}: filter switch resets pagination to limit=50 and re-queries with the new filter`);
+  }
+
+  // 连点 10 次「加载更多」：notesLimit 必须被 clamp 在 maxLimit(500)，不得涨到 550/600。
+  // server 端会把超过上限的请求削回 500——前端若不夹，请求参数会无意义膨胀，
+  // 且（更关键的）到达上限后按钮必须在 UI 上消失，不得变死按钮。
+  fetchLog.length = 0;
+  for (let i = 0; i < 10; i++) {
+    notesClick({ target: moreTarget });
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+  }
+  const lastReq = fetchLog.filter((u) => u.includes('/api/v1/notifications?')).pop();
+  const m = lastReq && lastReq.match(/limit=(\d+)/);
+  if (!m) {
+    fail(`${lang}: no request after repeated load-more clicks`);
+  } else if (Number(m[1]) > 500) {
+    fail(`${lang}: notesLimit grew beyond the server cap: limit=${m[1]} (dead-button territory)`);
+  } else if (Number(m[1]) !== 500) {
+    fail(`${lang}: after 10 clicks limit=${m[1]}, want exactly the cap 500`);
+  } else {
+    pass(`${lang}: repeated load-more clicks clamp at the server cap (limit=500, never 550+)`);
   }
 }
 

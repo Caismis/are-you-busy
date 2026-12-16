@@ -51,6 +51,11 @@ func (s *Server) handleCreateNotification(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusCreated, map[string]any{"notification": toNotificationDTO(n)})
 }
 
+// notificationListMaxLimit 是通知列表查询的硬上限。它必须随响应下发（maxLimit），
+// 不能只在 server 内部生效：否则客户端翻到上限后，「加载更多」会变成永远没反应的
+// 死按钮——和静默截断是同一类缺陷，只是换了个入口。
+const notificationListMaxLimit = 500
+
 // handleListNotifications 查询通知列表。
 func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -63,7 +68,7 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		Priorities:   splitCSV(q.Get("priority")),
 		SourceAgent:  strings.TrimSpace(q.Get("sourceAgent")),
 		TargetDevice: deviceID,
-		Limit:        queryInt(r, "limit", 100, 500),
+		Limit:        queryInt(r, "limit", 100, notificationListMaxLimit),
 	}
 	ns, err := s.deps.Notify.List(r.Context(), f)
 	if err != nil {
@@ -80,7 +85,7 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	out := toNotificationDTOs(ns)
-	writeJSON(w, http.StatusOK, map[string]any{"notifications": out, "count": len(out), "total": total})
+	writeJSON(w, http.StatusOK, map[string]any{"notifications": out, "count": len(out), "total": total, "maxLimit": notificationListMaxLimit})
 }
 
 // handleGetNotification 查询单条通知。

@@ -785,6 +785,15 @@ func TestListNotificationsTotalCountsBeyondPageLimit(t *testing.T) {
 	if !ok || int(count) != 2 {
 		t.Fatalf("count = %v, want 2 (page size, unchanged semantics)", body["count"])
 	}
+	// maxLimit 必须随响应下发：客户端靠它判断「加载更多」到达 server 硬上限，
+	// 否则超过上限后按钮变死按钮。它必须等于 handler 的命名常量而不是手抄数字。
+	maxLimit, ok := body["maxLimit"].(float64)
+	if !ok {
+		t.Fatalf("response has no numeric maxLimit field: %v", body)
+	}
+	if int(maxLimit) != notificationListMaxLimit {
+		t.Fatalf("maxLimit = %d, want the handler constant %d", int(maxLimit), notificationListMaxLimit)
+	}
 
 	// 同筛选口径：加 state 过滤后 total 必须跟着筛选走，不是全表计数。
 	code, body = h.call(http.MethodGet, "/api/v1/notifications?state=read&limit=1", nil)

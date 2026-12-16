@@ -616,6 +616,17 @@ check('REST query parameters match client usage', () => {
   assert(app.includes("'?state='") && app.includes('limit='), 'WebUI notification filters must use state/limit query parameters');
   assert(app.includes('notes.total'), 'WebUI must consume the total field for truncation detection');
   assert(app.includes('data-more'), 'WebUI must render a load-more entry when truncated');
+  // server 硬上限必须随响应下发且前端必须消费——否则翻到上限后「加载更多」
+  // 变成永远没反应的死按钮（实测过的真实缺陷，total=520 时复现）。
+  assert(listHandler.includes('"maxLimit"'), 'notification list response must include maxLimit');
+  assert(listHandler.includes('notificationListMaxLimit'), 'list cap must be a named constant, not a magic number');
+  assert(app.includes('maxLimit'), 'WebUI must consume maxLimit to cap pagination');
+  assert(app.includes('Math.min(notesLimit, notesMaxLimit)'), 'load-more growth must be clamped by the server cap');
+  // 前端不得手抄 500：上限只能来自响应，否则 server 改上限时前端不知道。
+  const paginationLines = app.split('\n').filter((l) => /notesLimit|data-more|maxLimit/.test(l));
+  if (paginationLines.some((l) => /\b500\b/.test(l))) {
+    throw new Error('pagination logic must not hardcode 500 — the cap comes from the server response');
+  }
   // 切筛选重置分页是正确性要求：不重置会让新筛选首页跳过前 N 条。
   assert(/filterState = b\.dataset\.state[^;]*;\s*notesLimit = 50/.test(app),
     'filter switch must reset pagination state');

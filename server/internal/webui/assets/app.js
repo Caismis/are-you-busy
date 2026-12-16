@@ -18,6 +18,8 @@ let filterState = '';
 // 首屏只拉 50 条；「加载更多」每次 +50。切筛选必须重置，否则旧筛选
 // 累积下来的分页状态会让新筛选的首页直接跳过前 N 条。
 let notesLimit = 50;
+// server 列表硬上限，从响应的 maxLimit 学，不手抄——server 改了前端跟着对。
+let notesMaxLimit = null;
 let pollTimer = null;
 
 function toast(msg, kind) {
@@ -363,7 +365,7 @@ function renderAgents(list) {
   )).join('');
 }
 
-function renderNotes(list, total) {
+function renderNotes(list, total, maxLimit) {
   $('nCount').textContent = list ? String(list.length) : '0';
   if (!list || !list.length) {
     $('notes').innerHTML = '<div class="empty">' + esc(t('noNotes')) + '</div>';
@@ -400,10 +402,16 @@ function renderNotes(list, total) {
   // total 是 server 在同一筛选下的全量条数；total > 本页条数说明数据被截断。
   // 截断时必须明示并给出加载入口——静默只显示 50 条是真实发生过的用户可感知缺口。
   if (typeof total === 'number' && total > list.length) {
+    // server 有硬上限（maxLimit 随响应下发）。到达上限仍截断时再显示可点的
+    // 「加载更多」就是死按钮——和静默截断同一类缺陷。此时隐藏按钮、如实说明上限：
+    // 选隐藏而非禁用，因为禁用暗示「有办法解开」，而硬上限没有任何可执行动作。
+    const capped = typeof maxLimit === 'number' && list.length >= maxLimit;
     $('notes').innerHTML +=
       '<div class="notes-more">' +
-      esc(t('notesTruncated', { shown: list.length, total: total })) +
-      ' <button data-more="1">' + esc(t('loadMore')) + '</button>' +
+      esc(capped
+        ? t('notesCapped', { shown: list.length, total: total, max: maxLimit })
+        : t('notesTruncated', { shown: list.length, total: total })) +
+      (capped ? '' : ' <button data-more="1">' + esc(t('loadMore')) + '</button>') +
       '</div>';
   }
 }
@@ -434,7 +442,8 @@ async function loadAll() {
     const hasExplicit = renderExplicit(explicit);
     const hasFocus = renderFocus(focus);
     $('focusEmpty').hidden = hasExplicit || hasFocus;
-    renderNotes(notes && notes.notifications ? notes.notifications : notes, notes && notes.total);
+    if (notes && typeof notes.maxLimit === 'number') notesMaxLimit = notes.maxLimit;
+    renderNotes(notes && notes.notifications ? notes.notifications : notes, notes && notes.total, notes && notes.maxLimit);
     renderDevices(devList, st);
     renderAgents(agents && agents.agents ? agents.agents : agents);
 
@@ -596,6 +605,7 @@ $('notes').addEventListener('click', (e) => {
   const more = e.target.closest('button[data-more]');
   if (more) {
     notesLimit += 50;
+    if (typeof notesMaxLimit === 'number') notesLimit = Math.min(notesLimit, notesMaxLimit);
     loadAll();
     return;
   }

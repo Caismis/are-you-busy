@@ -368,6 +368,16 @@ function renderAgents(list) {
   )).join('');
 }
 
+// slice 按 UTF-16 码元切：emoji/生僻字/变体选择符是代理对（2 码元），
+// 切口落在代理对前半会留下孤立高代理，浏览器渲染成乱码方块。
+// 末尾落在高代理（0xD800-0xDBFF）就回退一个码元——宁少一字符，不出乱码。
+function previewOf(body) {
+  const s = body.slice(0, NOTE_BODY_PREVIEW);
+  const last = s.charCodeAt(s.length - 1);
+  if (last >= 0xD800 && last <= 0xDBFF) return s.slice(0, -1);
+  return s;
+}
+
 // 长正文截断：预览与全文都进 DOM（hidden 切换），展开/收起只是翻 hidden——
 // 无状态、轮询重渲染不丢展开状态的反面是接受刷新后回到折叠，此处选简单正确。
 function bodyHtml(n) {
@@ -377,7 +387,7 @@ function bodyHtml(n) {
   }
   const id = esc(n.id);
   return (
-    '<div class="note__body" data-body-short="' + id + '">' + esc(n.body.slice(0, NOTE_BODY_PREVIEW)) + '…</div>' +
+    '<div class="note__body" data-body-short="' + id + '">' + esc(previewOf(n.body)) + '…</div>' +
     '<div class="note__body" data-body-full="' + id + '" hidden>' + esc(n.body) + '</div>' +
     '<button class="note__expand" data-expand="' + id + '">' + esc(t('expand')) + '</button>'
   );

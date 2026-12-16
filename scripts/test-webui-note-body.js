@@ -61,7 +61,7 @@ function loadApp(lang) {
   for (const f of ['i18n.js', 'errors.js', 'app.js']) {
     vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
   }
-  vm.runInContext('this.renderNotes = renderNotes;', ctx);
+  vm.runInContext('this.renderNotes = renderNotes; this.previewOf = previewOf;', ctx);
   return { ctx, els };
 }
 
@@ -93,6 +93,36 @@ for (const lang of ['zh', 'en']) {
   if (htmlShort.includes('data-expand')) fail(`${lang}: short body wrongly truncated`);
   if (!htmlShort.includes('步骤 1\n步骤 2')) fail(`${lang}: newline in short body does not survive into the DOM`);
   // 换行确实进了 DOM 字符串；浏览器端是否呈现依赖 pre-wrap——那条由 contract 静态钉住。
+
+  // 2b. 代理对安全：第 300 码元落在 emoji（代理对）前半时，预览末尾不得是
+  // 孤立高代理——否则浏览器渲染成乱码方块。'a'×299+'😀' 精确构造这个切口。
+  {
+    const body = 'a'.repeat(299) + '\u{1F600}' + 'b'.repeat(100);
+    ctx.renderNotes([note({ body })], 1, 500);
+    const m = els['notes'].innerHTML.match(/data-body-short="[^"]*">([^<]*)</);
+    if (!m) { fail(`${lang}: surrogate-case body rendered without preview`); } else {
+      const preview = m[1].replace(/…$/, '');
+      const lastCode = preview.charCodeAt(preview.length - 1);
+      if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
+        fail(`${lang}: preview ends with a lone high surrogate (U+${lastCode.toString(16).toUpperCase()}) — renders as mojibake`);
+      }
+      if (lastCode >= 0xDC00 && lastCode <= 0xDFFF) {
+        fail(`${lang}: preview ends with a lone low surrogate — mojibake`);
+      }
+    }
+    // 直接测 previewOf 的四种构造（与用户独立验证过的口径一致）。
+    for (const [label, b] of [
+      ['emoji-at-299', 'a'.repeat(299) + '\u{1F600}' + 'b'.repeat(100)],
+      ['pure-ascii', 'x'.repeat(400)],
+      ['chinese', '中'.repeat(400)],
+      ['emoji-dense', '\u{1F600}'.repeat(200)],
+    ]) {
+      const p2 = ctx.previewOf(b);
+      const c = p2.charCodeAt(p2.length - 1);
+      if (c >= 0xD800 && c <= 0xDBFF) fail(`${lang}: previewOf(${label}) ends with lone high surrogate`);
+    }
+    if (!failed) pass(`${lang}: surrogate pairs never split at the preview boundary`);
+  }
 
   // 3. 恰好阈值（300）不截断，301 截断——边界诚实。
   ctx.renderNotes([note({ body: 'x'.repeat(300) })], 1, 500);

@@ -170,8 +170,8 @@ func (d *Dynamic) PostSignals(ctx context.Context, sigs []protocol.Signal) error
 }
 
 // PendingNotifications 拉取待投递通知。
-func (d *Dynamic) PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error) {
-	res, err := d.current().PendingNotifications(ctx, deviceID)
+func (d *Dynamic) PendingNotifications(ctx context.Context, deviceID string, displayDwell time.Duration) (protocol.PendingResult, error) {
+	res, err := d.current().PendingNotifications(ctx, deviceID, displayDwell)
 	d.record(err)
 	return res, err
 }

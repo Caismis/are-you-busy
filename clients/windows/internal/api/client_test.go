@@ -72,24 +72,30 @@ func TestPostSignalFillsDeviceID(t *testing.T) {
 }
 
 func TestPendingNotifications(t *testing.T) {
-	var gotQuery string
+	var gotQuery, gotDwell string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/notifications/pending" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
 		gotQuery = r.URL.Query().Get("deviceId")
+		gotDwell = r.URL.Query().Get("displayDwellSeconds")
 		_, _ = w.Write([]byte(`{"notifications":[{"id":"n1","title":"T","body":"B","priority":"high","state":"scheduled"}],` +
 			`"nextPollAfterSeconds":30,"serverTime":"2026-12-06T12:00:00Z"}`))
 	}))
 	defer srv.Close()
 
 	c, _ := New(srv.URL, "", "win-test", time.Second)
-	res, err := c.PendingNotifications(context.Background(), "")
+	res, err := c.PendingNotifications(context.Background(), "", 7*time.Second)
 	if err != nil {
 		t.Fatalf("PendingNotifications: %v", err)
 	}
 	if gotQuery != "win-test" {
 		t.Errorf("deviceId query = %q", gotQuery)
+	}
+	// dwell 必须上报给 server：它是 server 端租约感知封顶的唯一输入，
+	// 丢了它批量上限就退化回默认 20，超租约回收的问题复现。
+	if gotDwell != "7" {
+		t.Errorf("displayDwellSeconds query = %q, want 7", gotDwell)
 	}
 	if len(res.Notifications) != 1 || res.Notifications[0].ID != "n1" {
 		t.Fatalf("notifications = %+v", res.Notifications)
@@ -100,18 +106,26 @@ func TestPendingNotifications(t *testing.T) {
 }
 
 func TestPendingNotificationsNoContent(t *testing.T) {
+	var gotDwell string
+	hasDwell := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotDwell = r.URL.Query().Get("displayDwellSeconds")
+		_, hasDwell = r.URL.Query()["displayDwellSeconds"]
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
 
 	c, _ := New(srv.URL, "", "win-test", time.Second)
-	res, err := c.PendingNotifications(context.Background(), "")
+	res, err := c.PendingNotifications(context.Background(), "", 0)
 	if err != nil {
 		t.Fatalf("PendingNotifications: %v", err)
 	}
 	if len(res.Notifications) != 0 {
 		t.Fatalf("notifications = %+v", res.Notifications)
+	}
+	// dwell 为零值时不上报，server 端保持旧行为不封顶（兼容路径）。
+	if hasDwell {
+		t.Errorf("displayDwellSeconds should be absent for zero dwell, got %q", gotDwell)
 	}
 }
 

@@ -59,7 +59,7 @@ type ActivationAware interface {
 
 // Source 拉取待投递通知（api.Client 满足这个接口）。
 type Source interface {
-	PendingNotifications(ctx context.Context, deviceID string) (protocol.PendingResult, error)
+	PendingNotifications(ctx context.Context, deviceID string, displayDwell time.Duration) (protocol.PendingResult, error)
 }
 
 // Acker 上报投递结果（api.Client 满足这个接口）。
@@ -191,7 +191,7 @@ func (w *Worker) Run(ctx context.Context) error {
 func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 	retriedUnacked := w.retryUnacked(ctx)
 
-	res, err := w.source.PendingNotifications(ctx, w.currentDeviceID())
+	res, err := w.source.PendingNotifications(ctx, w.currentDeviceID(), w.displayDwell)
 	if err != nil {
 		return 0, 0, err
 	}

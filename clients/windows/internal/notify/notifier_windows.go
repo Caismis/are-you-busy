@@ -193,6 +193,10 @@ func (t *TrayNotifier) Show(ctx context.Context, n protocol.Notification) error 
 		return err
 	}
 	title, body := n.DisplayText()
+	// 单点截断：省略号在这里加好，copyWide 只做不超限的保险拷贝，
+	// 两处不会重复截断（见 truncateBalloon）。
+	title = truncateBalloon(title, balloonTitleUnits)
+	body = truncateBalloon(body, balloonBodyUnits)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

@@ -48,6 +48,11 @@ REQUIRED_CHECKS = [
     ('windows release packaging validation', 'build-windows-release.ps1', 'scripts/build-windows-release.ps1'),
     ('CI coverage check itself', 'python3 scripts/ci_coverage_check.py', 'scripts/ci_coverage_check.py'),
     ('CI coverage check self-test', 'ci_coverage_check.py --self-test', 'scripts/ci_coverage_check.py'),
+    # windows-native job: `python ` without the 3 is NOT a substring of the
+    # ubuntu `python3 ` lines, so these needles pin the windows steps uniquely
+    ('pyconsole tests on windows-native runner', 'python scripts/test_pyconsole.py', 'scripts/test_pyconsole.py'),
+    ('pyconsole coverage on windows-native runner', 'python scripts/check_pyconsole_coverage.py', 'scripts/check_pyconsole_coverage.py'),
+    ('manual verification lint on windows-native runner', 'python scripts/test_manual_verification_lint.py', 'scripts/test_manual_verification_lint.py'),
 ]
 
 

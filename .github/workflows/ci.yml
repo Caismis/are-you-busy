@@ -354,3 +354,39 @@ jobs:
           printf '%s\n' "$issue_output" | grep -Eq '^[[:space:]]*token:'
           docker exec "$cid" /usr/local/bin/agw-agent list --db /data/agw.db | grep -q 'ci-agent'
           docker exec "$cid" /usr/local/bin/agw-agent revoke ci-agent --db /data/agw.db >/dev/null
+
+  windows-native:
+    name: windows-native / encoding + Go client
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.number) || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: clients/windows/go.mod
+
+      - name: report real default console encoding (fact, not a check)
+        run: python -c "import sys,locale; print(sys.stdout.encoding, locale.getpreferredencoding(False))"
+        shell: pwsh
+
+      - name: Chinese diagnostics render on a real cp936/cp1252 console
+        run: python scripts/test_pyconsole.py
+        shell: pwsh
+
+      - name: every Chinese-printing script is encoding-hardened
+        run: python scripts/check_pyconsole_coverage.py
+        shell: pwsh
+
+      - name: manual verification lint on Windows
+        run: python scripts/test_manual_verification_lint.py
+        shell: pwsh
+
+      - name: Windows client tests
+        run: go test ./...
+        working-directory: clients/windows

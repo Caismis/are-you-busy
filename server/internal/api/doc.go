@@ -16,7 +16,7 @@
 // # 内部端点（供 WebUI / 调试使用）
 //
 //	POST   /api/v1/notifications             创建通知
-//	GET    /api/v1/notifications             查询通知列表
+//	GET    /api/v1/notifications             查询通知列表（响应含 count=本页条数与 total=同筛选全量条数）
 //	GET    /api/v1/notifications/{id}        查询单条通知
 //	PATCH  /api/v1/notifications/{id}        修改待投递通知
 //	POST   /api/v1/notifications/{id}/cancel 取消通知

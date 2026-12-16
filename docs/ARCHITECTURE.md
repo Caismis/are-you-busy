@@ -150,6 +150,12 @@ MCP 输出 schema 还保留了 output-only 的 `unknown`，作为表达「信号
 | `GET` | `/api/v1/breakpoint` | 只读查看当前投递窗口（不领取通知） |
 | `POST` | `/api/v1/notifications/{id}/ack` | 上报投递结果 |
 
+**通知列表的能力边界（有意不补，2026-12-16 决策）**：`GET /api/v1/notifications`
+只有 `limit`（上限 500，响应随附 `maxLimit`/`total`/`count`），**没有分页游标/offset**。
+超过 500 条时 WebUI 如实提示「最多显示 500 条」但无法查看更早内容。这是能力上限而非
+呈现选择：500 条未处理通知意味着用户长期未看或系统异常，不是常态；补游标涉及 store
+SQL、契约与客户端状态管理，是独立特性。若未来真实场景频繁触顶，再单独立项评估。
+
 `GET /api/v1/status` 的响应在原有 `UserStatus` 字段外，附带可选的 `deviceContributions` 数组，
 用来解释每台设备在**信号推断层**的真实作用。字段固定为：
 `deviceId / observedAt / weight / inferredState / contributionReason`。

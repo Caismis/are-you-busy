@@ -15,6 +15,14 @@ const REFRESH_MAX = 30000;
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem(TOKEN_KEY) || '';
 let filterState = '';
+// 正文超过此长度时截断显示、可展开。server 允许正文最长 20000 字符——
+// 列表轮询渲染全量长正文会把其余通知全推下去，一条长文让列表不可用。
+const NOTE_BODY_PREVIEW = 300;
+// 首屏只拉 50 条；「加载更多」每次 +50。切筛选必须重置，否则旧筛选
+// 累积下来的分页状态会让新筛选的首页直接跳过前 N 条。
+let notesLimit = 50;
+// server 列表硬上限，从响应的 maxLimit 学，不手抄——server 改了前端跟着对。
+let notesMaxLimit = null;
 let pollTimer = null;
 
 function toast(msg, kind) {
@@ -360,7 +368,32 @@ function renderAgents(list) {
   )).join('');
 }
 
-function renderNotes(list) {
+// slice 按 UTF-16 码元切：emoji/生僻字/变体选择符是代理对（2 码元），
+// 切口落在代理对前半会留下孤立高代理，浏览器渲染成乱码方块。
+// 末尾落在高代理（0xD800-0xDBFF）就回退一个码元——宁少一字符，不出乱码。
+function previewOf(body) {
+  const s = body.slice(0, NOTE_BODY_PREVIEW);
+  const last = s.charCodeAt(s.length - 1);
+  if (last >= 0xD800 && last <= 0xDBFF) return s.slice(0, -1);
+  return s;
+}
+
+// 长正文截断：预览与全文都进 DOM（hidden 切换），展开/收起只是翻 hidden——
+// 无状态、轮询重渲染不丢展开状态的反面是接受刷新后回到折叠，此处选简单正确。
+function bodyHtml(n) {
+  if (!n.body) return '';
+  if (n.body.length <= NOTE_BODY_PREVIEW) {
+    return '<div class="note__body">' + esc(n.body) + '</div>';
+  }
+  const id = esc(n.id);
+  return (
+    '<div class="note__body" data-body-short="' + id + '">' + esc(previewOf(n.body)) + '…</div>' +
+    '<div class="note__body" data-body-full="' + id + '" hidden>' + esc(n.body) + '</div>' +
+    '<button class="note__expand" data-expand="' + id + '">' + esc(t('expand')) + '</button>'
+  );
+}
+
+function renderNotes(list, total, maxLimit) {
   $('nCount').textContent = list ? String(list.length) : '0';
   if (!list || !list.length) {
     $('notes').innerHTML = '<div class="empty">' + esc(t('noNotes')) + '</div>';
@@ -381,7 +414,7 @@ function renderNotes(list) {
       '<div class="note">' +
       '<div class="note__left">' +
       '<div class="note__title">' + esc(n.title) + '</div>' +
-      (n.body ? '<div class="note__body">' + esc(n.body) + '</div>' : '') +
+      bodyHtml(n) +
       '<div class="note__meta">' + meta.map(esc).join(' · ') + '</div>' +
       '</div>' +
       '<div class="note__right">' +
@@ -394,6 +427,21 @@ function renderNotes(list) {
       '</div>'
     );
   }).join('');
+  // total 是 server 在同一筛选下的全量条数；total > 本页条数说明数据被截断。
+  // 截断时必须明示并给出加载入口——静默只显示 50 条是真实发生过的用户可感知缺口。
+  if (typeof total === 'number' && total > list.length) {
+    // server 有硬上限（maxLimit 随响应下发）。到达上限仍截断时再显示可点的
+    // 「加载更多」就是死按钮——和静默截断同一类缺陷。此时隐藏按钮、如实说明上限：
+    // 选隐藏而非禁用，因为禁用暗示「有办法解开」，而硬上限没有任何可执行动作。
+    const capped = typeof maxLimit === 'number' && list.length >= maxLimit;
+    $('notes').innerHTML +=
+      '<div class="notes-more">' +
+      esc(capped
+        ? t('notesCapped', { shown: list.length, total: total, max: maxLimit })
+        : t('notesTruncated', { shown: list.length, total: total })) +
+      (capped ? '' : ' <button data-more="1">' + esc(t('loadMore')) + '</button>') +
+      '</div>';
+  }
 }
 
 // ---------- load ----------
@@ -404,8 +452,8 @@ async function loadAll() {
     return;
   }
   try {
-    const q = filterState ? ('?state=' + encodeURIComponent(filterState) + '&limit=50')
-                          : '?limit=50';
+    const q = filterState ? ('?state=' + encodeURIComponent(filterState) + '&limit=' + notesLimit)
+                          : '?limit=' + notesLimit;
     const [st, pull, notes, devs, agents, focus, explicit] = await Promise.all([
       api('/api/v1/status'),
       api('/api/v1/breakpoint'),
@@ -422,7 +470,8 @@ async function loadAll() {
     const hasExplicit = renderExplicit(explicit);
     const hasFocus = renderFocus(focus);
     $('focusEmpty').hidden = hasExplicit || hasFocus;
-    renderNotes(notes && notes.notifications ? notes.notifications : notes);
+    if (notes && typeof notes.maxLimit === 'number') notesMaxLimit = notes.maxLimit;
+    renderNotes(notes && notes.notifications ? notes.notifications : notes, notes && notes.total, notes && notes.maxLimit);
     renderDevices(devList, st);
     renderAgents(agents && agents.agents ? agents.agents : agents);
 
@@ -575,11 +624,32 @@ $('filters').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-state]');
   if (!b) return;
   filterState = b.dataset.state || '';
+  notesLimit = 50;
   for (const x of $('filters').querySelectorAll('button')) x.classList.toggle('on', x === b);
   loadAll();
 });
 
 $('notes').addEventListener('click', (e) => {
+  const more = e.target.closest('button[data-more]');
+  if (more) {
+    notesLimit += 50;
+    if (typeof notesMaxLimit === 'number') notesLimit = Math.min(notesLimit, notesMaxLimit);
+    loadAll();
+    return;
+  }
+  const ex = e.target.closest('button[data-expand]');
+  if (ex) {
+    const id = ex.dataset.expand;
+    const short = $('notes').querySelector('[data-body-short="' + id + '"]');
+    const full = $('notes').querySelector('[data-body-full="' + id + '"]');
+    if (short && full) {
+      const expanding = full.hidden;
+      full.hidden = !expanding;
+      short.hidden = expanding;
+      ex.textContent = expanding ? t('collapse') : t('expand');
+    }
+    return;
+  }
   const b = e.target.closest('button[data-cancel]');
   if (!b) return;
   cancelNote(b.dataset.cancel);

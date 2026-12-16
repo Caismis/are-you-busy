@@ -24,6 +24,14 @@ const (
 	deliveryConfirmationTimeout = 2 * time.Minute
 )
 
+// DeliveryConfirmationTimeout 返回「领取后等待客户端确认」的租约时长。
+//
+// 导出让 API 层可以按它给批量大小封顶：客户端逐条展示通知需要时间，
+// 一轮领取超过租约覆盖能力的条数，迟到的条目会被回收重投、空耗 attempts。
+func DeliveryConfirmationTimeout() time.Duration {
+	return deliveryConfirmationTimeout
+}
+
 // Service 是通知队列的服务入口。
 type Service struct {
 	st  *store.Store

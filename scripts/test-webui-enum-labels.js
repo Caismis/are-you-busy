@@ -62,7 +62,7 @@ function loadApp(lang) {
     const src = fs.readFileSync(path.join(dir, f), 'utf8');
     vm.runInContext(src, ctx, { filename: f });
   }
-  vm.runInContext('this.renderNotes = renderNotes; this.setLang = setLang;', ctx);
+  vm.runInContext('this.renderNotes = renderNotes; this.renderDevices = renderDevices; this.setLang = setLang;', ctx);
   return { ctx, els };
 }
 
@@ -71,6 +71,12 @@ const storeGo = fs.readFileSync(path.join(root, 'server/internal/store/notificat
 function goConsts(prefix) {
   return [...storeGo.matchAll(new RegExp('^\\s*' + prefix + '[A-Za-z]*\\s*=\\s*"([^"]+)"', 'gm'))].map((m) => m[1]);
 }
+// foregroundCategory 的权威定义在 docs/ARCHITECTURE.md（客户端上报枚举，不在 notifications.go）。
+const archDoc = fs.readFileSync(path.join(root, 'docs/ARCHITECTURE.md'), 'utf8');
+const catMatch = archDoc.match(/`foregroundCategory`\s*取值：([^\n]+)/);
+const categories = catMatch ? [...catMatch[1].matchAll(/`([a-z_]+)`/g)].map((m) => m[1]) : [];
+if (!categories.length) fail('could not read foregroundCategory values from ARCHITECTURE.md');
+
 const states = goConsts('Notification');
 const priorities = goConsts('Priority');
 const policies = goConsts('Policy');
@@ -131,6 +137,29 @@ for (const lang of ['zh', 'en']) {
     }
   }
 
+  // 设备面板的前台分类：曾经直接推 sig.foregroundCategory 进 bits，
+  // 中文界面于是显示「前台 Code.exe · work」。这里逐个取值钉住。
+  const device = (cat) => [{
+    deviceId: 'dev-1', platform: 'windows', lastObservedAt: '2026-01-01T00:00:00Z',
+    signal: { foregroundApp: 'Code.exe', foregroundCategory: cat, screenLocked: false },
+  }];
+  for (const cat of categories) {
+    ctx.renderDevices(device(cat), null);
+    const devHtml = els['deviceList'].innerHTML;
+    const plain = devHtml.replace(/<[^>]+>/g, ' ');
+    if (lang === 'zh') {
+      if (new RegExp('(^|[\\s·])' + cat + '($|[\\s·])').test(plain)) {
+        fail(`zh: foreground category ${cat} leaked the raw enum value into the device panel`);
+      }
+    }
+    if (!plain.includes('Code.exe')) fail(`${lang}: device panel lost the foreground app name for ${cat}`);
+  }
+  // 未知分类安全回退成原文。
+  ctx.renderDevices(device('brand_new_category'), null);
+  const unknownDev = els['deviceList'].innerHTML;
+  if (/undefined/.test(unknownDev)) fail(`${lang}: unknown category rendered "undefined"`);
+  if (!unknownDev.includes('brand_new_category')) fail(`${lang}: unknown category did not fall back to its raw value`);
+
   // 未知枚举必须安全回退成原文，不能变成 undefined 或空白。
   ctx.renderNotes([note(99, { state: 'brand_new_state', priority: 'brand_new_priority' })]);
   const unknownHtml = els['notes'].innerHTML;
@@ -139,4 +168,4 @@ for (const lang of ['zh', 'en']) {
 }
 
 if (failed) process.exit(1);
-console.log(`webui enum labels OK: ${states.length} states, ${priorities.length} priorities, ${policies.length} policies localized in zh+en, unknown enums fall back safely`);
+console.log(`webui enum labels OK: ${states.length} states, ${priorities.length} priorities, ${policies.length} policies, ${categories.length} foreground categories localized in zh+en, unknown enums fall back safely`);

@@ -259,9 +259,13 @@ PASS Esc hides the settings window while the agent keeps running - window gone=T
 
 | 位置 | 记录内容 | 缺什么 |
 |---|---|---|
-| `clients/android/docs/VERIFICATION.md` | 「测试连接不卡 UI、连点不重复：已人工验证」 | 无日期、无证据；且自注「连点去重没有独立断言」 |
-| `clients/android/docs/VERIFICATION.md` | 「切语言后通知/通道无残留：已人工验证」 | 无日期；引用的 PR #2 是修复记录而非验证执行记录 |
+| （空） | — | — |
 
+**已解决出表**：2026-12-15 两条悬空记录均已转为真实自动化断言并回填证据——
+「连点不重复」→ `rapid-clicking test connection does not duplicate requests`（含变异负对照）；
+「切语言后通道无残留」→ `notification channel names follow runtime language switch`（同进程断言），
+见 `clients/android/docs/VERIFICATION.md` 对应行与本轮 PR。后一条还纠正了一个错误平台认知：
+「通道名创建后不可变」对名称/描述不成立（实证可更新），只有 importance 锁定。
 该文件未来应并入本清单统一管理，避免两套口径。
 
 ### 统计自洽性

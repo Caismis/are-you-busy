@@ -33,6 +33,67 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 
+
+import http.server
+import threading
+
+
+class CountingTestServer:
+    """数请求的 mock gateway：/healthz 与 /api/v1/status 各计数，
+    响应故意延迟，放大「在飞窗口」让连点去重的断言无歧义。
+    只数不写日志噪音；线程守护，stop() 即清。"""
+
+    def __init__(self, delay_seconds: float = 2.5):
+        self.delay = delay_seconds
+        self.counts_lock = threading.Lock()
+        self._counts = {"healthz": 0, "status": 0}
+        self.port = 0
+        self._server: http.server.ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            # 必须 HTTP/1.1：1.0 每响应即关连接，OkHttp 连接池复用到已关闭的连接
+            # 就会 EOF（tester 刻意 retryOnConnectionFailure=false）——实测抓到过。
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+            def do_GET(self) -> None:
+                key = None
+                if self.path.startswith("/healthz"):
+                    key = "healthz"
+                elif self.path.startswith("/api/v1/status"):
+                    key = "status"
+                if key:
+                    with outer.counts_lock:
+                        outer._counts[key] += 1
+                time.sleep(outer.delay)
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self._server.server_address[1]
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def counts(self) -> dict[str, int]:
+        with self.counts_lock:
+            return dict(self._counts)
+
+    def stop(self) -> None:
+        if self._server:
+            self._server.shutdown()
+            self._server.server_close()
+
+
 ROOT = Path(__file__).resolve().parents[1]
 PKG = "com.attentiongateway.android.debug"
 ADB_CANDIDATES = [
@@ -923,6 +984,131 @@ class Runner:
         self.shell(f"cmd locale set-app-locales {PKG} --locales ''", check=False)
         return f"{Path(zh).name}, {Path(en).name}"
 
+    # ---------- 连点去重 / 通道语言残留（VERIFICATION.md L75/L84 的自动化） ----------
+
+    def agw_channel_names(self) -> dict[str, str]:
+        """dumpsys 里本应用通知通道的 id -> 名称前缀（dumpsys 会截断长名称，
+        但中英文首字符足以区分语言）。"""
+        out = self.shell("dumpsys notification", check=False)
+        names: dict[str, str] = {}
+        for m in re.finditer(r"mId='(agw_[^']*)', mName=([^,]{1,20})", out):
+            names[m.group(1)] = m.group(2).strip()
+        if not names:
+            raise Failure("no agw_* notification channels found in dumpsys notification")
+        return names
+
+    @staticmethod
+    def name_language(name: str) -> str:
+        if not name:
+            return "unknown"
+        return "zh" if ord(name[0]) > 0x2E7F else "en"
+
+    def check_channel_names_follow_language_switch(self) -> str:
+        """VERIFICATION.md L84「切语言后通知/通道无残留」的自动化断言。
+
+        平台事实（本 harness 实证，API 34 emulator）：同名重建通道**会**更新名称
+        和描述——只有 importance 等行为字段锁定。所以「通道名创建后不可变」不是
+        不验的理由，正确的行为是语言切换后通道名跟着变。
+
+        反空转设计：整个切换过程**不重启应用进程**（断言 PID 不变）。如果断言
+        在进程重启后才绿，那绿的是 Application.onCreate 的旧路径，证明不了
+        运行时切换这条链路。
+        """
+        self.set_app_locale("zh-CN")
+        self.relaunch()
+        self.wait_text(["采集"], timeout=8)
+        zh_names = self.agw_channel_names()
+        zh_langs = {self.name_language(n) for n in zh_names.values()}
+        if zh_langs != {"zh"}:
+            raise Failure(f"channels not uniformly Chinese after zh launch: {zh_names}")
+
+        pid_before = self.shell(f"pidof {PKG}", check=False).strip()
+        if not pid_before:
+            raise Failure("app process not running before runtime language switch")
+        # 运行时切换：不杀进程、不 relaunch。系统给存活进程发配置变更、重建 Activity。
+        self.set_app_locale("en-US")
+        deadline = time.time() + 15
+        en_names: dict[str, str] = {}
+        while time.time() < deadline:
+            time.sleep(1.0)
+            en_names = self.agw_channel_names()
+            if all(self.name_language(n) == "en" for n in en_names.values()):
+                break
+        pid_after = self.shell(f"pidof {PKG}", check=False).strip()
+        if pid_before != pid_after:
+            raise Failure(
+                f"app process restarted during locale switch (pid {pid_before} -> {pid_after}); "
+                "test cannot distinguish runtime update from cold-start recreation"
+            )
+        bad = {k: v for k, v in en_names.items() if self.name_language(v) != "en"}
+        if bad:
+            raise Failure(
+                f"channel names did not follow runtime language switch (process unchanged, pid {pid_before}): "
+                f"still non-English {bad}; all={en_names}"
+            )
+        self.shell(f"cmd locale set-app-locales {PKG} --locales ''", check=False)
+        return f"all {len(en_names)} agw_* channels switched zh->en in the same process (pid {pid_before})"
+
+    def check_test_connection_dedup(self) -> str:
+        """VERIFICATION.md L75「连点不重复」的自动化断言。
+
+        判定观测量是 **server 侧请求计数**（健康检查+状态探测），不是 UI 表象——
+        「点了 5 次只有 1 条」必须证明是因为去重，而不是另外 4 次失败：
+        先用单击建立基线（单击真的产生 2 个请求），再连点 5 次要求增量相同。
+        mock 响应延迟 2.5s，保证连点落在在飞窗口内；若去重失效，5 次点击
+        会产生 ~5 倍请求，信号强、无歧义。负对照（去掉守卫的变异构建）见
+        --include-mutation 与本文件头部说明。
+        """
+        mock = CountingTestServer(delay_seconds=2.5)
+        mock.start()
+        try:
+            url = f"http://10.0.2.2:{mock.port}" if self.is_emulator() else f"http://127.0.0.1:{mock.port}"
+            self.relaunch()
+            self.configure_connection(url, self.token)
+            # 单击基线：证明点击真的落到按钮、请求真的成功发出并被计数
+            self.scroll_to_text(["Test connection", "测试连接"], contains=False)
+            baseline = mock.counts()
+            self.tap_exact_text(["Test connection", "测试连接"])
+            self.wait_text(["Connected", "连接成功", "Can't reach", "连不上"], timeout=15)
+            after_single = mock.counts()
+            d_h = after_single["healthz"] - baseline["healthz"]
+            d_s = after_single["status"] - baseline["status"]
+            if d_h != 1 or d_s != 1:
+                raise Failure(
+                    f"single-click baseline broken: healthz +{d_h}, status +{d_s} (expected +1/+1); "
+                    "cannot distinguish dedup from click/request failure"
+                )
+
+            # 连点 5 次：一次 adb shell 里连续 input tap，间隔 ~50ms，全落在在飞窗口内
+            btn = self.find_text(["Test connection", "测试连接"], contains=False)
+            x, y = self.center(btn)
+            before_rapid = mock.counts()
+            taps = "; ".join([f"input tap {x} {y}"] * 5)
+            self.shell(taps)
+            # 等足够久：任何被误放的额外测试都有时间完成并计数
+            time.sleep(6)
+            after_rapid = mock.counts()
+            rh = after_rapid["healthz"] - before_rapid["healthz"]
+            rs = after_rapid["status"] - before_rapid["status"]
+            if rh > 1 or rs > 1:
+                raise Failure(
+                    f"rapid-click dedup violated: 5 rapid clicks produced healthz +{rh}, status +{rs} "
+                    f"(expected at most +1/+1 — the in-flight test only)"
+                )
+            if rh == 0 and rs == 0:
+                raise Failure(
+                    "rapid clicks produced zero requests — even the initial in-flight test is missing; "
+                    "the test cannot tell dedup from total failure"
+                )
+            return f"single click=+1/+1; 5 rapid clicks=+{rh}/+{rs} (in-flight window 2.5s, server-counted)"
+        finally:
+            mock.stop()
+            # 恢复真实 server 配置，后续检查不受影响
+            try:
+                self.configure_connection(self.app_url or "", self.token)
+            except Exception:
+                pass
+
     def start_collection(self) -> None:
         self.relaunch()
         switches = [n for n in self.nodes() if n.get("class", "").endswith("Switch")]
@@ -1540,11 +1726,22 @@ class Runner:
         print(f"artifacts={self.artifacts}")
 
         self.check("install fresh APK and launch", self.install_fresh)
+        if self.args.only:
+            only_map = {
+                "test-connection-dedup": self.check_test_connection_dedup,
+                "channel-language": self.check_channel_names_follow_language_switch,
+            }
+            fn = only_map.get(self.args.only)
+            if fn is None:
+                raise Failure(f"unknown --only check: {self.args.only}; choices: {sorted(only_map)}")
+            self.check(self.args.only, fn)
+            return self.finish()
         self.check("unconfigured collection is blocked with guidance", self.check_unconfigured_collection_guard)
         self.check("light and dark main screens render", self.check_light_dark)
         self.check("status bar remains fixed while content scrolls", self.check_fixed_status)
         self.check("legacy plaintext token migrates encrypted", self.check_legacy_plaintext_token_migration)
         self.check("wrong and correct gateway addresses are distinguished", self.check_wrong_then_correct_connection)
+        self.check("rapid-clicking test connection does not duplicate requests", self.check_test_connection_dedup)
         self.check("wrong token is rejected with actionable error", self.check_wrong_token)
         self.check("blank token is rejected with actionable error", self.check_blank_token)
         self.check("access token masking toggle", self.check_token_masking)
@@ -1553,6 +1750,7 @@ class Runner:
         self.check("touch targets are at least 48dp", self.check_touch_targets)
         self.check("maximum font keeps controls visible", self.check_max_font)
         self.check("per-app language switches completely", self.check_language_switch)
+        self.check("notification channel names follow runtime language switch", self.check_channel_names_follow_language_switch)
 
         self.check("collection starts foreground service and persistent notification", lambda: (self.start_collection(), "started")[1])
         self.check("device id is exposed for server correlation", lambda: (self.capture_device_id(), self.device_id)[1])
@@ -1612,6 +1810,9 @@ class Runner:
             "Xiaomi/Huawei/OPPO/vivo whitelist state is OEM-private and absent from stock emulator; verify per KEEP_ALIVE.md",
         )
 
+        return self.finish()
+
+    def finish(self) -> int:
         fails = [r for r in self.results if r.status == "FAIL"]
         passes = sum(1 for r in self.results if r.status == "PASS")
         print(f"\nSUMMARY PASS={passes} FAIL={len(fails)} SKIP={sum(1 for r in self.results if r.status == 'SKIP')} MANUAL={sum(1 for r in self.results if r.status == 'MANUAL')}")
@@ -1685,6 +1886,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--package", default=None, help="Android package name; default is read from the APK")
     p.add_argument("--skip-breakpoint-wait", action="store_true", help="skip the roughly two-minute breakpoint timing check")
     p.add_argument("--include-soak", action="store_true", help="run the exact 15-minute locked-screen emulator soak; temporarily sets and clears PIN 0000")
+    p.add_argument("--only", default=None, help="run a single named check in isolation (install + that check only); used by negative-control drivers")
     return p.parse_args()
 
 

@@ -72,7 +72,7 @@ export AGW_TOKEN=<网关访问凭证>
 | token 填错显示认证失败 HTTP 401/403 | 已自动化 | `wrong token is rejected with actionable error` |
 | token 留空显示认证失败/必填提示 | 已自动化 | `blank token is rejected with actionable error` |
 | 正常配置显示两段毫秒延迟 | 已自动化 | `wrong and correct gateway addresses are distinguished` 检查 `Connected` 结果 |
-| 测试连接不卡 UI、连点不重复 | 已人工验证 | API 34 验收中按钮可重复操作；连点去重没有独立断言 |
+| 测试连接不卡 UI、连点不重复 | 已自动化 | `rapid-clicking test connection does not duplicate requests`（server 侧计数：单击基线 +1/+1，连点 5 次仍 +1/+1；负对照 `scripts/test_dedup_negative_control.sh` 变异去守卫后断言正确变红，2026-12-15 API 34 emulator 实跑） |
 | 浅色/深色完整渲染 | 已自动化 | `light and dark main screens render`，产物 `01-light.png` / `02-dark.png` |
 | 状态条固定不随内容滚动 | 已自动化 | `status bar remains fixed while content scrolls` |
 | 触控目标 ≥48dp | 已自动化 | `touch targets are at least 48dp`；只测量完整可见控件，半屏裁剪节点不算小 |
@@ -81,7 +81,7 @@ export AGW_TOKEN=<网关访问凭证>
 | 保活项从系统设置返回后刷新 | 已自动化 | `keep-alive row refreshes after system settings return`（覆盖使用情况访问） |
 | 最大字号不截断/错位 | 已自动化 | `maximum font keeps controls visible`，产物 `03-max-font.png` |
 | 中文/英文首次启动与界面切换 | API 34 已自动化 | `per-app language switches completely`；Android 12 及以下兼容层仍需真机 |
-| 切语言后通知/通道无残留 | 已人工验证 | PR #2 修复英文前台服务残留中文；通道名首次创建后不可变是平台限制 |
+| 切语言后通知/通道无残留 | 已自动化 | `notification channel names follow runtime language switch`（同一进程内 zh→en 全部 5 通道名跟随切换；2026-12-15 API 34 emulator 实跑）。**纠正此前错误认知**：通道名/描述同名重建即可更新（平台实证），只有 importance 锁定；残留根因是运行时切语言不重跑 ensureChannels，已修复 |
 | token 杀进程后仍在 | 已自动化 | `token persists encrypted across process restart` |
 | 旧版明文 token 自动迁移 | 已自动化 | `legacy plaintext token migrates encrypted` |
 | token 不明文落盘、旧明文键删除 | 已自动化 | 同一项用 `run-as` 检查 debug APK 的 shared_prefs |

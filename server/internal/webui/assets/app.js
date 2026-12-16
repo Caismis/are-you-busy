@@ -152,6 +152,15 @@ function policyLabel(policy) {
   return label === key ? (policy || t('dash')) : label;
 }
 
+// 前台应用分类同样是 server/客户端约定的机器码（work/communication/entertainment/other，
+// 见 docs/ARCHITECTURE.md）。中文界面里直接渲染会出现「前台 Code.exe · work」这种
+// 半截英文，所以统一走这里；未知取值回退成原文，不要显示空白。
+function categoryLabel(category) {
+  const key = 'cat_' + (category || '');
+  const label = t(key);
+  return label === key ? (category || '') : label;
+}
+
 const DEVICE_STALE_AFTER_MS = 10 * 60 * 1000;
 
 // server 在 /api/v1/status 的 deviceContributions 里返回 presence 引擎真实使用的新鲜度权重。
@@ -307,7 +316,7 @@ function renderDevices(list, st) {
     const c = contributions[d.deviceId];
     const bits = [];
     if (sig.foregroundApp) bits.push(t('devForeground', { v: sig.foregroundApp }));
-    if (sig.foregroundCategory) bits.push(sig.foregroundCategory);
+    if (sig.foregroundCategory) bits.push(categoryLabel(sig.foregroundCategory));
     if (sig.screenLocked != null) bits.push(t(sig.screenLocked ? 'devLocked' : 'devUnlocked'));
     if (sig.fullscreen) bits.push(t('devFullscreen'));
     if (sig.micInUse || sig.cameraInUse) bits.push(t('devMedia'));

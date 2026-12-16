@@ -100,10 +100,21 @@ function goConsts(prefix) {
   }
   return out;
 }
+// foregroundCategory 是客户端上报的枚举，权威定义在 docs/ARCHITECTURE.md
+// （"foregroundCategory 取值：work / communication / entertainment / other"）。
+// 从规范文档里读，而不是在 JS 里手抄——理由同上：手抄清单会随规范漂移。
+const archDoc = fs.readFileSync(path.join(root, 'docs/ARCHITECTURE.md'), 'utf8');
+function archEnum(name) {
+  const m = archDoc.match(new RegExp('`' + name + '`\\s*取值：([^\\n]+)'));
+  if (!m) return [];
+  return [...m[1].matchAll(/`([a-z_]+)`/g)].map((x) => x[1]);
+}
+
 const enumFamilies = [
   { label: 'notification state', prefix: 'ns_', values: goConsts('Notification') },
   { label: 'priority', prefix: 'pr_', values: goConsts('Priority') },
   { label: 'delivery policy', prefix: 'pol_', values: goConsts('Policy') },
+  { label: 'foreground category', prefix: 'cat_', values: archEnum('foregroundCategory') },
 ];
 for (const fam of enumFamilies) {
   // 空清单意味着正则失效或常量搬家了：此时「全部通过」是最危险的假绿。
@@ -135,11 +146,14 @@ for (const fam of enumFamilies) {
 for (const [pattern, what] of [
   [/'"\s*>\s*'\s*\+\s*esc\(\s*n\.state\s*\)/, 'notification state badge'],
   [/'"\s*>\s*'\s*\+\s*esc\(\s*n\.priority\s*\)/, 'priority badge'],
+  // 设备面板的前台分类：曾经直接把 sig.foregroundCategory 推进 bits 数组，
+  // 中文界面于是显示「前台 Code.exe · work」。
+  [/bits\.push\(\s*sig\.foregroundCategory\s*\)/, 'foreground category'],
 ]) {
   if (pattern.test(app)) fail(`${what} renders the raw enum value; use the localized label helper`);
 }
-if (!app.includes('noteStateLabel') || !app.includes('priorityLabel') || !app.includes('policyLabel')) {
-  fail('app.js must define noteStateLabel/priorityLabel/policyLabel');
+if (!app.includes('noteStateLabel') || !app.includes('priorityLabel') || !app.includes('policyLabel') || !app.includes('categoryLabel')) {
+  fail('app.js must define noteStateLabel/priorityLabel/policyLabel/categoryLabel');
 }
 
 if (failed) process.exit(1);

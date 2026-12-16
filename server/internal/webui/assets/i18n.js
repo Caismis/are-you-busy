@@ -137,6 +137,10 @@ const I18N = {
     pol_immediate: '立即投递',
     pol_next_breakpoint: '等下一个间歇',
     pol_batch: '批量攒着',
+    cat_work: '工作',
+    cat_communication: '通信',
+    cat_entertainment: '娱乐',
+    cat_other: '其他',
 
     // 设备
     noDevices: '还没有设备上报信号。',
@@ -324,6 +328,10 @@ const I18N = {
     pol_immediate: 'Deliver now',
     pol_next_breakpoint: 'Next pause',
     pol_batch: 'Batched',
+    cat_work: 'work',
+    cat_communication: 'communication',
+    cat_entertainment: 'entertainment',
+    cat_other: 'other',
 
     noDevices: 'No device has reported yet.',
     devForeground: 'foreground {v}',

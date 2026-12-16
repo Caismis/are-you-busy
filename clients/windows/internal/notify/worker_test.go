@@ -556,3 +556,79 @@ func TestPollNowAndBacklog(t *testing.T) {
 		t.Errorf("Backlog = %d, want 0", w.Backlog())
 	}
 }
+
+// spacingNotifier 记录每次 Show 的真实时间，用于断言连续弹窗之间的间隔。
+type spacingNotifier struct {
+	times []time.Time
+	ids   []string
+}
+
+func (n *spacingNotifier) Show(ctx context.Context, notif protocol.Notification) error {
+	n.times = append(n.times, time.Now())
+	n.ids = append(n.ids, notif.ID)
+	return nil
+}
+
+func (n *spacingNotifier) Close() error { return nil }
+
+// 一轮拉回多条时必须逐条间隔弹窗：托盘气泡后一条立即替换前一条（真机实测），
+// 毫秒级连发会让前 N-1 条在用户没看到的情况下被替换掉——但它们已 ack delivered，
+// server 永不重投，静默丢失。这个测试钉住修复后的形态：
+// 每条独占至少 displayDwell 的可见时间后才弹下一条。
+func TestPollSequencesBatchNotificationsWithDwell(t *testing.T) {
+	src := &fakeSource{lists: [][]protocol.Notification{{
+		notif("n1", "high"), notif("n2", "normal"), notif("n3", "urgent"),
+	}}}
+	ack := &fakeAcker{}
+	notifier := &spacingNotifier{}
+	const dwell = 60 * time.Millisecond
+	w, _, _, _ := newTestWorker(t, Options{
+		Source: src, Acker: ack, Notifier: notifier, DisplayDwell: dwell,
+	})
+
+	shown, _, err := w.Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if shown != 3 {
+		t.Fatalf("shown = %d, want 3", shown)
+	}
+	if len(notifier.ids) != 3 || notifier.ids[0] != "n1" || notifier.ids[1] != "n2" || notifier.ids[2] != "n3" {
+		t.Fatalf("shown order = %v", notifier.ids)
+	}
+	// 核心断言：连续两次弹窗的间隔必须 >= dwell（留 15ms 计时误差余量）。
+	// 间隔被变异回 0（或间隔逻辑被删掉）时这里必须变红。
+	for i := 1; i < len(notifier.times); i++ {
+		gap := notifier.times[i].Sub(notifier.times[i-1])
+		if gap < dwell-15*time.Millisecond {
+			t.Errorf("gap between show %d and %d = %v, want >= %v: rapid-fire would replace the previous balloon before the user could see it", i, i+1, gap, dwell)
+		}
+	}
+	// 三条都必须 ack delivered——但前提（上面）是每条都真的独占显示了 dwell。
+	for _, id := range []string{"n1", "n2", "n3"} {
+		found := false
+		for _, rec := range ack.acks {
+			if rec.ID == id && rec.Req.State == protocol.AckStateDelivered {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no delivered ack for %s", id)
+		}
+	}
+}
+
+// 生产默认间隔必须覆盖气球自然寿命（真机实测默认配置约 6.5s），
+// 否则默认值被调小/归零时多通知场景回到静默丢失。这个测试钉住常量本身，
+// 间隔机制的间隔形态由 TestPollSequencesBatchNotificationsWithDwell 钉住。
+func TestDefaultDisplayDwellCoversBalloonLifetime(t *testing.T) {
+	if defaultDisplayDwell < 6*time.Second {
+		t.Errorf("defaultDisplayDwell = %v, below the measured ~6.5s natural balloon lifetime: rapid replacement loses notifications silently", defaultDisplayDwell)
+	}
+	w, _, _, _ := newTestWorker(t, Options{
+		Source: &fakeSource{}, Acker: &fakeAcker{}, Notifier: &fakeNotifier{},
+	})
+	if w.displayDwell != defaultDisplayDwell {
+		t.Errorf("worker displayDwell = %v, want default %v (zero-value options must wire the default)", w.displayDwell, defaultDisplayDwell)
+	}
+}

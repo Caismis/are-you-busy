@@ -30,6 +30,19 @@ const (
 	pendingAckRetryPeriod = 5 * time.Second
 )
 
+// defaultDisplayDwell 是连续两条通知弹窗之间的最小间隔。
+//
+// 为什么必须存在：托盘气泡对同一个图标一次只显示一条，后一条会**立即替换**
+// 前一条（真机实测：前一条显示中发新气泡，730ms 内屏上就只剩新气泡）。
+// 若一轮拉回 N 条就连续弹 N 次，用户实际只能看到最后一条，但前 N-1 条已经
+// ack delivered——server 认为送达成功永不重投，用户却从没看到过，静默丢失。
+// 因此同一批里每条必须独占足够的显示时长后才允许下一条替换它。
+//
+// 7s 的依据：真机实测默认配置下气球自然寿命约 6.5s（+6.18s 仍在屏、+6.82s 已消失）。
+// 如实边界：辅助功能设置可以放大气球显示时长（最高数倍），那种配置下 7s 仍会
+// 提前替换——但每条至少独占 7s 可见时间，远好于毫秒级连发。
+const defaultDisplayDwell = 7 * time.Second
+
 // Notifier 展示一条 Windows 原生通知。
 type Notifier interface {
 	Show(ctx context.Context, n protocol.Notification) error
@@ -72,6 +85,9 @@ type Options struct {
 	DeliveryStore *DeliveryStore
 	Logger        *slog.Logger
 	Now           func() time.Time
+	// DisplayDwell 是同一批通知连续弹窗之间的最小间隔，见 defaultDisplayDwell。
+	// <= 0 时使用默认值；测试可以注入小值。
+	DisplayDwell time.Duration
 }
 
 // Worker 轮询待投递通知并弹窗。
@@ -87,6 +103,7 @@ type Worker struct {
 	deliveryStore *DeliveryStore
 	logger        *slog.Logger
 	now           func() time.Time
+	displayDwell  time.Duration
 
 	mu      sync.Mutex
 	seen    map[string]time.Time
@@ -123,6 +140,9 @@ func NewWorker(opts Options) (*Worker, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.DisplayDwell <= 0 {
+		opts.DisplayDwell = defaultDisplayDwell
+	}
 	w := &Worker{
 		deviceID:      opts.DeviceID,
 		source:        opts.Source,
@@ -135,6 +155,7 @@ func NewWorker(opts Options) (*Worker, error) {
 		deliveryStore: opts.DeliveryStore,
 		logger:        opts.Logger.With("component", "notify", "deviceId", opts.DeviceID),
 		now:           opts.Now,
+		displayDwell:  opts.DisplayDwell,
 		seen:          make(map[string]time.Time),
 		unacked:       make(map[string]protocol.AckRequest),
 	}
@@ -205,6 +226,20 @@ func (w *Worker) Poll(ctx context.Context) (int, time.Duration, error) {
 			continue
 		}
 
+		if shown > 0 {
+			// 托盘气泡对同一图标一次只显示一条，后一条立即替换前一条（真机实测
+			// 730ms 内完成替换）。不等够 displayDwell 就弹下一条的话，前一条用户
+			// 根本没看到就被替换，却已 markSeen + ack delivered——server 永不重投，
+			// 静默丢失。ctx 取消时中断本批：剩下的不弹也不 ack，租约到期后 server
+			// 重新投，由后续轮次再显示。
+			dwell := time.NewTimer(w.displayDwell)
+			select {
+			case <-ctx.Done():
+				dwell.Stop()
+				return shown, res.NextPollAfter, errors.Join(errs...)
+			case <-dwell.C:
+			}
+		}
 		if showErr := w.notifier.Show(ctx, n); showErr != nil {
 			// 不标记 seen：ack failed 会让 server 退回队列稍后重投，
 			// 如果它真的重新进入 pending，我们应该再试一次弹窗。

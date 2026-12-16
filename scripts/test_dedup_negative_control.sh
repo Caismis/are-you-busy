@@ -56,10 +56,23 @@ cd "$ROOT/clients/android"
 cd "$ROOT"
 
 echo "== step 3: run dedup assertion against mutant — it MUST go red =="
+# 日志必须先删后跑、跑后断言非空：否则 grep 命中的是上次残留，
+# 「变异体正确变红」会因为陈年日志而假绿——负对照自己假绿是最糟的位置。
+MUTANT_LOG=/tmp/agw-dedup-mutant.log
+rm -f "$MUTANT_LOG"
 set +e
-python3 scripts/android_verify.py --only test-connection-dedup --artifacts /tmp/agw-dedup-mutant > /tmp/agw-dedup-mutant.log 2>&1
+python3 scripts/android_verify.py --only test-connection-dedup --artifacts /tmp/agw-dedup-mutant > "$MUTANT_LOG" 2>&1
 verify_rc=$?
 set -e
+if [ ! -s "$MUTANT_LOG" ]; then
+    echo "NEGATIVE-CONTROL FAIL: verify log missing or empty — this run produced no evidence at all"
+    exit 1
+fi
+# 本次运行标记：日志必须提到本次的 artifacts 目录，证明内容来自这一次执行。
+if ! grep -q "agw-dedup-mutant" "$MUTANT_LOG"; then
+    echo "NEGATIVE-CONTROL FAIL: log has no this-run marker (artifacts path) — refusing to trust its content"
+    exit 1
+fi
 
 echo "== step 4: restore source and rebuild clean APK =="
 cp "$BACKUP" "$MAIN_ACTIVITY"
@@ -73,11 +86,12 @@ if [ $verify_rc -eq 0 ]; then
     echo "NEGATIVE-CONTROL FAIL: dedup assertion PASSED against the mutant build — the assertion is vacuous"
     exit 1
 fi
-if grep -q "rapid-click dedup violated" /tmp/agw-mutant.log /tmp/agw-dedup-mutant.log 2>/dev/null; then
+if grep -q "rapid-click dedup violated" "$MUTANT_LOG"; then
     echo "NEGATIVE-CONTROL PASS: mutant build turned the assertion red for the right reason:"
-    grep "rapid-click dedup violated" /tmp/agw-dedup-mutant.log | head -1
+    violated_line="$(grep "rapid-click dedup violated" "$MUTANT_LOG" | head -1)"
+    echo "$violated_line"
     exit 0
 fi
 echo "NEGATIVE-CONTROL FAIL: assertion red but for the wrong reason (not 'dedup violated'):"
-grep -i "fail" /tmp/agw-dedup-mutant.log | head -5
+grep -i "fail" "$MUTANT_LOG" | head -5 || true
 exit 1

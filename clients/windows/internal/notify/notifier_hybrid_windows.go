@@ -125,8 +125,9 @@ func (h *HybridNotifier) legacy() *TrayNotifier {
 
 func (h *HybridNotifier) showMyGo(ctx context.Context, n protocol.Notification) error {
 	title, body := n.DisplayText()
-	// mygo 内部 copyUTF16 截断没有省略号（静默硬切），所以截断必须在这一层做，
-	// 与 TrayNotifier 共用同一个截断点，保证两条路径行为一致。
+	// mygo 内部是无省略号的静默硬切（mygo@v1.0.0-beta.6 internal/windows/tray.go:60
+	// copyUTF16 纯 copy 无省略号逻辑，tray.go:508 用它填 InfoTitle/Info），
+	// 所以截断必须在这一层做，与 TrayNotifier 共用同一个截断点，保证两条路径行为一致。
 	title = truncateBalloon(title, balloonTitleUnits)
 	body = truncateBalloon(body, balloonBodyUnits)
 	note := mygo.NewNotification(mygo.NotificationOptions{

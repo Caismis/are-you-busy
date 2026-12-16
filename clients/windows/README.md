@@ -259,8 +259,7 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
   注意：微软官方文档 NOTIFYICONDATAW Remarks 称「已有气泡时新通知会排队等旧的消失」，
   但真机实测 Win11 是**立即替换**（730ms 内前一条消失）——以实测为准，文档描述与
   真实行为不符，不要依据文档把间隔改回 0。
-  多行正文：Win10/11 把 NIF_INFO 气球渲染为 toast，正文 `
-` 按行显示、换行不丢
+  多行正文：Win10/11 把 NIF_INFO 气球渲染为 toast，正文 `\n` 按行显示、换行不丢
   （实测：go test 二进制 notify.test.exe 直接实例化 TrayNotifier 走 Shell_NotifyIconW
   路径，三行正文完整分行截图存档）。
   长文本：正文/标题在数据层截到 255/63 个 UTF-16 码元并补省略号 `…`（NOTIFYICONDATAW

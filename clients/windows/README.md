@@ -263,9 +263,10 @@ CPU 开销可忽略，也不需要常驻消息循环、不会被安全软件当�
   （实测：go test 二进制 notify.test.exe 直接实例化 TrayNotifier 走 Shell_NotifyIconW
   路径，三行正文完整分行截图存档）。
   长文本：正文/标题在数据层截到 255/63 个 UTF-16 码元并补省略号 `…`（NOTIFYICONDATAW
-  的 szInfo/szInfoTitle 硬缓冲，防溢出、不劈 emoji 代理对）。但实测 toast 视觉只显示
-  约 4 行（拉丁约 135 字符、中文更少），**省略号通常在可视区之外**——用户看到的仍是
-  「约 4 行后被裁掉」。系统 toast 不提供展开或滚动，这是它的固有限制；
+  的 szInfo/szInfoTitle 硬缓冲，防溢出、不劈 emoji 代理对）。**注意这次修复的价值
+  全在数据层，视觉问题未修**：实测 toast 视觉只显示约 4 行（拉丁约 135 字符、中文更少），
+  省略号通常在可视区之外——用户看到的仍是「约 4 行后被裁掉」，与修复前无差别。
+  系统 toast 不提供展开或滚动，这是它的固有限制；
   完整正文需在 WebUI 查看（Windows 客户端点击通知只 ack read，没有打开详情的路径）。
   如需完整 Toast 交互，实现同一个 `notify.Notifier` 接口替换即可。
   `-probe` 和日志可用于排查初始化失败（`Shell_NotifyIcon` 返回错误时会在日志里出现）。

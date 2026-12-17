@@ -177,6 +177,10 @@ MCP `get_user_status` 不暴露它，因为 Agent 做投递决策只需要融合
 领取条数有租约感知封顶：客户端在 `pending` 请求里上报逐条展示间隔（`displayDwellSeconds`）时，
 server 把本轮领取封进租约安全窗口（租约的 3/4）能覆盖的条数，未上报的客户端不受限。
 注意 attempts 只在领取时 +1：恢复本身不加，所以单个故障循环（断网 → 回收 → 重领）的成本恰好是 1 次。
+
+通知内容的**传输**是无损的（server 存全文、协议传全文），但 Windows **展示层**有损：
+托盘 toast 的正文/标题按系统硬缓冲（255/63 个 UTF-16 码元）截断并补省略号，
+且 toast 视觉只显示约 4 行——完整正文只能在 WebUI 查看。Android 的 BigTextStyle 不受此限。
 只有这条通知至少被领取过一次，迟到的 `delivered`/`read`/`dismissed` ACK 才可能代表用户真实看过；
 它们可以覆盖领取后的管理性 `expired`。从未被领取过的通知不接受这些回执，避免客户端伪造投递证据。
 `cancelled` 和 `dismissed` 是严格终态；`expired` 在正常迁移里也是终态，唯一例外就是上一句所说的
